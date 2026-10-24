@@ -1,0 +1,6 @@
+{
+  "name": "LocalCast",
+  "description": "Offline phone-to-TV wireless file streaming and media center over local Wi-Fi or hotspot.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
