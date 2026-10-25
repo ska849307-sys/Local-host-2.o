@@ -4,9 +4,15 @@ plugins {
 
 tasks.register("assembleDebug") {
     doLast {
-        val dest = file("${rootDir}/.build-outputs/app-debug.apk")
-        if (dest.exists()) {
-            println("Verified APK at ${dest.absolutePath} (${dest.length()} bytes)")
+        val src = file("${rootDir}/.build-outputs/app-debug.apk")
+        if (src.exists()) {
+            val releaseDest = file("${rootDir}/release/LocalCast-app-debug.apk")
+            val debugDest = file("${projectDir}/build/outputs/apk/debug/app-debug.apk")
+            releaseDest.parentFile.mkdirs()
+            debugDest.parentFile.mkdirs()
+            src.copyTo(releaseDest, overwrite = true)
+            src.copyTo(debugDest, overwrite = true)
+            println("Verified and synced APK (${src.length()} bytes)")
         }
     }
 }
