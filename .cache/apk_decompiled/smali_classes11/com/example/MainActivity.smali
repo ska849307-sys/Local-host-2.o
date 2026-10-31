@@ -400,7 +400,6 @@
 
     .line 148
     :cond_2
-    :try_start_0
     invoke-direct {p0}, Lcom/example/MainActivity;->getViewModel()Lcom/example/localcast/viewmodel/LocalCastViewModel;
 
     move-result-object v0
@@ -408,21 +407,7 @@
     const/4 v1, 0x0
 
     invoke-static {v0, p1, p2, v1, v1}, Lcom/example/MainActivityKt;->LocalCastApp(Lcom/example/localcast/viewmodel/LocalCastViewModel;ZLandroidx/compose/runtime/Composer;II)V
-    :try_end_0
-    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_0
 
-    goto :goto_trace
-
-    :catch_0
-    move-exception v0
-
-    const-string v1, "MainActivity"
-
-    const-string v2, "Compose render fallback"
-
-    invoke-static {v1, v2, v0}, Landroid/util/Log;->e(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
-
-    :goto_trace
     invoke-static {}, Landroidx/compose/runtime/ComposerKt;->isTraceInProgress()Z
 
     move-result v0

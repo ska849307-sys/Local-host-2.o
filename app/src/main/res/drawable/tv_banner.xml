@@ -1,0 +1,114 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Deep TV Dark Tech Background -->
+    <path
+        android:pathData="M0,0h320v180h-320z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="320"
+                android:endY="180"
+                android:type="linear">
+                <item android:color="#FF090D16" android:offset="0.0" />
+                <item android:color="#FF0F172A" android:offset="0.5" />
+                <item android:color="#FF0284C7" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle TV Grid lines / Accent Waves -->
+    <path
+        android:fillColor="#0D38BDF8"
+        android:pathData="M0,130 C80,110 160,170 320,120 L320,180 L0,180 Z" />
+
+    <!-- Left Cast Glowing Badge Background -->
+    <path
+        android:pathData="M36,46 h68 c6.6,0 12,5.4 12,12 v64 c0,6.6 -5.4,12 -12,12 h-68 c-6.6,0 -12,-5.4 -12,-12 v-64 c0,-6.6 5.4,-12 12,-12 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="24"
+                android:startY="46"
+                android:endX="116"
+                android:endY="134"
+                android:type="linear">
+                <item android:color="#FF0284C7" android:offset="0.0" />
+                <item android:color="#FF38BDF8" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Cast / TV Screen Icon Graphics -->
+    <!-- Screen Frame -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M48,64 h44 c2.2,0 4,1.8 4,4 v28 c0,2.2 -1.8,4 -4,4 h-12 l4,6 h-24 l4,-6 h-12 c-2.2,0 -4,-1.8 -4,-4 v-28 c0,-2.2 1.8,-4 4,-4 Z m2,6 v24 h40 v-24 h-40 Z" />
+
+    <!-- Wireless Cast Waves inside Badge -->
+    <path
+        android:fillColor="#FF38BDF8"
+        android:pathData="M54,88 a6,6 0 0,1 6,-6 v-3 a9,9 0 0,0 -9,9 h3 Z" />
+    <path
+        android:fillColor="#FF00F0FF"
+        android:pathData="M54,82 a12,12 0 0,1 12,-12 v-3 a15,15 0 0,0 -15,15 h3 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,92 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0" />
+
+    <!-- "LOCALCAST" Text Graphic Paths -->
+    <!-- L -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M136,72 h6 v26 h14 v5 h-20 Z" />
+    <!-- O -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M162,72 c6,0 10,4.5 10,15.5 c0,11 -4,15.5 -10,15.5 c-6,0 -10,-4.5 -10,-15.5 c0,-11 4,-15.5 10,-15.5 Z m0,5 c-3.5,0 -4.5,4 -4.5,10.5 c0,6.5 1,10.5 4.5,10.5 c3.5,0 4.5,-4 4.5,-10.5 c0,-6.5 -1,-10.5 -4.5,-10.5 Z" />
+    <!-- C -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M189,76 c-1.5,-1.2 -3.5,-2 -5.5,-2 c-5.5,0 -9.5,4.5 -9.5,14.5 c0,10 4,14.5 9.5,14.5 c2.5,0 4.5,-0.8 6,-2.2 l2.5,4 c-2.2,1.8 -5.2,3 -8.5,3 c-8.5,0 -15,-6.5 -15,-19.5 c0,-13 6.5,-19.5 15,-19.5 c3.2,0 6.2,1 8.2,2.8 Z" />
+    <!-- A -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M205,72 h5.5 l10,31 h-6 l-2,-6.5 h-9.5 l-2,6.5 h-6 Z m1.5,19.5 h6.5 l-3.2,-11 Z" />
+    <!-- L -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M226,72 h6 v26 h14 v5 h-20 Z" />
+
+    <!-- "TV" Neon Badge -->
+    <path
+        android:pathData="M252,70 h36 c3.3,0 6,2.7 6,6 v26 c0,3.3 -2.7,6 -6,6 h-36 c-3.3,0 -6,-2.7 -6,-6 v-26 c0,-3.3 2.7,-6 6,-6 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="246"
+                android:startY="70"
+                android:endX="294"
+                android:endY="108"
+                android:type="linear">
+                <item android:color="#FF00F0FF" android:offset="0.0" />
+                <item android:color="#FF0284C7" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- T in TV -->
+    <path
+        android:fillColor="#FF090D16"
+        android:pathData="M259,77 h14 v4 h-4.5 v19 h-5 v-19 h-4.5 Z" />
+    <!-- V in TV -->
+    <path
+        android:fillColor="#FF090D16"
+        android:pathData="M275,77 h5 l4,15 l4,-15 h5 l-6.5,23 h-5 Z" />
+
+    <!-- Subtitle: PHONE TO TV STREAMING -->
+    <path
+        android:fillColor="#FF38BDF8"
+        android:pathData="M136,118 h120 v2 h-120 Z" />
+
+</vector>

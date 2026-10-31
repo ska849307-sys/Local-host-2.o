@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">LocalCast</string>
+    <string name="tv_remote_accessibility_description">LocalCast Smart TV Remote Control Accessibility Service</string>
+</resources>

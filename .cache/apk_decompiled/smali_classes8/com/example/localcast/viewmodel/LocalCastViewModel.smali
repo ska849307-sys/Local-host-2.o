@@ -2956,9 +2956,7 @@
     nop
 
     .line 485
-    iget-boolean v4, v0, Lcom/example/localcast/viewmodel/LocalCastViewModel;->isRoleConfigured:Z
-
-    xor-int/2addr v2, v4
+    const/4 v2, 0x0
 
     invoke-static {v2}, Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;
 
