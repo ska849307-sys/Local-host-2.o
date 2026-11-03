@@ -31,6 +31,9 @@ import com.example.ui.theme.DarkBackground
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.PureBlack
 
+import com.example.localcast.model.AppMode
+import com.example.localcast.ui.tv.TvMainContainer
+
 class MainActivity : ComponentActivity() {
 
     private val viewModel: LocalCastViewModel by viewModels()
@@ -41,6 +44,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MyApplicationTheme {
+                val appMode by viewModel.appMode.collectAsState()
                 val currentScreen by viewModel.currentScreen.collectAsState()
                 val context = LocalContext.current
 
@@ -50,52 +54,59 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                BackHandler(enabled = currentScreen != MobileScreen.HOME) {
-                    viewModel.navigateTo(MobileScreen.HOME)
-                }
+                if (appMode == AppMode.TV_RECEIVER) {
+                    TvMainContainer(
+                        viewModel = viewModel,
+                        onSwitchToPhone = { viewModel.setAppMode(AppMode.PHONE_SENDER) }
+                    )
+                } else {
+                    BackHandler(enabled = currentScreen != MobileScreen.HOME) {
+                        viewModel.navigateTo(MobileScreen.HOME)
+                    }
 
-                Scaffold(
-                    contentWindowInsets = if (currentScreen == MobileScreen.TV_REMOTE) {
-                        WindowInsets(0, 0, 0, 0)
-                    } else {
-                        WindowInsets.safeDrawing
-                    },
-                    containerColor = if (currentScreen == MobileScreen.TV_REMOTE) PureBlack else DarkBackground,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(if (currentScreen == MobileScreen.TV_REMOTE) PureBlack else DarkBackground)
-                ) { innerPadding ->
-                    Box(
+                    Scaffold(
+                        contentWindowInsets = if (currentScreen == MobileScreen.TV_REMOTE) {
+                            WindowInsets(0, 0, 0, 0)
+                        } else {
+                            WindowInsets.safeDrawing
+                        },
+                        containerColor = if (currentScreen == MobileScreen.TV_REMOTE) PureBlack else DarkBackground,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(
-                                if (currentScreen == MobileScreen.TV_REMOTE) {
-                                    androidx.compose.foundation.layout.PaddingValues(0.dp)
-                                } else {
-                                    innerPadding
-                                }
-                            )
                             .background(if (currentScreen == MobileScreen.TV_REMOTE) PureBlack else DarkBackground)
-                    ) {
-                        when (currentScreen) {
-                            MobileScreen.HOME -> {
-                                HomeScreen(
-                                    viewModel = viewModel,
-                                    onNavigateToRemote = { viewModel.navigateTo(MobileScreen.TV_REMOTE) },
-                                    onNavigateToPlayer = { viewModel.navigateTo(MobileScreen.VIDEO_PLAYER) }
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    if (currentScreen == MobileScreen.TV_REMOTE) {
+                                        androidx.compose.foundation.layout.PaddingValues(0.dp)
+                                    } else {
+                                        innerPadding
+                                    }
                                 )
-                            }
-                            MobileScreen.TV_REMOTE -> {
-                                MobileTvRemoteScreen(
-                                    viewModel = viewModel,
-                                    onBack = { viewModel.navigateTo(MobileScreen.HOME) }
-                                )
-                            }
-                            MobileScreen.VIDEO_PLAYER -> {
-                                VideoPlayerScreen(
-                                    viewModel = viewModel,
-                                    onBack = { viewModel.navigateTo(MobileScreen.HOME) }
-                                )
+                                .background(if (currentScreen == MobileScreen.TV_REMOTE) PureBlack else DarkBackground)
+                        ) {
+                            when (currentScreen) {
+                                MobileScreen.HOME -> {
+                                    HomeScreen(
+                                        viewModel = viewModel,
+                                        onNavigateToRemote = { viewModel.navigateTo(MobileScreen.TV_REMOTE) },
+                                        onNavigateToPlayer = { viewModel.navigateTo(MobileScreen.VIDEO_PLAYER) }
+                                    )
+                                }
+                                MobileScreen.TV_REMOTE -> {
+                                    MobileTvRemoteScreen(
+                                        viewModel = viewModel,
+                                        onBack = { viewModel.navigateTo(MobileScreen.HOME) }
+                                    )
+                                }
+                                MobileScreen.VIDEO_PLAYER -> {
+                                    VideoPlayerScreen(
+                                        viewModel = viewModel,
+                                        onBack = { viewModel.navigateTo(MobileScreen.HOME) }
+                                    )
+                                }
                             }
                         }
                     }

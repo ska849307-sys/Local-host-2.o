@@ -3226,7 +3226,8 @@ fun TvFolderBrowserScreen(
     viewModel: LocalCastViewModel,
     onBack: () -> Unit
 ) {
-    val folders by viewModel.authorizedFolders.collectAsState()
+    val rawFolders by viewModel.authorizedFolders.collectAsState()
+    val folders = remember(rawFolders) { rawFolders.filter { it.isAuthorized } }
     val overscan by viewModel.tvOverscanPadding.collectAsState()
 
     Column(
@@ -3238,33 +3239,64 @@ fun TvFolderBrowserScreen(
         TvHeader(title = "Phone Shared Folders", onBack = onBack)
         Spacer(modifier = Modifier.height(20.dp))
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            items(folders) { folder ->
-                val interactionSource = remember { MutableInteractionSource() }
-                val isFocused by interactionSource.collectIsFocusedAsState()
-                val scale by animateFloatAsState(if (isFocused) 1.05f else 1f, label = "folderScale")
+        val allowedFolders = folders.filter { it.isAuthorized }
 
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = if (isFocused) TvCardFocused else DarkSurfaceCard),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { scaleX = scale; scaleY = scale }
-                        .focusable(interactionSource = interactionSource)
-                        .clickable { viewModel.navigateTv(TvScreen.VIDEOS) }
-                        .border(if (isFocused) 3.dp else 1.5.dp, if (isFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(16.dp))
-                ) {
-                    Column(modifier = Modifier.padding(20.dp)) {
-                        Icon(Icons.Default.Folder, contentDescription = null, tint = if (isFocused) Color.White else CyanAccent, modifier = Modifier.size(40.dp))
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(folder.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
-                        Text(folder.path, style = MaterialTheme.typography.bodySmall, color = TextMuted, maxLines = 1)
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text("${folder.itemCount} Items Shared • Tap OK to open", style = MaterialTheme.typography.labelSmall, color = NeonEmerald)
+        if (allowedFolders.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Default.Folder,
+                        contentDescription = null,
+                        tint = TextMuted,
+                        modifier = Modifier.size(64.dp)
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "No Folders Shared with TV",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = TextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Folders toggled OFF on your phone are hidden. Enable access on phone to view files on TV.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextMuted,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                items(allowedFolders) { folder ->
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val isFocused by interactionSource.collectIsFocusedAsState()
+                    val scale by animateFloatAsState(if (isFocused) 1.05f else 1f, label = "folderScale")
+
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = if (isFocused) TvCardFocused else DarkSurfaceCard),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { scaleX = scale; scaleY = scale }
+                            .focusable(interactionSource = interactionSource)
+                            .clickable { viewModel.navigateTv(TvScreen.VIDEOS) }
+                            .border(if (isFocused) 3.dp else 1.5.dp, if (isFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(16.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(20.dp)) {
+                            Icon(Icons.Default.Folder, contentDescription = null, tint = if (isFocused) Color.White else CyanAccent, modifier = Modifier.size(40.dp))
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(folder.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
+                            Text(folder.path, style = MaterialTheme.typography.bodySmall, color = TextMuted, maxLines = 1)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text("${folder.itemCount} Items Shared • Tap OK to open", style = MaterialTheme.typography.labelSmall, color = NeonEmerald)
+                        }
                     }
                 }
             }
@@ -4613,3 +4645,42 @@ fun TvKeypadButton(
         }
     }
 }
+
+@Composable
+fun TvMainContainer(
+    viewModel: LocalCastViewModel,
+    onSwitchToPhone: () -> Unit
+) {
+    val currentTvScreen by viewModel.currentTvScreen.collectAsState()
+
+    BackHandler {
+        if (currentTvScreen != TvScreen.DASHBOARD) {
+            viewModel.navigateTv(TvScreen.DASHBOARD)
+        } else {
+            onSwitchToPhone()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkBackground)
+    ) {
+        when (currentTvScreen) {
+            TvScreen.WELCOME -> TvWelcomeScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) })
+            TvScreen.DASHBOARD -> TvDashboardScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) })
+            TvScreen.DISCOVERY -> TvDiscoveryScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            TvScreen.PAIRING -> TvPairingScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            TvScreen.SETTINGS -> TvSettingsScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            TvScreen.DIAGNOSTICS -> TvDiagnosticsScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            TvScreen.VIDEOS -> TvVideoLibraryScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            TvScreen.PHOTOS -> TvPhotoViewerScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            TvScreen.MUSIC -> TvMusicPlayerScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            TvScreen.FOLDERS -> TvFolderBrowserScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            TvScreen.DOWNLOADS -> TvDownloadsScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            TvScreen.PLAYER -> TvVideoPlayerScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            else -> TvDashboardScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) })
+        }
+    }
+}
+

@@ -2,6 +2,7 @@ package com.example.localcast.storage
 
 import android.content.ContentUris
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -20,8 +21,13 @@ import java.io.File
 
 class MediaRepository(private val context: Context) {
 
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("folder_permissions_prefs", Context.MODE_PRIVATE)
+
     private val _authorizedFolders = MutableStateFlow<List<MediaFolder>>(emptyList())
     val authorizedFolders: StateFlow<List<MediaFolder>> = _authorizedFolders.asStateFlow()
+
+    private val _allScannedMediaItems = mutableListOf<MediaItem>()
 
     private val _mediaItems = MutableStateFlow<List<MediaItem>>(emptyList())
     val mediaItems: StateFlow<List<MediaItem>> = _mediaItems.asStateFlow()
@@ -39,11 +45,21 @@ class MediaRepository(private val context: Context) {
     val videoScanner = VideoFileScannerService(context)
     val indexedVideosFlow = videoScanner.observeAllVideos()
 
+    private fun getFolderPrefKey(folderName: String): String {
+        return "folder_auth_" + folderName.trim().lowercase().replace(Regex("[^a-z0-9_]"), "_")
+    }
+
+    fun isFolderAuthorized(folderName: String): Boolean {
+        val key = getFolderPrefKey(folderName)
+        // Default is FALSE: if the user did not give permission, TV will NOT see it!
+        return prefs.getBoolean(key, false)
+    }
+
     suspend fun queryDeviceMediaStore(): List<MediaItem> = withContext(Dispatchers.IO) {
         val list = mutableListOf<MediaItem>()
         val foldersMap = mutableMapOf<String, Int>()
 
-        // 1. Scan Real Device Videos
+        // 1. Scan Real Device Videos safely
         try {
             val projection = arrayOf(
                 MediaStore.Video.Media._ID,
@@ -62,45 +78,52 @@ class MediaRepository(private val context: Context) {
                 null,
                 "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
             )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
-                val durCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
-                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
-                val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE)
-                val widthCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.WIDTH)
-                val heightCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.HEIGHT)
-                val bucketCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+                val idCol = cursor.getColumnIndex(MediaStore.Video.Media._ID)
+                val nameCol = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
+                val durCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Video.Media.SIZE)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Video.Media.MIME_TYPE)
+                val widthCol = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
+                val heightCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+                val bucketCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
 
                 while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idCol)
-                    val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
-                    val width = cursor.getInt(widthCol)
-                    val height = cursor.getInt(heightCol)
-                    val resolution = if (width > 0 && height > 0) "${width}x${height}" else "HD"
-                    val folder = cursor.getString(bucketCol) ?: "Videos"
-                    foldersMap[folder] = (foldersMap[folder] ?: 0) + 1
+                    try {
+                        val id = if (idCol >= 0) cursor.getLong(idCol) else continue
+                        val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+                        val width = if (widthCol >= 0) cursor.getInt(widthCol) else 0
+                        val height = if (heightCol >= 0) cursor.getInt(heightCol) else 0
+                        val resolution = if (width > 0 && height > 0) "${width}x${height}" else "HD"
+                        val folder = (if (bucketCol >= 0) cursor.getString(bucketCol) else null)?.ifBlank { "Videos" } ?: "Videos"
+                        foldersMap[folder] = (foldersMap[folder] ?: 0) + 1
 
-                    list.add(
-                        MediaItem(
-                            id = "vid_dev_$id",
-                            name = cursor.getString(nameCol) ?: "Video $id",
-                            type = MediaType.VIDEO,
-                            sizeBytes = cursor.getLong(sizeCol),
-                            durationMs = cursor.getLong(durCol),
-                            resolution = resolution,
-                            mimeType = cursor.getString(mimeCol) ?: "video/mp4",
-                            contentUri = uri.toString(),
-                            thumbnailUri = uri.toString(),
-                            folderName = folder,
-                            format = "Real Video",
-                            isSample = false
+                        val name = (if (nameCol >= 0) cursor.getString(nameCol) else null) ?: "Video $id"
+                        val dur = if (durCol >= 0) cursor.getLong(durCol) else 0L
+                        val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+                        val mime = (if (mimeCol >= 0) cursor.getString(mimeCol) else null) ?: "video/mp4"
+
+                        list.add(
+                            MediaItem(
+                                id = "vid_dev_$id",
+                                name = name,
+                                type = MediaType.VIDEO,
+                                sizeBytes = size,
+                                durationMs = dur,
+                                resolution = resolution,
+                                mimeType = mime,
+                                contentUri = uri.toString(),
+                                thumbnailUri = uri.toString(),
+                                folderName = folder,
+                                format = "Real Video",
+                                isSample = false
+                            )
                         )
-                    )
+                    } catch (_: Exception) {}
                 }
             }
         } catch (_: Exception) {}
 
-        // 2. Scan Real Device Photos
+        // 2. Scan Real Device Photos safely
         try {
             val projection = arrayOf(
                 MediaStore.Images.Media._ID,
@@ -118,43 +141,49 @@ class MediaRepository(private val context: Context) {
                 null,
                 "${MediaStore.Images.Media.DATE_MODIFIED} DESC"
             )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
-                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
-                val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
-                val widthCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.WIDTH)
-                val heightCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.HEIGHT)
-                val bucketCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+                val idCol = cursor.getColumnIndex(MediaStore.Images.Media._ID)
+                val nameCol = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Images.Media.SIZE)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
+                val widthCol = cursor.getColumnIndex(MediaStore.Images.Media.WIDTH)
+                val heightCol = cursor.getColumnIndex(MediaStore.Images.Media.HEIGHT)
+                val bucketCol = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
 
                 while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idCol)
-                    val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
-                    val width = cursor.getInt(widthCol)
-                    val height = cursor.getInt(heightCol)
-                    val resolution = if (width > 0 && height > 0) "${width}x${height}" else ""
-                    val folder = cursor.getString(bucketCol) ?: "Camera"
-                    foldersMap[folder] = (foldersMap[folder] ?: 0) + 1
+                    try {
+                        val id = if (idCol >= 0) cursor.getLong(idCol) else continue
+                        val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+                        val width = if (widthCol >= 0) cursor.getInt(widthCol) else 0
+                        val height = if (heightCol >= 0) cursor.getInt(heightCol) else 0
+                        val resolution = if (width > 0 && height > 0) "${width}x${height}" else ""
+                        val folder = (if (bucketCol >= 0) cursor.getString(bucketCol) else null)?.ifBlank { "Camera" } ?: "Camera"
+                        foldersMap[folder] = (foldersMap[folder] ?: 0) + 1
 
-                    list.add(
-                        MediaItem(
-                            id = "img_dev_$id",
-                            name = cursor.getString(nameCol) ?: "Photo $id",
-                            type = MediaType.PHOTO,
-                            sizeBytes = cursor.getLong(sizeCol),
-                            resolution = resolution,
-                            mimeType = cursor.getString(mimeCol) ?: "image/jpeg",
-                            contentUri = uri.toString(),
-                            thumbnailUri = uri.toString(),
-                            folderName = folder,
-                            format = "Real Photo",
-                            isSample = false
+                        val name = (if (nameCol >= 0) cursor.getString(nameCol) else null) ?: "Photo $id"
+                        val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+                        val mime = (if (mimeCol >= 0) cursor.getString(mimeCol) else null) ?: "image/jpeg"
+
+                        list.add(
+                            MediaItem(
+                                id = "img_dev_$id",
+                                name = name,
+                                type = MediaType.PHOTO,
+                                sizeBytes = size,
+                                resolution = resolution,
+                                mimeType = mime,
+                                contentUri = uri.toString(),
+                                thumbnailUri = uri.toString(),
+                                folderName = folder,
+                                format = "Real Photo",
+                                isSample = false
+                            )
                         )
-                    )
+                    } catch (_: Exception) {}
                 }
             }
         } catch (_: Exception) {}
 
-        // 3. Scan Real Device Audio / Music
+        // 3. Scan Real Device Audio / Music safely
         try {
             val projection = arrayOf(
                 MediaStore.Audio.Media._ID,
@@ -173,60 +202,125 @@ class MediaRepository(private val context: Context) {
                 null,
                 "${MediaStore.Audio.Media.DATE_MODIFIED} DESC"
             )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
-                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-                val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-                val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
-                val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
+                val idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
+                val nameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+                val titleCol = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
+                val artistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+                val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
+                val durCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
 
                 while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idCol)
-                    val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
-                    val title = cursor.getString(titleCol) ?: cursor.getString(nameCol) ?: "Audio $id"
-                    val artist = cursor.getString(artistCol) ?: "Unknown Artist"
-                    val album = cursor.getString(albumCol) ?: "Music"
-                    foldersMap["Music"] = (foldersMap["Music"] ?: 0) + 1
+                    try {
+                        val id = if (idCol >= 0) cursor.getLong(idCol) else continue
+                        val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                        val title = (if (titleCol >= 0) cursor.getString(titleCol) else null)
+                            ?: (if (nameCol >= 0) cursor.getString(nameCol) else null)
+                            ?: "Audio $id"
+                        val artist = (if (artistCol >= 0) cursor.getString(artistCol) else null) ?: "Unknown Artist"
+                        val album = (if (albumCol >= 0) cursor.getString(albumCol) else null) ?: "Music"
+                        foldersMap["Music"] = (foldersMap["Music"] ?: 0) + 1
 
-                    list.add(
-                        MediaItem(
-                            id = "audio_dev_$id",
-                            name = title,
-                            type = MediaType.AUDIO,
-                            sizeBytes = cursor.getLong(sizeCol),
-                            durationMs = cursor.getLong(durCol),
-                            mimeType = cursor.getString(mimeCol) ?: "audio/mpeg",
-                            contentUri = uri.toString(),
-                            thumbnailUri = null,
-                            folderName = "Music",
-                            artist = artist,
-                            album = album,
-                            format = "Real Audio",
-                            isSample = false
+                        val dur = if (durCol >= 0) cursor.getLong(durCol) else 0L
+                        val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+                        val mime = (if (mimeCol >= 0) cursor.getString(mimeCol) else null) ?: "audio/mpeg"
+
+                        list.add(
+                            MediaItem(
+                                id = "audio_dev_$id",
+                                name = title,
+                                type = MediaType.AUDIO,
+                                sizeBytes = size,
+                                durationMs = dur,
+                                mimeType = mime,
+                                contentUri = uri.toString(),
+                                thumbnailUri = null,
+                                folderName = "Music",
+                                artist = artist,
+                                album = album,
+                                format = "Real Audio",
+                                isSample = false
+                            )
                         )
-                    )
+                    } catch (_: Exception) {}
                 }
             }
         } catch (_: Exception) {}
 
-        // Map real device folders
+        // Map real device folders with STRICT persistent authorization
         val realFolders = foldersMap.map { (name, count) ->
+            val authorized = isFolderAuthorized(name)
             MediaFolder(
                 id = "folder_${name.hashCode()}",
                 name = name,
                 path = "/storage/emulated/0/$name",
                 itemCount = count,
-                isAuthorized = true
+                isAuthorized = authorized
             )
         }
-        if (realFolders.isNotEmpty()) {
-            _authorizedFolders.value = realFolders
-        }
 
-        _mediaItems.value = list
-        list
+        _authorizedFolders.value = realFolders
+
+        synchronized(_allScannedMediaItems) {
+            _allScannedMediaItems.clear()
+            _allScannedMediaItems.addAll(list)
+        }
+        filterAuthorizedMedia()
+        _mediaItems.value
+    }
+
+    /**
+     * Filters all scanned media files. ONLY media items from folders that
+     * have isAuthorized == true will appear in _mediaItems.
+     * Items from unapproved folders (videos or photos) are completely removed!
+     */
+    fun filterAuthorizedMedia() {
+        val authFolders = _authorizedFolders.value.filter { it.isAuthorized }
+        val authFolderNames = authFolders.map { it.name.trim().lowercase() }.toSet()
+
+        synchronized(_allScannedMediaItems) {
+            _mediaItems.value = _allScannedMediaItems.filter { item ->
+                val fName = item.folderName.trim().lowercase()
+                fName in authFolderNames
+            }
+        }
+    }
+
+    fun toggleFolderAuthorization(folderId: String) {
+        val currentList = _authorizedFolders.value
+        val target = currentList.find { it.id == folderId } ?: return
+        val newAuth = !target.isAuthorized
+
+        // Persist to SharedPreferences
+        val key = getFolderPrefKey(target.name)
+        prefs.edit().putBoolean(key, newAuth).apply()
+
+        _authorizedFolders.value = currentList.map {
+            if (it.id == folderId) it.copy(isAuthorized = newAuth) else it
+        }
+        filterAuthorizedMedia()
+    }
+
+    fun setFolderAuthorization(folderName: String, isAuthorized: Boolean) {
+        val key = getFolderPrefKey(folderName)
+        prefs.edit().putBoolean(key, isAuthorized).apply()
+
+        _authorizedFolders.value = _authorizedFolders.value.map {
+            if (it.name.equals(folderName, ignoreCase = true)) it.copy(isAuthorized = isAuthorized) else it
+        }
+        filterAuthorizedMedia()
+    }
+
+    fun grantAllFolders(authorize: Boolean) {
+        val editor = prefs.edit()
+        val updated = _authorizedFolders.value.map {
+            editor.putBoolean(getFolderPrefKey(it.name), authorize)
+            it.copy(isAuthorized = authorize)
+        }
+        editor.apply()
+        _authorizedFolders.value = updated
+        filterAuthorizedMedia()
     }
 
     fun addPickedMedia(uri: Uri, mimeType: String, name: String, sizeBytes: Long, durationMs: Long = 0L) {
@@ -245,20 +339,37 @@ class MediaRepository(private val context: Context) {
             mimeType = mimeType,
             contentUri = uri.toString(),
             thumbnailUri = if (type == MediaType.PHOTO || type == MediaType.VIDEO) uri.toString() else null,
-            folderName = "Phone Storage",
+            folderName = "Phone Shared",
             format = mimeType.substringAfterLast("/", ""),
             isSample = false
         )
-        _mediaItems.value = listOf(item) + _mediaItems.value.filter { it.contentUri != uri.toString() }
-    }
+        // Ensure "Phone Shared" folder exists and is authorized
+        val key = getFolderPrefKey("Phone Shared")
+        prefs.edit().putBoolean(key, true).apply()
 
-    fun toggleFolderAuthorization(folderId: String) {
-        _authorizedFolders.value = _authorizedFolders.value.map {
-            if (it.id == folderId) it.copy(isAuthorized = !it.isAuthorized) else it
+        val existingFolder = _authorizedFolders.value.find { it.name == "Phone Shared" }
+        if (existingFolder == null) {
+            val newFolder = MediaFolder(
+                id = "folder_phone_shared",
+                name = "Phone Shared",
+                path = "/storage/emulated/0/Phone Shared",
+                itemCount = 1,
+                isAuthorized = true
+            )
+            _authorizedFolders.value = _authorizedFolders.value + newFolder
         }
+
+        synchronized(_allScannedMediaItems) {
+            _allScannedMediaItems.removeAll { it.contentUri == uri.toString() }
+            _allScannedMediaItems.add(0, item)
+        }
+        filterAuthorizedMedia()
     }
 
     fun addSafAuthorizedFolder(uri: Uri, folderName: String) {
+        val key = getFolderPrefKey(folderName)
+        prefs.edit().putBoolean(key, true).apply()
+
         val newFolder = MediaFolder(
             id = "saf_${System.currentTimeMillis()}",
             name = folderName,
@@ -267,6 +378,7 @@ class MediaRepository(private val context: Context) {
             isAuthorized = true
         )
         _authorizedFolders.value = _authorizedFolders.value + newFolder
+        filterAuthorizedMedia()
     }
 
     fun addTransfer(item: TransferItem) {
@@ -344,7 +456,7 @@ class MediaRepository(private val context: Context) {
 
     fun loadTvDownloadedFiles(): List<MediaItem> {
         val list = mutableListOf<MediaItem>()
-        
+
         // 1. Scan App External Movies directory and its LocalCast subfolder
         context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)?.let { moviesDir ->
             scanDirectoryForVideos(moviesDir, list)

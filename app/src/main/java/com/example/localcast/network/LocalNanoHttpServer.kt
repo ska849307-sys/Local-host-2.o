@@ -285,6 +285,13 @@ class LocalNanoHttpServer(
                 return jsonResponse(Status.UNAUTHORIZED, resp.toString())
             }
             val mediaId = uri.removePrefix("/api/v1/thumbnail/").substringBefore("?").trim()
+            if (!authorizedMediaMap.containsKey(mediaId)) {
+                val resp = JSONObject().apply {
+                    put("error", "Access Denied")
+                    put("message", "Folder access not granted on phone.")
+                }
+                return jsonResponse(Status.FORBIDDEN, resp.toString())
+            }
             return handleThumbnailRequest(session, mediaId)
         }
 
@@ -369,71 +376,75 @@ class LocalNanoHttpServer(
     }
 
     private fun handleStreamRequest(session: IHTTPSession, mediaId: String): Response {
-        var mediaItem = authorizedMediaMap[mediaId]
+        val mediaItem = authorizedMediaMap[mediaId]
         if (mediaItem == null) {
-            mediaItem = kotlinx.coroutines.runBlocking {
-                videoDao.getVideoById(mediaId)?.toMediaItem()
+            val resp = JSONObject().apply {
+                put("error", "Access Denied")
+                put("message", "This folder is not authorized on the phone. TV access is blocked.")
             }
-            if (mediaItem != null) {
-                authorizedMediaMap[mediaItem.id] = mediaItem
-            }
-        }
-        if (mediaItem == null) {
-            return jsonResponse(Status.NOT_FOUND, """{"error":"Media item not found or unauthorized"}""")
+            return jsonResponse(Status.FORBIDDEN, resp.toString())
         }
 
         val totalLength = mediaItem.sizeBytes
         val mimeType = mediaItem.mimeType.ifEmpty { "video/mp4" }
         val rangeHeader = session.headers["range"]
 
-        if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
-            // Parse Range: bytes=start-end
-            val rangeSpec = rangeHeader.removePrefix("bytes=").trim()
-            val dashIdx = rangeSpec.indexOf('-')
-            var start = 0L
-            var end = totalLength - 1
+        try {
+            if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+                // Parse Range: bytes=start-end
+                val rangeSpec = rangeHeader.removePrefix("bytes=").trim()
+                val dashIdx = rangeSpec.indexOf('-')
+                var start = 0L
+                var end = totalLength - 1
 
-            if (dashIdx != -1) {
-                val startStr = rangeSpec.substring(0, dashIdx).trim()
-                val endStr = rangeSpec.substring(dashIdx + 1).trim()
-                if (startStr.isNotEmpty()) start = startStr.toLongOrNull() ?: 0L
-                if (endStr.isNotEmpty()) end = endStr.toLongOrNull() ?: (totalLength - 1)
-            }
+                if (dashIdx != -1) {
+                    val startStr = rangeSpec.substring(0, dashIdx).trim()
+                    val endStr = rangeSpec.substring(dashIdx + 1).trim()
+                    if (startStr.isNotEmpty()) start = startStr.toLongOrNull() ?: 0L
+                    if (endStr.isNotEmpty()) end = endStr.toLongOrNull() ?: (totalLength - 1)
+                }
 
-            if (start > end || start >= totalLength) {
-                val resp = newFixedLengthResponse(Status.RANGE_NOT_SATISFIABLE, "text/plain", null, 0)
-                resp.addHeader("Content-Range", "bytes */$totalLength")
+                if (start > end || start >= totalLength) {
+                    val resp = newFixedLengthResponse(Status.RANGE_NOT_SATISFIABLE, "text/plain", null, 0)
+                    resp.addHeader("Content-Range", "bytes */$totalLength")
+                    addCorsHeaders(resp)
+                    return resp
+                }
+
+                end = end.coerceAtMost(totalLength - 1)
+                val contentLength = end - start + 1
+                val stream = if (session.method == Method.GET) {
+                    createRangeInputStream(mediaItem, start, contentLength)
+                } else {
+                    ByteArrayInputStream(ByteArray(0))
+                }
+
+                val resp = newFixedLengthResponse(Status.PARTIAL_CONTENT, mimeType, stream, contentLength)
+                resp.addHeader("Content-Range", "bytes $start-$end/$totalLength")
+                resp.addHeader("Accept-Ranges", "bytes")
+                resp.addHeader("Connection", "keep-alive")
+                addCorsHeaders(resp)
+                return resp
+            } else {
+                // Full content
+                val stream = if (session.method == Method.GET) {
+                    createRangeInputStream(mediaItem, 0L, totalLength)
+                } else {
+                    ByteArrayInputStream(ByteArray(0))
+                }
+
+                val resp = newFixedLengthResponse(Status.OK, mimeType, stream, totalLength)
+                resp.addHeader("Accept-Ranges", "bytes")
+                resp.addHeader("Connection", "keep-alive")
                 addCorsHeaders(resp)
                 return resp
             }
-
-            end = end.coerceAtMost(totalLength - 1)
-            val contentLength = end - start + 1
-            val stream = if (session.method == Method.GET) {
-                createRangeInputStream(mediaItem, start, contentLength)
-            } else {
-                ByteArrayInputStream(ByteArray(0))
+        } catch (e: Exception) {
+            val errResp = JSONObject().apply {
+                put("error", "Stream Error")
+                put("message", e.message ?: "Could not open media stream")
             }
-
-            val resp = newFixedLengthResponse(Status.PARTIAL_CONTENT, mimeType, stream, contentLength)
-            resp.addHeader("Content-Range", "bytes $start-$end/$totalLength")
-            resp.addHeader("Accept-Ranges", "bytes")
-            resp.addHeader("Connection", "keep-alive")
-            addCorsHeaders(resp)
-            return resp
-        } else {
-            // Full content
-            val stream = if (session.method == Method.GET) {
-                createRangeInputStream(mediaItem, 0L, totalLength)
-            } else {
-                ByteArrayInputStream(ByteArray(0))
-            }
-
-            val resp = newFixedLengthResponse(Status.OK, mimeType, stream, totalLength)
-            resp.addHeader("Accept-Ranges", "bytes")
-            resp.addHeader("Connection", "keep-alive")
-            addCorsHeaders(resp)
-            return resp
+            return jsonResponse(Status.INTERNAL_ERROR, errResp.toString())
         }
     }
 
@@ -517,14 +528,12 @@ class LocalNanoHttpServer(
             thumbnailCache.get(mediaId)?.let { return it }
         }
 
-        var mediaItem = authorizedMediaMap[mediaId]
+        val mediaItem = authorizedMediaMap[mediaId]
         if (mediaItem == null) {
-            mediaItem = kotlinx.coroutines.runBlocking {
-                videoDao.getVideoById(mediaId)?.toMediaItem()
-            }
-            if (mediaItem != null) {
-                authorizedMediaMap[mediaItem.id] = mediaItem
-            }
+            val emptyBitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            val baos = ByteArrayOutputStream()
+            emptyBitmap.compress(Bitmap.CompressFormat.JPEG, 50, baos)
+            return baos.toByteArray()
         }
 
         val bitmap: Bitmap? = if (mediaItem != null) {
