@@ -391,8 +391,9 @@ class LocalHttpServer(
     ) {
         try {
             var stream: InputStream? = null
-            if (item.contentUri != null && item.contentUri.startsWith("content://")) {
-                val uri = Uri.parse(item.contentUri)
+            val contentUri = item.contentUri
+            if (contentUri != null && contentUri.startsWith("content://")) {
+                val uri = Uri.parse(contentUri)
                 stream = context.contentResolver.openInputStream(uri)
             }
 

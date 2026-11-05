@@ -449,10 +449,11 @@ class LocalNanoHttpServer(
     }
 
     private fun createRangeInputStream(item: MediaItem, offset: Long, length: Long): InputStream {
+        val contentUri = item.contentUri
         // 1. High-Performance direct FileDescriptor streaming for content:// URIs (Lossless original quality)
-        if (item.contentUri != null && item.contentUri.startsWith("content://")) {
+        if (contentUri != null && contentUri.startsWith("content://")) {
             try {
-                val uri = Uri.parse(item.contentUri)
+                val uri = Uri.parse(contentUri)
                 val pfd = context.contentResolver.openFileDescriptor(uri, "r")
                 if (pfd != null) {
                     val fis = java.io.FileInputStream(pfd.fileDescriptor)
@@ -462,7 +463,7 @@ class LocalNanoHttpServer(
             } catch (_: Exception) {
                 // Secondary stream fallback if PFD not available
                 try {
-                    val uri = Uri.parse(item.contentUri)
+                    val uri = Uri.parse(contentUri)
                     val input = context.contentResolver.openInputStream(uri)
                     if (input != null) {
                         var skipped = 0L
@@ -478,9 +479,9 @@ class LocalNanoHttpServer(
         }
 
         // 2. Direct file:// URI or local disk file
-        if (item.contentUri != null && item.contentUri.startsWith("file://")) {
+        if (contentUri != null && contentUri.startsWith("file://")) {
             try {
-                val path = Uri.parse(item.contentUri).path ?: ""
+                val path = Uri.parse(contentUri).path ?: ""
                 val file = java.io.File(path)
                 if (file.exists()) {
                     val fis = java.io.FileInputStream(file)
@@ -491,14 +492,15 @@ class LocalNanoHttpServer(
         }
 
         // 3. Fallback to asset stream if packaged
-        if (item.contentUri != null && item.contentUri.startsWith("asset:///")) {
+        if (contentUri != null && contentUri.startsWith("asset:///")) {
             try {
-                val assetPath = item.contentUri.removePrefix("asset:///")
+                val assetPath = contentUri.removePrefix("asset:///")
                 val input = context.assets.open(assetPath)
                 input.skip(offset)
                 return BoundedInputStream(input, length)
             } catch (_: Exception) {}
         }
+
 
         // 4. Safe binary test stream for unit testing
         val cappedLength = length.coerceAtMost(5 * 1024 * 1024)

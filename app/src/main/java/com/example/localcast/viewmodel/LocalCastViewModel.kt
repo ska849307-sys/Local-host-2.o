@@ -85,6 +85,9 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
 
     // Keys for Gamepad Customization
     companion object {
+        @Volatile
+        var instance: LocalCastViewModel? = null
+
         const val KEY_GAMEPAD_OVERALL_SCALE = "key_gamepad_overall_scale"
         const val KEY_GAMEPAD_VERTICAL_OFFSET = "key_gamepad_vertical_offset"
         const val KEY_GAMEPAD_DPAD_SCALE = "key_gamepad_dpad_scale"
@@ -193,10 +196,11 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     fun savePlaybackPosition(item: MediaItem, pos: Long, dur: Long) {
         val rec = PlaybackProgress(
             videoKey = item.id,
-            videoTitle = item.name,
+            videoId = item.id,
+            videoName = item.name,
             positionMs = pos,
             durationMs = dur,
-            lastPlayedAt = System.currentTimeMillis()
+            lastPlayedTimestamp = System.currentTimeMillis()
         )
         playbackHistoryMap[item.id] = rec
         continueWatchingList.value = playbackHistoryMap.values.toList()
@@ -209,9 +213,10 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun playContinueWatching(record: PlaybackProgress) {
         val item = mediaRepository.mediaItems.value.find { it.id == record.videoKey }
-            ?: MediaItem(id = record.videoKey, name = record.videoTitle, durationMs = record.durationMs)
+            ?: MediaItem(id = record.videoKey, name = record.videoName, durationMs = record.durationMs)
         playTvVideo(item)
     }
+
 
     fun selectTvPhoto(index: Int) {
         activePhotoIndex.value = index
@@ -342,12 +347,35 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         vibrate(25)
     }
 
+    fun toggleFolderAuthorization(folderId: String) {
+        toggleFolderPermission(folderId)
+    }
+
+    /**
+     * Dedicated Save Button Action requested by the user:
+     * 1. Permanently commits all folder privacy states to SharedPreferences synchronously.
+     * 2. Refreshes the local media list and updates the TV HTTP server whitelist.
+     * 3. Refreshes TV connected views so unauthorized photos/videos disappear immediately.
+     * 4. Emits haptic vibration and user confirmation Toast.
+     */
+    fun saveAndApplyFolderPermissions() {
+        val saved = mediaRepository.saveFolderPermissions()
+        val currentItems = mediaRepository.mediaItems.value
+        localServer?.updateAuthorizedItems(currentItems)
+
+        val allowedCount = mediaRepository.authorizedFolders.value.count { it.isAuthorized }
+        val totalCount = mediaRepository.authorizedFolders.value.size
+        _toastEvent.tryEmit("✓ Settings saved! $allowedCount of $totalCount folders shared. App refreshed.")
+        vibrate(50)
+    }
+
     fun grantAllFolders(authorize: Boolean) {
         mediaRepository.grantAllFolders(authorize)
         localServer?.updateAuthorizedItems(mediaRepository.mediaItems.value)
         _toastEvent.tryEmit(if (authorize) "All folders shared with TV" else "All folders hidden from TV")
         vibrate(35)
     }
+
 
     fun pickMedia(uri: Uri, mimeType: String, name: String, sizeBytes: Long, durationMs: Long = 0L) {
         mediaRepository.addPickedMedia(uri, mimeType, name, sizeBytes, durationMs)
@@ -462,6 +490,7 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     private var simulatedPlaybackJob: Job? = null
 
     init {
+        instance = this
         // Start Local HTTP server for TV streaming
         try {
             val srv = LocalNanoHttpServer(application, serverPort = 8080)

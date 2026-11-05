@@ -292,9 +292,9 @@ class MediaRepository(private val context: Context) {
         val target = currentList.find { it.id == folderId } ?: return
         val newAuth = !target.isAuthorized
 
-        // Persist to SharedPreferences
+        // Persist immediately to SharedPreferences with synchronous commit()
         val key = getFolderPrefKey(target.name)
-        prefs.edit().putBoolean(key, newAuth).apply()
+        prefs.edit().putBoolean(key, newAuth).commit()
 
         _authorizedFolders.value = currentList.map {
             if (it.id == folderId) it.copy(isAuthorized = newAuth) else it
@@ -302,9 +302,19 @@ class MediaRepository(private val context: Context) {
         filterAuthorizedMedia()
     }
 
+    fun saveFolderPermissions(): Boolean {
+        val editor = prefs.edit()
+        _authorizedFolders.value.forEach { folder ->
+            editor.putBoolean(getFolderPrefKey(folder.name), folder.isAuthorized)
+        }
+        val success = editor.commit()
+        filterAuthorizedMedia()
+        return success
+    }
+
     fun setFolderAuthorization(folderName: String, isAuthorized: Boolean) {
         val key = getFolderPrefKey(folderName)
-        prefs.edit().putBoolean(key, isAuthorized).apply()
+        prefs.edit().putBoolean(key, isAuthorized).commit()
 
         _authorizedFolders.value = _authorizedFolders.value.map {
             if (it.name.equals(folderName, ignoreCase = true)) it.copy(isAuthorized = isAuthorized) else it
@@ -318,10 +328,11 @@ class MediaRepository(private val context: Context) {
             editor.putBoolean(getFolderPrefKey(it.name), authorize)
             it.copy(isAuthorized = authorize)
         }
-        editor.apply()
+        editor.commit()
         _authorizedFolders.value = updated
         filterAuthorizedMedia()
     }
+
 
     fun addPickedMedia(uri: Uri, mimeType: String, name: String, sizeBytes: Long, durationMs: Long = 0L) {
         val type = when {
