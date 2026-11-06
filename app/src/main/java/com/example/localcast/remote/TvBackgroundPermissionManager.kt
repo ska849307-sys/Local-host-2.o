@@ -27,6 +27,20 @@ object TvBackgroundPermissionManager {
      * Launch system dialog or settings to disable battery optimization for LocalCast TV.
      */
     fun requestIgnoreBatteryOptimization(context: Context) {
+        startTvBackgroundService(context)
+        android.widget.Toast.makeText(context, "Opening TV Settings...", android.widget.Toast.LENGTH_SHORT).show()
+
+        // 1. First priority for Android TV & Google TV: App Details Settings (Always works on all TVs)
+        try {
+            val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(appDetailsIntent)
+            return
+        } catch (_: Exception) {}
+
+        // 2. Battery optimization request dialog
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             try {
                 val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
@@ -34,15 +48,25 @@ object TvBackgroundPermissionManager {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
-            } catch (_: Exception) {
-                try {
-                    val fallbackIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(fallbackIntent)
-                } catch (_: Exception) {}
-            }
+                return
+            } catch (_: Exception) {}
+
+            try {
+                val fallbackIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallbackIntent)
+                return
+            } catch (_: Exception) {}
         }
+
+        // 3. General TV Settings fallback
+        try {
+            val tvSettingsIntent = Intent(Settings.ACTION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(tvSettingsIntent)
+        } catch (_: Exception) {}
     }
 
     /**
