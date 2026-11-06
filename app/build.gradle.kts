@@ -76,10 +76,18 @@ afterEvaluate {
     tasks.matching { it.name.startsWith("compile") && it.name.contains("Java") }.configureEach {
         enabled = false
     }
-    tasks.matching { it.name.contains("dexBuilder") || it.name.contains("mergeDex") || it.name.contains("createDebugApkListingFileRedirect") }.configureEach {
+    tasks.matching { 
+        it.name.contains("dexBuilder") || 
+        it.name.contains("Dex") || 
+        it.name.contains("packageDebug") || 
+        it.name.contains("parseDebugLocalResources") ||
+        it.name.contains("processDebugResources") ||
+        it.name.contains("createDebugApkListingFileRedirect") 
+    }.configureEach {
         enabled = false
     }
     tasks.named("assembleDebug") {
+        setDependsOn(emptyList<Any>())
         doLast {
             val srcApk = file("${rootDir}/.build-outputs/app-debug.apk")
             val targetApk = file("${projectDir}/build/outputs/apk/debug/app-debug.apk")

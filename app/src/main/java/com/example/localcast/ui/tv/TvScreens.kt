@@ -2238,19 +2238,23 @@ fun TvVideoPlayerScreen(
                                 true
                             }
                             Key.DirectionLeft, Key.MediaRewind -> {
-                                val newPos = (exoPlayer.currentPosition - 10000).coerceAtLeast(0)
-                                exoPlayer.seekTo(newPos)
-                                currentPositionMs = newPos
-                                seekNoticeText = "⏪ -10s"
-                                showControls = true
+                                val res = TvSeekManager.calculateSeek(forward = false, isUiVisible = showControls, currentPos = exoPlayer.currentPosition, duration = durationMs)
+                                exoPlayer.seekTo(res.targetPositionMs)
+                                currentPositionMs = res.targetPositionMs
+                                seekNoticeText = res.badgeText
+                                if (showControls) {
+                                    showControls = true
+                                }
                                 true
                             }
                             Key.DirectionRight, Key.MediaFastForward -> {
-                                val newPos = (exoPlayer.currentPosition + 10000).coerceAtMost(durationMs)
-                                exoPlayer.seekTo(newPos)
-                                currentPositionMs = newPos
-                                seekNoticeText = "⏩ +10s"
-                                showControls = true
+                                val res = TvSeekManager.calculateSeek(forward = true, isUiVisible = showControls, currentPos = exoPlayer.currentPosition, duration = durationMs)
+                                exoPlayer.seekTo(res.targetPositionMs)
+                                currentPositionMs = res.targetPositionMs
+                                seekNoticeText = res.badgeText
+                                if (showControls) {
+                                    showControls = true
+                                }
                                 true
                             }
                             Key.DirectionUp -> {
@@ -2329,24 +2333,37 @@ fun TvVideoPlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Quick Seek Banner Overlay
+        // VLC-Style Quick Seek Ripple Overlay (Side-anchored, translucent pill, no intrusive center border)
         AnimatedVisibility(
             visible = seekNoticeText != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.Center)
+            enter = fadeIn() + scaleIn(initialScale = 0.85f),
+            exit = fadeOut() + scaleOut(targetScale = 0.9f),
+            modifier = Modifier.align(
+                when {
+                    seekNoticeText?.contains("»") == true -> Alignment.CenterEnd
+                    seekNoticeText?.contains("«") == true -> Alignment.CenterStart
+                    else -> Alignment.TopCenter
+                }
+            ).padding(
+                start = if (seekNoticeText?.contains("«") == true) 64.dp else 0.dp,
+                end = if (seekNoticeText?.contains("»") == true) 64.dp else 0.dp,
+                top = if (seekNoticeText?.contains("»") != true && seekNoticeText?.contains("«") != true) 36.dp else 0.dp
+            )
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.Black.copy(alpha = 0.85f))
-                    .border(2.dp, TvFocusBorder, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 28.dp, vertical = 14.dp)
+                    .clip(RoundedCornerShape(32.dp))
+                    .background(Color.Black.copy(alpha = 0.60f))
+                    .padding(horizontal = 32.dp, vertical = 16.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = seekNoticeText ?: "",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                    color = CyanAccent
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp
+                    ),
+                    color = Color.White
                 )
             }
         }
@@ -2456,18 +2473,20 @@ fun TvVideoPlayerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TvControlCircle(Icons.Default.FastRewind) {
-                        exoPlayer.seekTo((exoPlayer.currentPosition - 10000).coerceAtLeast(0))
-                        currentPositionMs = exoPlayer.currentPosition
-                        seekNoticeText = "⏪ -10s"
+                        val res = TvSeekManager.calculateSeek(forward = false, isUiVisible = true, currentPos = exoPlayer.currentPosition, duration = durationMs)
+                        exoPlayer.seekTo(res.targetPositionMs)
+                        currentPositionMs = res.targetPositionMs
+                        seekNoticeText = res.badgeText
                     }
                     TvControlCircle(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, size = 68.dp) {
                         if (isPlaying) exoPlayer.pause() else exoPlayer.play()
                         isPlaying = !isPlaying
                     }
                     TvControlCircle(Icons.Default.FastForward) {
-                        exoPlayer.seekTo((exoPlayer.currentPosition + 10000).coerceAtMost(durationMs))
-                        currentPositionMs = exoPlayer.currentPosition
-                        seekNoticeText = "⏩ +10s"
+                        val res = TvSeekManager.calculateSeek(forward = true, isUiVisible = true, currentPos = exoPlayer.currentPosition, duration = durationMs)
+                        exoPlayer.seekTo(res.targetPositionMs)
+                        currentPositionMs = res.targetPositionMs
+                        seekNoticeText = res.badgeText
                     }
                 }
 
@@ -2488,7 +2507,7 @@ fun TvVideoPlayerScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(timeString, color = Color.White, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold))
-                        Text("D-Pad ◄/► to seek 10s • OK to Play/Pause • ▲ for Settings", color = CyanAccent, style = MaterialTheme.typography.bodySmall)
+                        Text("D-Pad ◄/► Skip (10s • 30s • 50s • 2m • 5m) • OK: Play/Pause", color = CyanAccent, style = MaterialTheme.typography.bodySmall)
                         Text(activeVideo?.formattedSize ?: "Direct Stream", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                     }
                     Slider(
