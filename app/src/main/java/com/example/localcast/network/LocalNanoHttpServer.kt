@@ -54,11 +54,33 @@ class LocalNanoHttpServer(
     private val activePairRequests = ConcurrentHashMap<String, com.example.localcast.model.IncomingPairRequest>()
     var onIncomingPairRequest: ((com.example.localcast.model.IncomingPairRequest) -> Unit)? = null
 
+    private val trustedPrefs by lazy {
+        context.getSharedPreferences("localcast_trusted_devices", Context.MODE_PRIVATE)
+    }
+
+    fun isDeviceTrusted(clientIp: String): Boolean {
+        if (clientIp.isBlank()) return false
+        val prefs = trustedPrefs
+        return prefs.getBoolean("trusted_all", false) || prefs.getBoolean(clientIp, false)
+    }
+
+    fun saveTrustedDevice(clientIp: String) {
+        try {
+            val editor = trustedPrefs.edit()
+            if (clientIp.isNotBlank()) {
+                editor.putBoolean(clientIp, true)
+            }
+            editor.putBoolean("trusted_all", true)
+            editor.apply()
+        } catch (_: Exception) {}
+    }
+
     fun approvePairRequest(requestId: String): String? {
         val req = activePairRequests[requestId] ?: return null
         val token = createSession(req.clientName, req.clientIp)
         req.approvedToken = token
         req.status = com.example.localcast.model.PairRequestStatus.APPROVED
+        saveTrustedDevice(req.clientIp)
         return token
     }
 
@@ -209,6 +231,7 @@ class LocalNanoHttpServer(
 
             return if (pairingService.verifyPin(submittedPin)) {
                 val token = createSession(clientName, clientIp)
+                saveTrustedDevice(clientIp)
                 val resp = JSONObject().apply {
                     put("success", true)
                     put("token", token)
@@ -225,7 +248,7 @@ class LocalNanoHttpServer(
             }
         }
 
-        // 1-Click Pair Request from TV (triggers instant popup on mobile phone)
+        // 1-Click Pair Request from TV (auto-accepts if trusted from previous connection)
         if (uri == "/api/v1/pair-request" && method == Method.POST) {
             val body = HashMap<String, String>()
             try { session.parseBody(body) } catch (_: Exception) {}
@@ -233,22 +256,43 @@ class LocalNanoHttpServer(
             val jsonBody = try { JSONObject(postData) } catch (_: Exception) { JSONObject() }
             val clientName = jsonBody.optString("clientName", "Android TV ($clientIp)")
             val reqId = "req_${System.currentTimeMillis()}_${(1000..9999).random()}"
+            val isTrusted = isDeviceTrusted(clientIp)
+
             val pairReq = com.example.localcast.model.IncomingPairRequest(
                 requestId = reqId,
                 clientName = clientName,
                 clientIp = clientIp,
-                status = com.example.localcast.model.PairRequestStatus.PENDING
+                status = if (isTrusted) com.example.localcast.model.PairRequestStatus.APPROVED else com.example.localcast.model.PairRequestStatus.PENDING
             )
-            activePairRequests[reqId] = pairReq
-            onIncomingPairRequest?.invoke(pairReq)
 
-            val resp = JSONObject().apply {
-                put("success", true)
-                put("requestId", reqId)
-                put("status", "PENDING")
-                put("message", "Pair request sent to mobile phone. Please accept on phone screen.")
+            if (isTrusted) {
+                // Auto-approve: issue token immediately, DO NOT show popup on phone
+                val token = createSession(clientName, clientIp)
+                pairReq.approvedToken = token
+                activePairRequests[reqId] = pairReq
+                saveTrustedDevice(clientIp)
+
+                val resp = JSONObject().apply {
+                    put("success", true)
+                    put("requestId", reqId)
+                    put("status", "APPROVED")
+                    put("token", token)
+                    put("message", "Auto-connected trusted TV device")
+                }
+                return jsonResponse(Status.OK, resp.toString())
+            } else {
+                // First-time pair: notify phone user to allow
+                activePairRequests[reqId] = pairReq
+                onIncomingPairRequest?.invoke(pairReq)
+
+                val resp = JSONObject().apply {
+                    put("success", true)
+                    put("requestId", reqId)
+                    put("status", "PENDING")
+                    put("message", "Pair request sent to mobile phone. Please accept on phone screen.")
+                }
+                return jsonResponse(Status.OK, resp.toString())
             }
-            return jsonResponse(Status.OK, resp.toString())
         }
 
         // Pair request approval status polling endpoint
@@ -295,8 +339,8 @@ class LocalNanoHttpServer(
             return handleThumbnailRequest(session, mediaId)
         }
 
-        // Authenticate all remaining endpoints
-        if (!isSessionValid(token)) {
+        // Authenticate all remaining endpoints (allow valid session token or trusted device)
+        if (!isSessionValid(token) && !isDeviceTrusted(clientIp)) {
             val resp = JSONObject().apply {
                 put("error", "Unauthorized")
                 put("message", "Missing or expired session token. Please re-pair with PIN.")

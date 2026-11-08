@@ -693,9 +693,25 @@ fun TvPairingScreen(
     }
     var activeField by remember { mutableStateOf("PIN") } // "PIN" or "IP"
 
+    val context = LocalContext.current
+    val tvPrefs = remember { context.getSharedPreferences("localcast_tv_prefs", Context.MODE_PRIVATE) }
+    var hasAutoConnected by remember { mutableStateOf(false) }
+
     LaunchedEffect(discoveredPhones) {
-        if (discoveredPhones.isNotEmpty() && (hostInput.isEmpty() || hostInput == "192.168.43.1" || hostInput == detectedSubnetGateway)) {
-            hostInput = discoveredPhones.first().ip
+        if (discoveredPhones.isNotEmpty()) {
+            val phone = discoveredPhones.first()
+            if (hostInput.isEmpty() || hostInput == "192.168.43.1" || hostInput == detectedSubnetGateway) {
+                hostInput = phone.ip
+            }
+            val lastPairedIp = tvPrefs.getString("last_paired_phone_ip", "")
+            val isAutoEnabled = tvPrefs.getBoolean("auto_reconnect_enabled", false)
+            if (!hasAutoConnected && !isWaitingApproval && (lastPairedIp == phone.ip || (lastPairedIp.isNullOrEmpty() && isAutoEnabled))) {
+                hasAutoConnected = true
+                viewModel.requestOneClickPairing(phone, onConnected = {
+                    tvPrefs.edit().putString("last_paired_phone_ip", phone.ip).putBoolean("auto_reconnect_enabled", true).apply()
+                    onPairedSuccess()
+                })
+            }
         }
     }
 
@@ -811,6 +827,7 @@ fun TvPairingScreen(
                     TvButton(
                         text = "Connect",
                         onClick = {
+                            tvPrefs.edit().putString("last_paired_phone_ip", phone.ip).putBoolean("auto_reconnect_enabled", true).apply()
                             viewModel.requestOneClickPairing(phone, onConnected = onPairedSuccess)
                         },
                         icon = Icons.Default.Bolt,
