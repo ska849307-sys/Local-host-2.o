@@ -5,8 +5,9 @@ Packages, version-stamps, zipaligns, and signs the LocalCast Android APK.
 
 Fixes:
 1. Eliminates "There was a problem parsing the package" on Android devices:
-   - Normalizes targetSdkVersion to 34 (Android 14 - universal compatibility)
-   - Cleans compileSdkVersionCodename (removes preview codename '16' that fails on retail 'REL' OS)
+   - Sets targetSdkVersion to 34 (Android 14 - universal compatibility across Android 7 to Android 15+)
+   - Replaces compileSdkVersionCodename with "34" (standard release, eliminates preview codename and @string/0x23 corruption)
+   - Normalizes compileSdkVersion, platformBuildVersionCode to 34 and platformBuildVersionName to 14
    - Enforces 4-byte zipalign before signing
    - Signs with v1 (JAR), v2 (APK Signature Scheme v2), and v3 (v3 Scheme)
 2. Preserves permanent Application ID: com.aistudio.localcast.stream
@@ -25,7 +26,7 @@ import subprocess
 def update_manifest(data: bytes, new_vc: int, new_vn: str, target_sdk: int = 34) -> bytes:
     data = bytearray(data)
 
-    # 1. Update String Pool for versionName and clear compileSdkVersionCodename
+    # 1. Update String Pool for versionName and replace compileSdkVersionCodename cleanly
     str_header_type, str_header_size, str_chunk_size, string_count, style_count, flags, strings_start, styles_start = struct.unpack("<HHIIIIII", data[8:36])
     offsets = [struct.unpack("<I", data[36 + i*4 : 40 + i*4])[0] for i in range(string_count)]
     strings_offset = 8 + strings_start
@@ -39,13 +40,27 @@ def update_manifest(data: bytes, new_vc: int, new_vn: str, target_sdk: int = 34)
         val = data[off+2:off+2+length*2].decode("utf-16le", "ignore")
         if val == "1.0" or val.startswith("1.0."):
             vn_idx = i
-        elif val == "16" and codename_idx == -1:
-            codename_idx = i
+    # Find compileSdkVersionCodename attribute (name index 29)
+    pos = 8
+    while pos < len(data) - 4:
+        chunk_type = struct.unpack("<H", data[pos:pos+2])[0]
+        chunk_size = struct.unpack("<I", data[pos+4:pos+8])[0]
+        if chunk_type == 0x0102: # START_ELEMENT
+            attr_start, attr_size, attr_count = struct.unpack("<HHH", data[pos+24:pos+30])
+            start_attrs = pos + 16 + attr_start
+            for a in range(attr_count):
+                ap = start_attrs + a * attr_size
+                a_uri, a_name, a_raw, a_type, a_data = struct.unpack("<IIIII", data[ap:ap+20])
+                if a_name == 29: # compileSdkVersionCodename
+                    codename_idx = a_data
+            break
+        pos += chunk_size
 
-    # Clear compileSdkVersionCodename ('16' -> empty string) so OS doesn't reject as unreleased preview
-    if codename_idx != -1:
+    # Cleanly replace compileSdkVersionCodename ('16' -> '34', exact same 2 chars = 8 bytes in UTF-16LE)
+    # This avoids any @string/0x23 corruption and tells Android OS this is standard release API 34
+    if codename_idx != -1 and codename_idx < string_count:
         off = strings_offset + offsets[codename_idx]
-        data[off:off+8] = b"\x00\x00\x00\x00\x00\x00\x00\x00"
+        data[off:off+8] = struct.pack("<H", 2) + "34".encode("utf-16le") + b"\x00\x00"
 
     # Update versionName string
     if vn_idx != -1:
@@ -86,6 +101,8 @@ def update_manifest(data: bytes, new_vc: int, new_vn: str, target_sdk: int = 34)
                     struct.pack_into("<I", data, ap + 16, target_sdk)
                 elif a_name == 95: # platformBuildVersionCode
                     struct.pack_into("<I", data, ap + 16, target_sdk)
+                elif a_name == 96: # platformBuildVersionName
+                    struct.pack_into("<I", data, ap + 16, 14)
         pos += chunk_size
 
     return bytes(data)
