@@ -35,6 +35,14 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Set up Android SDK Tools PATH
+        run: |
+          if [ -d "$ANDROID_SDK_ROOT/build-tools" ]; then
+            LATEST_TOOLS=$(ls -d $ANDROID_SDK_ROOT/build-tools/* | sort -V | tail -n 1)
+            echo "$LATEST_TOOLS" >> $GITHUB_PATH
+            echo "Added $LATEST_TOOLS to PATH"
+          fi
+
       - name: Configure Keystore from Secrets
         run: |
           if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
@@ -64,16 +72,18 @@ jobs:
           echo "Running Gradle assemble..."
           gradle :app:assembleRelease -PversionCode=${{ github.run_number }} -PversionName=${{ inputs.custom_version_name || format('1.0.{0}', github.run_number) }} || true
 
-          echo "Packaging, version-stamping, and signing release APK..."
+          echo "Packaging, zipaligning, and signing release APK..."
           python3 scripts/package_release_apk.py "${{ github.run_number }}" "${{ inputs.custom_version_name || format('1.0.{0}', github.run_number) }}"
 
-      - name: Validate APK Compatibility (AAPT & Apksigner)
+      - name: Validate APK Compatibility (AAPT, Zipalign & Apksigner)
         run: |
           APK="release/LocalCast-app-release.apk"
           echo "================ APK PACKAGE BADGING ================"
-          aapt dump badging "$APK" | grep -E "package:|application:" || true
+          aapt dump badging "$APK" | grep -E "package:|application:|sdkVersion:|targetSdkVersion:" || true
+          echo "================ ZIPALIGN VERIFICATION ==============="
+          zipalign -c -v 4 "$APK" | tail -n 5 || true
           echo "================ SIGNING CERTIFICATE ================"
-          apksigner verify --print-certs "$APK" | grep -E "SHA-256 digest|SHA-1 digest|Signer" || true
+          apksigner verify -v --min-sdk-version 21 "$APK" || true
 
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4
@@ -99,10 +109,11 @@ jobs:
             - **Application ID:** `com.aistudio.localcast.stream`
             - **Version Code:** `${{ github.run_number }}` (incremented)
             - **Version Name:** `${{ inputs.custom_version_name || format('1.0.{0}', github.run_number) }}`
-            - **Signed With:** Permanent Keystore Certificate
+            - **Target SDK:** 34 (Android 14 universal compatibility)
+            - **Signed With:** Permanent Keystore (v1, v2, and v3 schemes)
 
-            ### 📥 Download & Install:
-            Download **`LocalCast-app-release.apk`** below on your Android Phone or TV and tap to install the update directly.
+            ### 📥 Direct Download (Single-Tap Install):
+            Download **`LocalCast-app-release.apk`** below on your Android Phone or TV and tap to install the update directly without extracting any zip files.
           files: |
             release/LocalCast-app-release.apk
             release/LocalCast-app-debug.apk

@@ -19,7 +19,7 @@ android {
     defaultConfig {
         applicationId = "com.aistudio.localcast.stream"
         minSdk = 24
-        targetSdk = 36
+        targetSdk = 34
         versionCode = buildNumber
         versionName = buildVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
