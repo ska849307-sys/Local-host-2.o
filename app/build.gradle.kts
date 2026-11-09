@@ -27,25 +27,28 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    val keystoreFile = System.getenv("KEYSTORE_FILE")?.let { file(it) }
-        ?: if (file("${rootDir}/release.keystore").exists()) {
-            file("${rootDir}/release.keystore")
-        } else if (file("${rootDir}/debug.keystore").exists()) {
-            file("${rootDir}/debug.keystore")
-        } else if (file("${rootDir}/debug.keystore.base64").exists()) {
-            // Auto-restore debug.keystore from permanent base64 if running in CI or fresh clone
+    val rawKeystorePath = System.getenv("KEYSTORE_FILE")
+    val keystoreFile = when {
+        rawKeystorePath != null && file(rawKeystorePath).isAbsolute && file(rawKeystorePath).exists() -> file(rawKeystorePath)
+        rawKeystorePath != null && rootProject.file(rawKeystorePath).exists() -> rootProject.file(rawKeystorePath)
+        rawKeystorePath != null && project.file(rawKeystorePath).exists() -> project.file(rawKeystorePath)
+        rootProject.file("release.keystore").exists() -> rootProject.file("release.keystore")
+        project.file("release.keystore").exists() -> project.file("release.keystore")
+        rootProject.file("debug.keystore").exists() -> rootProject.file("debug.keystore")
+        project.file("debug.keystore").exists() -> project.file("debug.keystore")
+        rootProject.file("debug.keystore.base64").exists() -> {
             try {
-                val b64 = file("${rootDir}/debug.keystore.base64").readText().trim()
+                val b64 = rootProject.file("debug.keystore.base64").readText().trim()
                 val decoded = Base64.getMimeDecoder().decode(b64)
-                val target = file("${rootDir}/debug.keystore")
+                val target = rootProject.file("debug.keystore")
                 target.writeBytes(decoded)
                 target
             } catch (_: Exception) {
-                file("${rootDir}/debug.keystore")
+                rootProject.file("debug.keystore")
             }
-        } else {
-            file("${rootDir}/debug.keystore")
         }
+        else -> rootProject.file("debug.keystore")
+    }
     val keystorePassword = System.getenv("KEYSTORE_PASSWORD") ?: "android"
     val keystoreAlias = System.getenv("KEY_ALIAS") ?: "androiddebugkey"
     val keystoreKeyPassword = System.getenv("KEY_PASSWORD") ?: "android"
