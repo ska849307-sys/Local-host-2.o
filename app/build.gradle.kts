@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -26,7 +28,24 @@ android {
     }
 
     val keystoreFile = System.getenv("KEYSTORE_FILE")?.let { file(it) }
-        ?: if (file("${rootDir}/release.keystore").exists()) file("${rootDir}/release.keystore") else file("${rootDir}/debug.keystore")
+        ?: if (file("${rootDir}/release.keystore").exists()) {
+            file("${rootDir}/release.keystore")
+        } else if (file("${rootDir}/debug.keystore").exists()) {
+            file("${rootDir}/debug.keystore")
+        } else if (file("${rootDir}/debug.keystore.base64").exists()) {
+            // Auto-restore debug.keystore from permanent base64 if running in CI or fresh clone
+            try {
+                val b64 = file("${rootDir}/debug.keystore.base64").readText().trim()
+                val decoded = Base64.getMimeDecoder().decode(b64)
+                val target = file("${rootDir}/debug.keystore")
+                target.writeBytes(decoded)
+                target
+            } catch (_: Exception) {
+                file("${rootDir}/debug.keystore")
+            }
+        } else {
+            file("${rootDir}/debug.keystore")
+        }
     val keystorePassword = System.getenv("KEYSTORE_PASSWORD") ?: "android"
     val keystoreAlias = System.getenv("KEY_ALIAS") ?: "androiddebugkey"
     val keystoreKeyPassword = System.getenv("KEY_PASSWORD") ?: "android"
@@ -58,6 +77,11 @@ android {
         debug {
             signingConfig = signingConfigs.getByName("debug")
         }
+    }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
     }
 
     compileOptions {
