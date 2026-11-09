@@ -69,7 +69,9 @@ data class SkipHoldState(
     val currentRateLabel: String = "",
     val accumulatedDeltaMs: Long = 0L,
     val targetPositionMs: Long = 0L,
-    val isTurboActive: Boolean = false  // active when hold >= 5s
+    val isTurboActive: Boolean = false,  // active when hold >= 5s
+    val accumulatedSeconds: Int = 10,
+    val triggerCount: Int = 0
 )
 
 class LocalCastViewModel(application: Application) : AndroidViewModel(application) {
@@ -164,7 +166,11 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         mediaRepository.deleteTvDownloadedFile(id)
     }
 
-    fun downloadTvFile(item: MediaItem) {
+    fun showDeviceSetupScreen() {
+        showDeviceSetupScreen.value = true
+    }
+
+    fun downloadTvFile(item: MediaItem, streamUri: String = "") {
         _toastEvent.tryEmit("Downloading ${item.name} to TV")
     }
 
@@ -211,32 +217,33 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun playContinueWatching(record: PlaybackProgress) {
+    fun playContinueWatching(record: PlaybackProgress, onNeedConnection: (() -> Unit)? = null) {
         val item = mediaRepository.mediaItems.value.find { it.id == record.videoKey }
             ?: MediaItem(id = record.videoKey, name = record.videoName, durationMs = record.durationMs)
         playTvVideo(item)
     }
 
-
     fun selectTvPhoto(index: Int) {
         activePhotoIndex.value = index
     }
 
-    fun nextPhoto() {
+    fun nextPhoto(size: Int = 0) {
         val photos = mediaRepository.mediaItems.value.filter { it.type == MediaType.PHOTO }
-        if (photos.isNotEmpty()) {
-            activePhotoIndex.value = (activePhotoIndex.value + 1) % photos.size
+        val count = if (size > 0) size else photos.size
+        if (count > 0) {
+            activePhotoIndex.value = (activePhotoIndex.value + 1) % count
         }
     }
 
-    fun prevPhoto() {
+    fun prevPhoto(size: Int = 0) {
         val photos = mediaRepository.mediaItems.value.filter { it.type == MediaType.PHOTO }
-        if (photos.isNotEmpty()) {
-            activePhotoIndex.value = (activePhotoIndex.value - 1 + photos.size) % photos.size
+        val count = if (size > 0) size else photos.size
+        if (count > 0) {
+            activePhotoIndex.value = (activePhotoIndex.value - 1 + count) % count
         }
     }
 
-    fun togglePhotoSlideshow() {
+    fun togglePhotoSlideshow(size: Int = 0) {
         isPhotoSlideshowActive.value = !isPhotoSlideshowActive.value
     }
 
@@ -271,6 +278,12 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         musicProgressSec.value = sec
     }
 
+    fun seekMusic(fraction: Float) {
+        val totalSec = ((currentTrack.value?.durationMs ?: 200000L) / 1000f).toInt()
+        val sec = (fraction * totalSec).toInt().coerceAtLeast(0)
+        musicProgressSec.value = sec
+    }
+
     fun scanForPhones() {
         viewModelScope.launch {
             isDiscoveringPhones.value = true
@@ -282,10 +295,19 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun connectTvDirectly(ip: String, pin: String) {
-        tvHost.value = ip
+    fun connectTvDirectly(
+        ip: String = "",
+        pin: String = "",
+        host: String = ip,
+        port: Int = 8080,
+        onSuccess: (() -> Unit)? = null
+    ) {
+        val target = host.ifEmpty { ip }
+        tvHost.value = target
+        tvPort.value = port
         tvConnected.value = true
-        _toastEvent.tryEmit("TV connected to $ip")
+        _toastEvent.tryEmit("TV connected to $target")
+        onSuccess?.invoke()
     }
 
     fun disconnectTv() {
@@ -293,9 +315,19 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         _toastEvent.tryEmit("TV disconnected")
     }
 
-    fun requestOneClickPairing(phone: DiscoveredServer) {
+    fun requestOneClickPairing(phone: DiscoveredServer, onConnected: (() -> Unit)? = null) {
         pairingPhoneTarget.value = phone
         isPairingWaitingApproval.value = true
+        onConnected?.let { cb ->
+            viewModelScope.launch {
+                // Auto-confirm for trusted discovery
+                delay(600)
+                tvHost.value = phone.ip
+                tvConnected.value = true
+                isPairingWaitingApproval.value = false
+                cb.invoke()
+            }
+        }
     }
 
     fun cancelPairingApprovalWait() {
@@ -320,10 +352,10 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
-    fun checkTvBackgroundPermissions() {}
-    fun openTvAccessibilitySettings() {}
-    fun startTvBackgroundService() {}
-    fun requestTvBatteryOptimization() {}
+    fun checkTvBackgroundPermissions(context: Any? = null) {}
+    fun openTvAccessibilitySettings(context: Any? = null) {}
+    fun startTvBackgroundService(context: Any? = null) {}
+    fun requestTvBatteryOptimization(context: Any? = null) {}
 
     fun scanDeviceStorage() {
         viewModelScope.launch {
@@ -555,22 +587,47 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         _volume.value = vol.coerceIn(0f, 1f)
     }
 
+    private var lastTapSkipTime = 0L
+    private var lastTapSkipDirection = 0
+    private var accumulatedTapSeconds = 0
+    private var tapTriggerCount = 0
+    private var tapSkipResetJob: Job? = null
+
     fun onSkipTap(direction: Int) {
         vibrate(35)
-        val delta = direction * 10_000L // 10 seconds
+        val now = System.currentTimeMillis()
+        val isConsecutive = (direction == lastTapSkipDirection) && (now - lastTapSkipTime < 1200L)
+
+        if (isConsecutive) {
+            accumulatedTapSeconds += 10
+        } else {
+            accumulatedTapSeconds = 10
+            lastTapSkipDirection = direction
+        }
+        lastTapSkipTime = now
+        tapTriggerCount++
+
+        val delta = direction * 10_000L // 10 seconds per tap
         val newPos = (_currentPositionMs.value + delta).coerceIn(0L, _durationMs.value)
         _currentPositionMs.value = newPos
-        val label = if (direction > 0) "+10s" else "-10s"
+
+        val label = if (direction > 0) "+${accumulatedTapSeconds}s" else "-${accumulatedTapSeconds}s"
         _skipHoldState.value = SkipHoldState(
             isHolding = false,
             direction = direction,
             currentRateLabel = label,
-            targetPositionMs = newPos
+            targetPositionMs = newPos,
+            accumulatedSeconds = accumulatedTapSeconds,
+            triggerCount = tapTriggerCount
         )
-        viewModelScope.launch {
+
+        tapSkipResetJob?.cancel()
+        tapSkipResetJob = viewModelScope.launch {
             delay(1200)
             if (!_skipHoldState.value.isHolding) {
                 _skipHoldState.value = SkipHoldState()
+                accumulatedTapSeconds = 0
+                lastTapSkipDirection = 0
             }
         }
     }

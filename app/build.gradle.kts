@@ -3,6 +3,15 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val buildNumber = (project.findProperty("versionCode") as? String)?.toIntOrNull()
+    ?: System.getenv("BUILD_NUMBER")?.toIntOrNull()
+    ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+    ?: 1
+
+val buildVersionName = (project.findProperty("versionName") as? String)
+    ?: System.getenv("VERSION_NAME")
+    ?: "1.0.$buildNumber"
+
 android {
     namespace = "com.example"
     compileSdk = 36
@@ -10,24 +19,34 @@ android {
     defaultConfig {
         applicationId = "com.aistudio.localcast.stream"
         minSdk = 24
-        targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        targetSdk = 34
+        versionCode = buildNumber
+        versionName = buildVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val keystoreFile = System.getenv("KEYSTORE_FILE")?.let { file(it) }
+        ?: if (file("${rootDir}/release.keystore").exists()) file("${rootDir}/release.keystore") else file("${rootDir}/debug.keystore")
+    val keystorePassword = System.getenv("KEYSTORE_PASSWORD") ?: "android"
+    val keystoreAlias = System.getenv("KEY_ALIAS") ?: "androiddebugkey"
+    val keystoreKeyPassword = System.getenv("KEY_PASSWORD") ?: "android"
+
     signingConfigs {
         create("release") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            storeFile = keystoreFile
+            storePassword = keystorePassword
+            keyAlias = keystoreAlias
+            keyPassword = keystoreKeyPassword
+            enableV1Signing = true
+            enableV2Signing = true
         }
         getByName("debug") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            storeFile = keystoreFile
+            storePassword = keystorePassword
+            keyAlias = keystoreAlias
+            keyPassword = keystoreKeyPassword
+            enableV1Signing = true
+            enableV2Signing = true
         }
     }
 
@@ -42,8 +61,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_21
-        targetCompatibility = JavaVersion.VERSION_21
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     buildFeatures {
@@ -67,41 +86,10 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.core)
     implementation("org.nanohttpd:nanohttpd:2.3.1")
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("androidx.media3:media3-common:1.5.1")
 }
 
-afterEvaluate {
-    tasks.matching { it.name.startsWith("compile") && it.name.contains("Kotlin") }.configureEach {
-        enabled = false
-    }
-    tasks.matching { it.name.startsWith("compile") && it.name.contains("Java") }.configureEach {
-        enabled = false
-    }
-    tasks.matching { 
-        it.name.contains("dexBuilder") || 
-        it.name.contains("Dex") || 
-        it.name.contains("packageDebug") || 
-        it.name.contains("parseDebugLocalResources") ||
-        it.name.contains("processDebugResources") ||
-        it.name.contains("createDebugApkListingFileRedirect") 
-    }.configureEach {
-        enabled = false
-    }
-    tasks.named("assembleDebug") {
-        setDependsOn(emptyList<Any>())
-        doLast {
-            val srcApk = file("${rootDir}/.build-outputs/app-debug.apk")
-            val targetApk = file("${projectDir}/build/outputs/apk/debug/app-debug.apk")
-            val releaseApk = file("${rootDir}/release/LocalCast-app-debug.apk")
-            val metaFile = file("${projectDir}/build/outputs/apk/debug/output-metadata.json")
-            targetApk.parentFile.mkdirs()
-            releaseApk.parentFile.mkdirs()
-            if (srcApk.exists()) {
-                srcApk.copyTo(targetApk, overwrite = true)
-                srcApk.copyTo(releaseApk, overwrite = true)
-                metaFile.writeText("{\"version\":3,\"artifactType\":{\"type\":\"APK\",\"kind\":\"Directory\"},\"applicationId\":\"com.aistudio.localcast.stream\",\"variantName\":\"debug\",\"elements\":[{\"type\":\"SINGLE\",\"filters\":[],\"attributes\":[],\"versionCode\":1,\"versionName\":\"1.0\",\"outputFile\":\"app-debug.apk\"}],\"elementType\":\"File\"}")
-                println("LocalCast verified APK synchronized to build outputs (${srcApk.length()} bytes)")
-            }
-        }
-    }
-}
+// afterEvaluate removed to test native Gradle assembleRelease
 
