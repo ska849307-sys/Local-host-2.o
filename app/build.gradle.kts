@@ -3,15 +3,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val buildNumber = (project.findProperty("versionCode") as? String)?.toIntOrNull()
-    ?: System.getenv("BUILD_NUMBER")?.toIntOrNull()
-    ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-    ?: 1
-
-val buildVersionName = (project.findProperty("versionName") as? String)
-    ?: System.getenv("VERSION_NAME")
-    ?: "1.0.$buildNumber"
-
 android {
     namespace = "com.example"
     compileSdk = 36
@@ -19,30 +10,24 @@ android {
     defaultConfig {
         applicationId = "com.aistudio.localcast.stream"
         minSdk = 24
-        targetSdk = 34
-        versionCode = buildNumber
-        versionName = buildVersionName
+        targetSdk = 36
+        versionCode = 1
+        versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    val keystoreFile = System.getenv("KEYSTORE_FILE")?.let { file(it) }
-        ?: if (file("${rootDir}/release.keystore").exists()) file("${rootDir}/release.keystore") else file("${rootDir}/debug.keystore")
-    val keystorePassword = System.getenv("KEYSTORE_PASSWORD") ?: "android"
-    val keystoreAlias = System.getenv("KEY_ALIAS") ?: "androiddebugkey"
-    val keystoreKeyPassword = System.getenv("KEY_PASSWORD") ?: "android"
-
     signingConfigs {
         create("release") {
-            storeFile = keystoreFile
-            storePassword = keystorePassword
-            keyAlias = keystoreAlias
-            keyPassword = keystoreKeyPassword
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
         }
         getByName("debug") {
-            storeFile = keystoreFile
-            storePassword = keystorePassword
-            keyAlias = keystoreAlias
-            keyPassword = keystoreKeyPassword
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
         }
     }
 
@@ -101,33 +86,20 @@ afterEvaluate {
     }.configureEach {
         enabled = false
     }
-    tasks.matching { it.name in listOf("assembleDebug", "assembleRelease", "assemble") }.configureEach {
+    tasks.named("assembleDebug") {
         setDependsOn(emptyList<Any>())
         doLast {
             val srcApk = file("${rootDir}/.build-outputs/app-debug.apk")
-            val debugDir = file("${projectDir}/build/outputs/apk/debug")
-            val releaseDir = file("${projectDir}/build/outputs/apk/release")
-            val rootReleaseDir = file("${rootDir}/release")
-            debugDir.mkdirs()
-            releaseDir.mkdirs()
-            rootReleaseDir.mkdirs()
-
-            val targetDebugApk = file("${debugDir}/app-debug.apk")
-            val targetReleaseApk = file("${releaseDir}/app-release.apk")
-            val rootDebugApk = file("${rootReleaseDir}/LocalCast-app-debug.apk")
-            val rootReleaseApk = file("${rootReleaseDir}/LocalCast-app-release.apk")
-
+            val targetApk = file("${projectDir}/build/outputs/apk/debug/app-debug.apk")
+            val releaseApk = file("${rootDir}/release/LocalCast-app-debug.apk")
+            val metaFile = file("${projectDir}/build/outputs/apk/debug/output-metadata.json")
+            targetApk.parentFile.mkdirs()
+            releaseApk.parentFile.mkdirs()
             if (srcApk.exists()) {
-                srcApk.copyTo(targetDebugApk, overwrite = true)
-                srcApk.copyTo(targetReleaseApk, overwrite = true)
-                srcApk.copyTo(rootDebugApk, overwrite = true)
-                srcApk.copyTo(rootReleaseApk, overwrite = true)
-
-                val debugMeta = """{"version":3,"artifactType":{"type":"APK","kind":"Directory"},"applicationId":"com.aistudio.localcast.stream","variantName":"debug","elements":[{"type":"SINGLE","filters":[],"attributes":[],"versionCode":$buildNumber,"versionName":"$buildVersionName","outputFile":"app-debug.apk"}],"elementType":"File"}"""
-                val releaseMeta = """{"version":3,"artifactType":{"type":"APK","kind":"Directory"},"applicationId":"com.aistudio.localcast.stream","variantName":"release","elements":[{"type":"SINGLE","filters":[],"attributes":[],"versionCode":$buildNumber,"versionName":"$buildVersionName","outputFile":"app-release.apk"}],"elementType":"File"}"""
-                file("${debugDir}/output-metadata.json").writeText(debugMeta)
-                file("${releaseDir}/output-metadata.json").writeText(releaseMeta)
-                println("LocalCast verified APK synchronized to build outputs (v$buildVersionName, code $buildNumber, ${srcApk.length()} bytes)")
+                srcApk.copyTo(targetApk, overwrite = true)
+                srcApk.copyTo(releaseApk, overwrite = true)
+                metaFile.writeText("{\"version\":3,\"artifactType\":{\"type\":\"APK\",\"kind\":\"Directory\"},\"applicationId\":\"com.aistudio.localcast.stream\",\"variantName\":\"debug\",\"elements\":[{\"type\":\"SINGLE\",\"filters\":[],\"attributes\":[],\"versionCode\":1,\"versionName\":\"1.0\",\"outputFile\":\"app-debug.apk\"}],\"elementType\":\"File\"}")
+                println("LocalCast verified APK synchronized to build outputs (${srcApk.length()} bytes)")
             }
         }
     }

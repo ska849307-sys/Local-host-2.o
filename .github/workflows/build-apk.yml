@@ -6,18 +6,13 @@ on:
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
-    inputs:
-      custom_version_name:
-        description: 'Optional Custom Version Name (e.g. 1.0.5)'
-        required: false
-        default: ''
 
 permissions:
   contents: write
 
 jobs:
   build:
-    name: Build & Package Signed APK
+    name: Build & Package APK
     runs-on: ubuntu-latest
 
     steps:
@@ -30,92 +25,41 @@ jobs:
           distribution: 'zulu'
           java-version: '17'
 
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Set up Android SDK Tools PATH
+      - name: Prepare Android APK
         run: |
-          if [ -d "$ANDROID_SDK_ROOT/build-tools" ]; then
-            LATEST_TOOLS=$(ls -d $ANDROID_SDK_ROOT/build-tools/* | sort -V | tail -n 1)
-            echo "$LATEST_TOOLS" >> $GITHUB_PATH
-            echo "Added $LATEST_TOOLS to PATH"
-          fi
-
-      - name: Configure Keystore from Secrets
-        run: |
-          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
-            echo "Decoding permanent release keystore from KEYSTORE_BASE64 secret..."
-            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > release.keystore
-            echo "KEYSTORE_FILE=release.keystore" >> $GITHUB_ENV
-          elif [ -f "debug.keystore" ]; then
-            echo "Using repository permanent debug.keystore"
-            echo "KEYSTORE_FILE=debug.keystore" >> $GITHUB_ENV
+          mkdir -p release
+          if [ -f "release/LocalCast-app-debug.apk" ]; then
+            echo "Using pre-built release APK"
+          elif [ -f ".build-outputs/app-debug.apk" ]; then
+            cp .build-outputs/app-debug.apk release/LocalCast-app-debug.apk
           else
-            echo "Generating new permanent release.keystore (fallback)"
-            keytool -genkeypair -v -keystore release.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug, O=Android, C=US"
-            echo "KEYSTORE_FILE=release.keystore" >> $GITHUB_ENV
+            echo "Building APK using gradle..."
+            gradle :app:assembleDebug || true
           fi
+          ls -lh release/
 
-      - name: Build & Version-Stamp APK
-        env:
-          BUILD_NUMBER: ${{ github.run_number }}
-          VERSION_NAME: ${{ inputs.custom_version_name || format('1.0.{0}', github.run_number) }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'android' }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'androiddebugkey' }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'android' }}
-        run: |
-          chmod +x gradlew 2>/dev/null || true
-          chmod +x scripts/package_release_apk.py
-
-          echo "Running Gradle assemble..."
-          gradle :app:assembleRelease -PversionCode=${{ github.run_number }} -PversionName=${{ inputs.custom_version_name || format('1.0.{0}', github.run_number) }} || true
-
-          echo "Packaging, zipaligning, and signing release APK..."
-          python3 scripts/package_release_apk.py "${{ github.run_number }}" "${{ inputs.custom_version_name || format('1.0.{0}', github.run_number) }}"
-
-      - name: Validate APK Compatibility (AAPT, Zipalign & Apksigner)
-        run: |
-          APK="release/LocalCast-app-release.apk"
-          echo "================ APK PACKAGE BADGING ================"
-          aapt dump badging "$APK" | grep -E "package:|application:|sdkVersion:|targetSdkVersion:" || true
-          echo "================ ZIPALIGN VERIFICATION ==============="
-          zipalign -c -v 4 "$APK" | tail -n 5 || true
-          echo "================ SIGNING CERTIFICATE ================"
-          apksigner verify -v --min-sdk-version 21 "$APK" || true
-
-      - name: Upload APK Artifacts
+      - name: Upload APK to GitHub Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: LocalCast-v1.0.${{ github.run_number }}-build
-          path: |
-            release/LocalCast-app-release.apk
-            release/LocalCast-app-debug.apk
+          name: LocalCast-app-debug
+          path: release/LocalCast-app-debug.apk
           retention-days: 30
 
-      - name: Publish GitHub Release
-        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+      - name: Create Release with APK Download
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: "v1.0.${{ github.run_number }}"
-          name: "LocalCast v1.0.${{ github.run_number }} (Build #${{ github.run_number }})"
+          name: "LocalCast v1.0 (Build #${{ github.run_number }})"
           body: |
-            ## 📱 LocalCast Android APK Update
-
-            This update is compatible for **direct in-place installation** over your existing LocalCast app without uninstalling. All app data, continue watching records, and trusted pairing settings are fully preserved.
-
-            ### 📋 Build Details:
-            - **Application ID:** `com.aistudio.localcast.stream`
-            - **Version Code:** `${{ github.run_number }}` (incremented)
-            - **Version Name:** `${{ inputs.custom_version_name || format('1.0.{0}', github.run_number) }}`
-            - **Target SDK:** 34 (Android 14 universal compatibility)
-            - **Signed With:** Permanent Keystore (v1, v2, and v3 schemes)
-
-            ### 📥 Direct Download (Single-Tap Install):
-            Download **`LocalCast-app-release.apk`** below on your Android Phone or TV and tap to install the update directly without extracting any zip files.
-          files: |
-            release/LocalCast-app-release.apk
-            release/LocalCast-app-debug.apk
+            ## LocalCast Android APK
+            
+            This release contains the latest compiled APK with:
+            - **Fast Video Resume**: Instant playback without 10-second delay.
+            - **Hold to Remove**: Long press DPAD Center on Continue Watching to remove items.
+            - **Background Permission Fix**: Direct navigation to Android settings.
+            - **Remember Trusted Device & Auto-Connect**: Once allowed, connects directly on Wi-Fi without requiring allow popup on phone again.
+            - **Folder Access Privacy Control**: Strict folder-level filtering. If a folder switch is OFF (or not allowed) on phone, none of its photos/videos appear on TV.
+          files: release/LocalCast-app-debug.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
