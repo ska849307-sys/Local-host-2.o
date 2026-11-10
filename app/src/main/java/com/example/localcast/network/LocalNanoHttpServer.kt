@@ -13,10 +13,8 @@ import android.graphics.Typeface
 import android.media.MediaMetadataRetriever
 import android.media.ThumbnailUtils
 import android.net.Uri
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.os.PowerManager
 import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
@@ -25,7 +23,6 @@ import com.example.localcast.model.MediaItem
 import com.example.localcast.pairing.PairingService
 import fi.iki.elonen.NanoHTTPD
 import fi.iki.elonen.NanoHTTPD.Response.Status
-import java.net.URLDecoder
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -123,16 +120,9 @@ class LocalNanoHttpServer(
     val port: Int
         get() = serverPort
 
-    private var wakeLock: PowerManager.WakeLock? = null
-    private var wifiLock: WifiManager.WifiLock? = null
-
     fun startSafe(): Boolean {
         return try {
-            // Use 0 (no timeout) or 120s timeout instead of NanoHTTPD's 5s SOCKET_READ_TIMEOUT!
-            // When ExoPlayer buffers chunks, it pauses socket reading for >5s.
-            // A 5s timeout causes NanoHTTPD to abort the socket and kill video streaming with black screen!
-            start(0, false)
-            acquireStreamingWakeLocks()
+            start(SOCKET_READ_TIMEOUT, false)
             true
         } catch (_: Exception) {
             false
@@ -141,41 +131,7 @@ class LocalNanoHttpServer(
 
     fun stopSafe() {
         try {
-            releaseStreamingWakeLocks()
             stop()
-        } catch (_: Exception) {}
-    }
-
-    private fun acquireStreamingWakeLocks() {
-        try {
-            if (wakeLock == null) {
-                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LocalCast:StreamingWakeLock")?.apply {
-                    setReferenceCounted(false)
-                    acquire(4 * 60 * 60 * 1000L) // 4 hours max safe timeout
-                }
-            }
-            if (wifiLock == null) {
-                val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                val lockType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                }
-                wifiLock = wm?.createWifiLock(lockType, "LocalCast:StreamingWifiLock")?.apply {
-                    setReferenceCounted(false)
-                    acquire()
-                }
-            }
-        } catch (_: Exception) {}
-    }
-
-    private fun releaseStreamingWakeLocks() {
-        try {
-            wakeLock?.let { if (it.isHeld) it.release() }
-            wakeLock = null
-            wifiLock?.let { if (it.isHeld) it.release() }
-            wifiLock = null
         } catch (_: Exception) {}
     }
 
@@ -464,11 +420,7 @@ class LocalNanoHttpServer(
     }
 
     private fun handleStreamRequest(session: IHTTPSession, mediaId: String): Response {
-        val decodedId = try { URLDecoder.decode(mediaId, "UTF-8") } catch (_: Exception) { mediaId }
         val mediaItem = authorizedMediaMap[mediaId]
-            ?: authorizedMediaMap[decodedId]
-            ?: authorizedMediaMap.values.find { it.id == mediaId || it.id == decodedId || it.name == decodedId }
-
         if (mediaItem == null) {
             val resp = JSONObject().apply {
                 put("error", "Access Denied")
@@ -477,27 +429,9 @@ class LocalNanoHttpServer(
             return jsonResponse(Status.FORBIDDEN, resp.toString())
         }
 
-        // Determine accurate real file size to avoid Content-Length mismatch EOF crashes
-        var totalLength = mediaItem.sizeBytes
-        val contentUri = mediaItem.contentUri
-        if (contentUri != null) {
-            try {
-                if (contentUri.startsWith("content://")) {
-                    context.contentResolver.openFileDescriptor(Uri.parse(contentUri), "r")?.use { pfd ->
-                        if (pfd.statSize > 0L) totalLength = pfd.statSize
-                    }
-                } else if (contentUri.startsWith("file://")) {
-                    val f = java.io.File(Uri.parse(contentUri).path ?: "")
-                    if (f.exists() && f.length() > 0L) totalLength = f.length()
-                }
-            } catch (_: Exception) {}
-        }
-        if (totalLength <= 0L) {
-            totalLength = 50 * 1024 * 1024L
-        }
-
+        val totalLength = mediaItem.sizeBytes
         val mimeType = mediaItem.mimeType.ifEmpty { "video/mp4" }
-        val rangeHeader = session.headers["range"] ?: session.headers["Range"]
+        val rangeHeader = session.headers["range"]
 
         try {
             if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
@@ -533,7 +467,6 @@ class LocalNanoHttpServer(
                 resp.addHeader("Content-Range", "bytes $start-$end/$totalLength")
                 resp.addHeader("Accept-Ranges", "bytes")
                 resp.addHeader("Connection", "keep-alive")
-                resp.addHeader("Keep-Alive", "timeout=120, max=1000")
                 addCorsHeaders(resp)
                 return resp
             } else {
@@ -547,7 +480,6 @@ class LocalNanoHttpServer(
                 val resp = newFixedLengthResponse(Status.OK, mimeType, stream, totalLength)
                 resp.addHeader("Accept-Ranges", "bytes")
                 resp.addHeader("Connection", "keep-alive")
-                resp.addHeader("Keep-Alive", "timeout=120, max=1000")
                 addCorsHeaders(resp)
                 return resp
             }
@@ -569,23 +501,7 @@ class LocalNanoHttpServer(
                 val pfd = context.contentResolver.openFileDescriptor(uri, "r")
                 if (pfd != null) {
                     val fis = java.io.FileInputStream(pfd.fileDescriptor)
-                    try {
-                        fis.channel.position(offset)
-                    } catch (_: Exception) {
-                        var skipped = 0L
-                        val tempBuf = ByteArray(8192)
-                        while (skipped < offset) {
-                            val count = fis.skip(offset - skipped)
-                            if (count > 0) {
-                                skipped += count
-                            } else {
-                                val toRead = (offset - skipped).coerceAtMost(tempBuf.size.toLong()).toInt()
-                                val r = fis.read(tempBuf, 0, toRead)
-                                if (r <= 0) break
-                                skipped += r
-                            }
-                        }
-                    }
+                    fis.channel.position(offset)
                     return BoundedInputStream(fis, length, pfd)
                 }
             } catch (_: Exception) {
@@ -595,17 +511,10 @@ class LocalNanoHttpServer(
                     val input = context.contentResolver.openInputStream(uri)
                     if (input != null) {
                         var skipped = 0L
-                        val tempBuf = ByteArray(8192)
                         while (skipped < offset) {
                             val count = input.skip(offset - skipped)
-                            if (count > 0) {
-                                skipped += count
-                            } else {
-                                val toRead = (offset - skipped).coerceAtMost(tempBuf.size.toLong()).toInt()
-                                val r = input.read(tempBuf, 0, toRead)
-                                if (r <= 0) break
-                                skipped += r
-                            }
+                            if (count <= 0) break
+                            skipped += count
                         }
                         return BoundedInputStream(input, length)
                     }
@@ -888,11 +797,6 @@ class LocalNanoHttpServer(
             val read = source.read(b, off, toRead)
             if (read != -1) remaining -= read
             return read
-        }
-
-        override fun available(): Int {
-            val srcAvail = try { source.available() } catch (_: Exception) { 0 }
-            return srcAvail.toLong().coerceAtMost(remaining).toInt()
         }
 
         override fun close() {

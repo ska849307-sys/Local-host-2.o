@@ -1,5 +1,3 @@
-import java.util.Base64
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -27,28 +25,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    val rawKeystorePath = System.getenv("KEYSTORE_FILE")
-    val keystoreFile = when {
-        rawKeystorePath != null && file(rawKeystorePath).isAbsolute && file(rawKeystorePath).exists() -> file(rawKeystorePath)
-        rawKeystorePath != null && rootProject.file(rawKeystorePath).exists() -> rootProject.file(rawKeystorePath)
-        rawKeystorePath != null && project.file(rawKeystorePath).exists() -> project.file(rawKeystorePath)
-        rootProject.file("release.keystore").exists() -> rootProject.file("release.keystore")
-        project.file("release.keystore").exists() -> project.file("release.keystore")
-        rootProject.file("debug.keystore").exists() -> rootProject.file("debug.keystore")
-        project.file("debug.keystore").exists() -> project.file("debug.keystore")
-        rootProject.file("debug.keystore.base64").exists() -> {
-            try {
-                val b64 = rootProject.file("debug.keystore.base64").readText().trim()
-                val decoded = Base64.getMimeDecoder().decode(b64)
-                val target = rootProject.file("debug.keystore")
-                target.writeBytes(decoded)
-                target
-            } catch (_: Exception) {
-                rootProject.file("debug.keystore")
-            }
-        }
-        else -> rootProject.file("debug.keystore")
-    }
+    val keystoreFile = System.getenv("KEYSTORE_FILE")?.let { file(it) }
+        ?: if (file("${rootDir}/release.keystore").exists()) file("${rootDir}/release.keystore") else file("${rootDir}/debug.keystore")
     val keystorePassword = System.getenv("KEYSTORE_PASSWORD") ?: "android"
     val keystoreAlias = System.getenv("KEY_ALIAS") ?: "androiddebugkey"
     val keystoreKeyPassword = System.getenv("KEY_PASSWORD") ?: "android"
@@ -80,11 +58,6 @@ android {
         debug {
             signingConfig = signingConfigs.getByName("debug")
         }
-    }
-
-    lint {
-        abortOnError = false
-        checkReleaseBuilds = false
     }
 
     compileOptions {

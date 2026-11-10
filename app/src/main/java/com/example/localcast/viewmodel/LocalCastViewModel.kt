@@ -69,9 +69,7 @@ data class SkipHoldState(
     val currentRateLabel: String = "",
     val accumulatedDeltaMs: Long = 0L,
     val targetPositionMs: Long = 0L,
-    val isTurboActive: Boolean = false,  // active when hold >= 5s
-    val accumulatedSeconds: Int = 10,
-    val triggerCount: Int = 0
+    val isTurboActive: Boolean = false  // active when hold >= 5s
 )
 
 class LocalCastViewModel(application: Application) : AndroidViewModel(application) {
@@ -166,11 +164,7 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         mediaRepository.deleteTvDownloadedFile(id)
     }
 
-    fun showDeviceSetupScreen() {
-        showDeviceSetupScreen.value = true
-    }
-
-    fun downloadTvFile(item: MediaItem, streamUri: String = "") {
+    fun downloadTvFile(item: MediaItem) {
         _toastEvent.tryEmit("Downloading ${item.name} to TV")
     }
 
@@ -217,33 +211,32 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun playContinueWatching(record: PlaybackProgress, onNeedConnection: (() -> Unit)? = null) {
+    fun playContinueWatching(record: PlaybackProgress) {
         val item = mediaRepository.mediaItems.value.find { it.id == record.videoKey }
             ?: MediaItem(id = record.videoKey, name = record.videoName, durationMs = record.durationMs)
         playTvVideo(item)
     }
 
+
     fun selectTvPhoto(index: Int) {
         activePhotoIndex.value = index
     }
 
-    fun nextPhoto(size: Int = 0) {
+    fun nextPhoto() {
         val photos = mediaRepository.mediaItems.value.filter { it.type == MediaType.PHOTO }
-        val count = if (size > 0) size else photos.size
-        if (count > 0) {
-            activePhotoIndex.value = (activePhotoIndex.value + 1) % count
+        if (photos.isNotEmpty()) {
+            activePhotoIndex.value = (activePhotoIndex.value + 1) % photos.size
         }
     }
 
-    fun prevPhoto(size: Int = 0) {
+    fun prevPhoto() {
         val photos = mediaRepository.mediaItems.value.filter { it.type == MediaType.PHOTO }
-        val count = if (size > 0) size else photos.size
-        if (count > 0) {
-            activePhotoIndex.value = (activePhotoIndex.value - 1 + count) % count
+        if (photos.isNotEmpty()) {
+            activePhotoIndex.value = (activePhotoIndex.value - 1 + photos.size) % photos.size
         }
     }
 
-    fun togglePhotoSlideshow(size: Int = 0) {
+    fun togglePhotoSlideshow() {
         isPhotoSlideshowActive.value = !isPhotoSlideshowActive.value
     }
 
@@ -278,12 +271,6 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         musicProgressSec.value = sec
     }
 
-    fun seekMusic(fraction: Float) {
-        val totalSec = ((currentTrack.value?.durationMs ?: 200000L) / 1000f).toInt()
-        val sec = (fraction * totalSec).toInt().coerceAtLeast(0)
-        musicProgressSec.value = sec
-    }
-
     fun scanForPhones() {
         viewModelScope.launch {
             isDiscoveringPhones.value = true
@@ -295,19 +282,10 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun connectTvDirectly(
-        ip: String = "",
-        pin: String = "",
-        host: String = ip,
-        port: Int = 8080,
-        onSuccess: (() -> Unit)? = null
-    ) {
-        val target = host.ifEmpty { ip }
-        tvHost.value = target
-        tvPort.value = port
+    fun connectTvDirectly(ip: String, pin: String) {
+        tvHost.value = ip
         tvConnected.value = true
-        _toastEvent.tryEmit("TV connected to $target")
-        onSuccess?.invoke()
+        _toastEvent.tryEmit("TV connected to $ip")
     }
 
     fun disconnectTv() {
@@ -315,19 +293,9 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         _toastEvent.tryEmit("TV disconnected")
     }
 
-    fun requestOneClickPairing(phone: DiscoveredServer, onConnected: (() -> Unit)? = null) {
+    fun requestOneClickPairing(phone: DiscoveredServer) {
         pairingPhoneTarget.value = phone
         isPairingWaitingApproval.value = true
-        onConnected?.let { cb ->
-            viewModelScope.launch {
-                // Auto-confirm for trusted discovery
-                delay(600)
-                tvHost.value = phone.ip
-                tvConnected.value = true
-                isPairingWaitingApproval.value = false
-                cb.invoke()
-            }
-        }
     }
 
     fun cancelPairingApprovalWait() {
@@ -352,10 +320,10 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
-    fun checkTvBackgroundPermissions(context: Any? = null) {}
-    fun openTvAccessibilitySettings(context: Any? = null) {}
-    fun startTvBackgroundService(context: Any? = null) {}
-    fun requestTvBatteryOptimization(context: Any? = null) {}
+    fun checkTvBackgroundPermissions() {}
+    fun openTvAccessibilitySettings() {}
+    fun startTvBackgroundService() {}
+    fun requestTvBatteryOptimization() {}
 
     fun scanDeviceStorage() {
         viewModelScope.launch {
@@ -590,7 +558,6 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     private var lastTapSkipTime = 0L
     private var lastTapSkipDirection = 0
     private var accumulatedTapSeconds = 0
-    private var tapTriggerCount = 0
     private var tapSkipResetJob: Job? = null
 
     fun onSkipTap(direction: Int) {
@@ -605,7 +572,6 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
             lastTapSkipDirection = direction
         }
         lastTapSkipTime = now
-        tapTriggerCount++
 
         val delta = direction * 10_000L // 10 seconds per tap
         val newPos = (_currentPositionMs.value + delta).coerceIn(0L, _durationMs.value)
@@ -616,9 +582,7 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
             isHolding = false,
             direction = direction,
             currentRateLabel = label,
-            targetPositionMs = newPos,
-            accumulatedSeconds = accumulatedTapSeconds,
-            triggerCount = tapTriggerCount
+            targetPositionMs = newPos
         )
 
         tapSkipResetJob?.cancel()

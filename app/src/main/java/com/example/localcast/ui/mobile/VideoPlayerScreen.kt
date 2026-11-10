@@ -38,10 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import android.app.Activity
-import android.view.WindowManager
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,8 +46,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -60,7 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.localcast.ui.components.TurboSkipIndicator
-import com.example.localcast.ui.components.YouTubeSkipRippleOverlay
 import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.localcast.viewmodel.MobileScreen
 import com.example.ui.theme.CyanAccent
@@ -85,19 +79,6 @@ fun VideoPlayerScreen(
     val durationMs by viewModel.durationMs.collectAsState()
     val connectedTv by viewModel.connectedDevice.collectAsState()
     val skipHoldState by viewModel.skipHoldState.collectAsState()
-
-    val context = LocalContext.current
-    val currentView = LocalView.current
-
-    DisposableEffect(Unit) {
-        currentView.keepScreenOn = true
-        val window = (context as? Activity)?.window
-        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose {
-            currentView.keepScreenOn = false
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-    }
 
     var showControls by remember { mutableStateOf(true) }
 
@@ -200,29 +181,15 @@ fun VideoPlayerScreen(
             }
         }
 
-        val isDoubleTapSkip = !skipHoldState.isHolding && skipHoldState.currentRateLabel.isNotEmpty()
-
-        // Authentic YouTube-Style Skip Ripple Overlay on Double Tap (Left for Rewind, Right for Forward)
-        YouTubeSkipRippleOverlay(
-            visible = isDoubleTapSkip,
-            isForward = skipHoldState.direction > 0,
-            accumulatedSeconds = skipHoldState.accumulatedSeconds,
-            triggerCount = skipHoldState.triggerCount,
-            modifier = Modifier.align(if (skipHoldState.direction > 0) Alignment.CenterEnd else Alignment.CenterStart)
+        TurboSkipIndicator(
+            skipState = skipHoldState,
+            currentPosMs = currentPosMs,
+            durationMs = durationMs,
+            formatTime = { viewModel.formatTime(it) },
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(bottom = 60.dp)
         )
-
-        // Turbo Hold Indicator (shown only during continuous 5s+ long hold seek)
-        if (skipHoldState.isHolding) {
-            TurboSkipIndicator(
-                skipState = skipHoldState,
-                currentPosMs = currentPosMs,
-                durationMs = durationMs,
-                formatTime = { viewModel.formatTime(it) },
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(bottom = 60.dp)
-            )
-        }
 
         AnimatedVisibility(
             visible = showControls,
