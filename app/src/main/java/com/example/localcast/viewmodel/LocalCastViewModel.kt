@@ -164,7 +164,7 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         mediaRepository.deleteTvDownloadedFile(id)
     }
 
-    fun downloadTvFile(item: MediaItem) {
+    fun downloadTvFile(item: MediaItem, streamUri: String = "") {
         _toastEvent.tryEmit("Downloading ${item.name} to TV")
     }
 
@@ -211,32 +211,31 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun playContinueWatching(record: PlaybackProgress) {
+    fun playContinueWatching(record: PlaybackProgress, onNeedConnection: (() -> Unit)? = null) {
         val item = mediaRepository.mediaItems.value.find { it.id == record.videoKey }
             ?: MediaItem(id = record.videoKey, name = record.videoName, durationMs = record.durationMs)
         playTvVideo(item)
     }
 
-
     fun selectTvPhoto(index: Int) {
         activePhotoIndex.value = index
     }
 
-    fun nextPhoto() {
-        val photos = mediaRepository.mediaItems.value.filter { it.type == MediaType.PHOTO }
-        if (photos.isNotEmpty()) {
-            activePhotoIndex.value = (activePhotoIndex.value + 1) % photos.size
+    fun nextPhoto(size: Int = 0) {
+        val total = if (size > 0) size else mediaRepository.mediaItems.value.filter { it.type == MediaType.PHOTO }.size
+        if (total > 0) {
+            activePhotoIndex.value = (activePhotoIndex.value + 1) % total
         }
     }
 
-    fun prevPhoto() {
-        val photos = mediaRepository.mediaItems.value.filter { it.type == MediaType.PHOTO }
-        if (photos.isNotEmpty()) {
-            activePhotoIndex.value = (activePhotoIndex.value - 1 + photos.size) % photos.size
+    fun prevPhoto(size: Int = 0) {
+        val total = if (size > 0) size else mediaRepository.mediaItems.value.filter { it.type == MediaType.PHOTO }.size
+        if (total > 0) {
+            activePhotoIndex.value = (activePhotoIndex.value - 1 + total) % total
         }
     }
 
-    fun togglePhotoSlideshow() {
+    fun togglePhotoSlideshow(size: Int = 0) {
         isPhotoSlideshowActive.value = !isPhotoSlideshowActive.value
     }
 
@@ -271,6 +270,11 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         musicProgressSec.value = sec
     }
 
+    fun seekMusic(fraction: Float) {
+        val totalSec = ((currentTrack.value?.durationMs ?: 200000L) / 1000f)
+        musicProgressSec.value = (fraction * totalSec).toInt()
+    }
+
     fun scanForPhones() {
         viewModelScope.launch {
             isDiscoveringPhones.value = true
@@ -282,10 +286,19 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun connectTvDirectly(ip: String, pin: String) {
-        tvHost.value = ip
+    fun connectTvDirectly(
+        ip: String = "",
+        pin: String = "",
+        host: String = ip,
+        port: Int = 8080,
+        onSuccess: (() -> Unit)? = null
+    ) {
+        val target = if (host.isNotEmpty()) host else ip
+        tvHost.value = target
+        tvPort.value = port
         tvConnected.value = true
-        _toastEvent.tryEmit("TV connected to $ip")
+        _toastEvent.tryEmit("TV connected to $target")
+        onSuccess?.invoke()
     }
 
     fun disconnectTv() {
@@ -293,13 +306,18 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         _toastEvent.tryEmit("TV disconnected")
     }
 
-    fun requestOneClickPairing(phone: DiscoveredServer) {
+    fun requestOneClickPairing(phone: DiscoveredServer, onConnected: (() -> Unit)? = null) {
         pairingPhoneTarget.value = phone
         isPairingWaitingApproval.value = true
+        onConnected?.invoke()
     }
 
     fun cancelPairingApprovalWait() {
         isPairingWaitingApproval.value = false
+    }
+
+    fun showDeviceSetupScreen() {
+        showDeviceSetupScreen.value = true
     }
 
     fun fetchTvMedia(category: String? = null) {
@@ -320,10 +338,10 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
-    fun checkTvBackgroundPermissions() {}
-    fun openTvAccessibilitySettings() {}
-    fun startTvBackgroundService() {}
-    fun requestTvBatteryOptimization() {}
+    fun checkTvBackgroundPermissions(context: Context? = null) {}
+    fun openTvAccessibilitySettings(context: Context? = null) {}
+    fun startTvBackgroundService(context: Context? = null) {}
+    fun requestTvBatteryOptimization(context: Context? = null) {}
 
     fun scanDeviceStorage() {
         viewModelScope.launch {

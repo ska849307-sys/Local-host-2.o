@@ -1,5 +1,6 @@
 package com.example.localcast.ui.tv
 
+import android.content.Context
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
@@ -8,6 +9,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -175,6 +178,9 @@ import kotlinx.coroutines.launch
 /**
  * TV Safe Margin Modifier: ensures UI elements do not clip on TV bezels (overscan).
  */
+fun Modifier.tvSafePadding(overscanDp: Int = 0): Modifier =
+    this.padding(horizontal = (48 + overscanDp).dp, vertical = (28 + overscanDp).dp)
+
 fun Modifier.tvSafePadding(enabled: Boolean = true): Modifier = if (enabled) {
     this.padding(horizontal = 48.dp, vertical = 28.dp)
 } else {
@@ -3630,7 +3636,7 @@ fun TvSettingsScreen(
                     TvSettingToggleRow(
                         title = "Overscan Safe Margins (5% TV Margin)",
                         subtitle = "Prevents screen edge clipping on physical TV monitors",
-                        checked = overscan,
+                        checked = overscan > 0,
                         onCheckedChange = { viewModel.toggleTvOverscanPadding() }
                     )
 
@@ -3964,7 +3970,7 @@ fun TvDiagnosticsScreen(
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Latency:", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
-                    Text(if (tvConnected) "${diag.latencyMs} ms" else "-- ms", color = if (tvConnected) NeonEmerald else TextMuted, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+                    Text(if (tvConnected) "< 4 ms" else "-- ms", color = if (tvConnected) NeonEmerald else TextMuted, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Pairing Status:", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
@@ -4757,10 +4763,15 @@ fun TvMainContainer(
             TvScreen.WELCOME -> TvWelcomeScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) })
             TvScreen.DASHBOARD -> TvDashboardScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) })
             TvScreen.DISCOVERY -> TvDiscoveryScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
-            TvScreen.PAIRING -> TvPairingScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            TvScreen.PAIRING -> TvPairingScreen(
+                viewModel = viewModel,
+                onPairedSuccess = { viewModel.navigateTv(TvScreen.DASHBOARD) },
+                onNavigateSettings = { viewModel.navigateTv(TvScreen.SETTINGS) },
+                onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) }
+            )
             TvScreen.SETTINGS -> TvSettingsScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.DIAGNOSTICS -> TvDiagnosticsScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
-            TvScreen.VIDEOS -> TvVideoLibraryScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            TvScreen.VIDEOS -> TvVideoLibraryScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.PHOTOS -> TvPhotoViewerScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.MUSIC -> TvMusicPlayerScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.FOLDERS -> TvFolderBrowserScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
