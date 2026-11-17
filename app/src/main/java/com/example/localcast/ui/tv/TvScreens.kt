@@ -108,9 +108,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,9 +140,12 @@ import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
@@ -168,9 +173,6 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TvCardFocused
 import com.example.ui.theme.TvCardUnfocused
 import com.example.ui.theme.TvFocusBorder
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -178,14 +180,13 @@ import kotlinx.coroutines.launch
 /**
  * TV Safe Margin Modifier: ensures UI elements do not clip on TV bezels (overscan).
  */
-fun Modifier.tvSafePadding(overscanDp: Int = 0): Modifier =
-    this.padding(horizontal = (48 + overscanDp).dp, vertical = (28 + overscanDp).dp)
-
 fun Modifier.tvSafePadding(enabled: Boolean = true): Modifier = if (enabled) {
     this.padding(horizontal = 48.dp, vertical = 28.dp)
 } else {
     this.padding(horizontal = 24.dp, vertical = 16.dp)
 }
+
+fun Modifier.tvSafePadding(paddingDp: Int): Modifier = tvSafePadding(paddingDp > 0)
 
 // -------------------------------------------------------------
 // TV Page 1: TV Splash Screen
@@ -1981,6 +1982,11 @@ fun TvVideoPlayerScreen(
     var durationMs by remember { mutableLongStateOf(activeVideo?.durationMs ?: 600000L) }
     var showControls by remember { mutableStateOf(true) }
     var seekNoticeText by remember { mutableStateOf<String?>(null) }
+    var seekNoticeSeq by remember { mutableIntStateOf(0) }
+    var hudInteractionSeq by remember { mutableIntStateOf(0) }
+    var isSeekBurstActive by remember { mutableStateOf(false) }
+    var pendingSeekJob by remember { mutableStateOf<Job?>(null) }
+    val coroutineScope = rememberCoroutineScope()
     val savedProgress = remember(activeVideo) { viewModel.getSavedPlayback(activeVideo) }
     var hasResumedInitially by remember { mutableStateOf(false) }
 
@@ -1991,6 +1997,7 @@ fun TvVideoPlayerScreen(
     LaunchedEffect(downloadNotice) {
         downloadNotice?.let { notice ->
             seekNoticeText = notice
+            seekNoticeSeq++
             viewModel.clearDownloadNotice()
         }
     }
@@ -2009,27 +2016,33 @@ fun TvVideoPlayerScreen(
     var realAudioTracks by remember { mutableStateOf<List<TvRealTrack>>(emptyList()) }
     var realSubtitleTracks by remember { mutableStateOf<List<TvRealTrack>>(emptyList()) }
 
-    val coroutineScope = rememberCoroutineScope()
-    var seekDebounceJob by remember { mutableStateOf<Job?>(null) }
-    var pendingSeekTargetMs by remember { mutableStateOf<Long?>(null) }
-
     val exoPlayer = remember {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
-                /* maxBufferMs = */ 50_000,
-                /* bufferForPlaybackMs = */ 250,
-                /* bufferForPlaybackAfterRebufferMs = */ 500
+                15_000, // minBufferMs
+                50_000, // maxBufferMs
+                350,    // bufferForPlaybackMs (fast seek recovery)
+                750     // bufferForPlaybackAfterRebufferMs (smooth skip resume)
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(8_000)
+            .setReadTimeoutMs(8_000)
+            .setAllowCrossProtocolRedirects(true)
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(context)
+            .setDataSourceFactory(DefaultDataSource.Factory(context, httpDataSourceFactory))
+
         ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
-            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
-            .build().apply {
+            .setMediaSourceFactory(mediaSourceFactory)
+            .build()
+            .apply {
                 playWhenReady = true
                 volume = 1.0f // Natural clean audio volume without boost distortion
+                setSeekParameters(SeekParameters.CLOSEST_SYNC) // Instant keyframe seek without decode stutter
                 trackSelectionParameters = trackSelectionParameters
                     .buildUpon()
                     .setPreferredAudioLanguage("hi") // Default Hindi audio for multi-audio videos
@@ -2037,28 +2050,30 @@ fun TvVideoPlayerScreen(
             }
     }
 
-    fun performSmoothSeek(forward: Boolean) {
+    fun triggerSmoothSkip(forward: Boolean, isUiVisible: Boolean) {
+        val playerDur = exoPlayer.duration
+        val effectiveDuration = if (playerDur > 0L) playerDur else durationMs
         val res = TvSeekManager.calculateSeek(
             forward = forward,
-            isUiVisible = showControls,
-            currentPos = pendingSeekTargetMs ?: exoPlayer.currentPosition,
-            duration = durationMs
+            isUiVisible = isUiVisible,
+            currentPos = exoPlayer.currentPosition,
+            duration = effectiveDuration
         )
-        // Instantly reflect the accumulated skip (+10s, +20s, +30s...) on screen
-        seekNoticeText = res.badgeText
         currentPositionMs = res.targetPositionMs
-        pendingSeekTargetMs = res.targetPositionMs
+        seekNoticeText = res.badgeText
+        seekNoticeSeq++
+        if (isUiVisible) {
+            hudInteractionSeq++
+        }
 
-        // Cancel previous pending seek in the current rapid multi-tap streak
-        seekDebounceJob?.cancel()
-        seekDebounceJob = coroutineScope.launch {
-            // Fast 200ms debounce ensures rapid consecutive presses (10s -> 20s -> 30s)
-            // accumulate cleanly before issuing a single smooth keyframe seek to ExoPlayer,
-            // preventing decoder stalls, pipeline flushes, and video stuttering ("video atkna")
-            delay(200)
-            val finalTarget = pendingSeekTargetMs ?: res.targetPositionMs
-            exoPlayer.seekTo(finalTarget)
-            pendingSeekTargetMs = null
+        // Coalesce rapid presses into a single smooth seek so decoder & HTTP stream never stutter
+        isSeekBurstActive = true
+        pendingSeekJob?.cancel()
+        pendingSeekJob = coroutineScope.launch {
+            delay(220L)
+            exoPlayer.seekTo(res.targetPositionMs)
+            delay(260L)
+            isSeekBurstActive = false
         }
     }
 
@@ -2181,6 +2196,8 @@ fun TvVideoPlayerScreen(
         }
 
         onDispose {
+            pendingSeekJob?.cancel()
+            TvSeekManager.reset()
             activeVideo?.let { v ->
                 val finalPos = exoPlayer.currentPosition
                 val finalDur = exoPlayer.duration
@@ -2188,8 +2205,6 @@ fun TvVideoPlayerScreen(
                     viewModel.savePlaybackPosition(v, finalPos, finalDur)
                 }
             }
-            seekDebounceJob?.cancel()
-            TvSeekManager.reset()
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -2199,34 +2214,33 @@ fun TvVideoPlayerScreen(
     LaunchedEffect(isPlaying, activeVideo) {
         var tick = 0
         while (isPlaying) {
-            val pos = exoPlayer.currentPosition
-            if (pendingSeekTargetMs == null) {
+            if (!isSeekBurstActive) {
+                val pos = exoPlayer.currentPosition
                 currentPositionMs = pos
-            }
-            tick++
-            if (tick >= 4 && activeVideo != null && pos > 1000L) {
-                tick = 0
-                val dur = exoPlayer.duration
-                viewModel.savePlaybackPosition(activeVideo!!, pos, dur)
+                tick++
+                if (tick >= 4 && activeVideo != null && pos > 1000L) {
+                    tick = 0
+                    val dur = exoPlayer.duration
+                    viewModel.savePlaybackPosition(activeVideo!!, pos, dur)
+                }
             }
             delay(500)
         }
     }
 
-    // Auto-hide controls HUD after 3.5 seconds unconditionally so no overlay ever gets stuck on screen
-    LaunchedEffect(showControls) {
+    // Auto-hide controls HUD after 3.5 seconds of inactivity so no overlay ever gets stuck on screen
+    LaunchedEffect(showControls, hudInteractionSeq) {
         if (showControls) {
             delay(3500)
             showControls = false
         }
     }
 
-    // Notice timeout
-    LaunchedEffect(seekNoticeText) {
+    // Notice timeout (resets smoothly on every skip press)
+    LaunchedEffect(seekNoticeSeq, seekNoticeText) {
         if (seekNoticeText != null) {
-            delay(1200)
+            delay(1500)
             seekNoticeText = null
-            TvSeekManager.reset()
         }
     }
 
@@ -2315,11 +2329,11 @@ fun TvVideoPlayerScreen(
                                 true
                             }
                             Key.DirectionLeft, Key.MediaRewind -> {
-                                performSmoothSeek(forward = false)
+                                triggerSmoothSkip(forward = false, isUiVisible = showControls)
                                 true
                             }
                             Key.DirectionRight, Key.MediaFastForward -> {
-                                performSmoothSeek(forward = true)
+                                triggerSmoothSkip(forward = true, isUiVisible = showControls)
                                 true
                             }
                             Key.DirectionUp -> {
@@ -2357,28 +2371,13 @@ fun TvVideoPlayerScreen(
                     }
                 } else false
             }
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = {
-                        if (showSlidePanel) {
-                            showSlidePanel = false
-                            showControls = false
-                        } else {
-                            showControls = !showControls
-                        }
-                    },
-                    onDoubleTap = { offset ->
-                        val screenWidth = size.width
-                        if (offset.x < screenWidth * 0.4f) {
-                            performSmoothSeek(forward = false)
-                        } else if (offset.x > screenWidth * 0.6f) {
-                            performSmoothSeek(forward = true)
-                        } else {
-                            if (isPlaying) exoPlayer.pause() else exoPlayer.play()
-                            isPlaying = !isPlaying
-                        }
-                    }
-                )
+            .clickable {
+                if (showSlidePanel) {
+                    showSlidePanel = false
+                    showControls = false
+                } else {
+                    showControls = !showControls
+                }
             }
     ) {
         // Media3 ExoPlayer View with AspectRatio configuration & Clean Subtitle Rendering
@@ -2388,6 +2387,7 @@ fun TvVideoPlayerScreen(
                     player = exoPlayer
                     useController = false
                     resizeMode = actualResizeMode
+                    setKeepContentOnPlayerReset(true)
                     subtitleView?.apply {
                         setApplyEmbeddedStyles(false)
                         setStyle(
@@ -2553,14 +2553,15 @@ fun TvVideoPlayerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TvControlCircle(Icons.Default.FastRewind) {
-                        performSmoothSeek(forward = false)
+                        triggerSmoothSkip(forward = false, isUiVisible = true)
                     }
                     TvControlCircle(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, size = 68.dp) {
                         if (isPlaying) exoPlayer.pause() else exoPlayer.play()
                         isPlaying = !isPlaying
+                        hudInteractionSeq++
                     }
                     TvControlCircle(Icons.Default.FastForward) {
-                        performSmoothSeek(forward = true)
+                        triggerSmoothSkip(forward = true, isUiVisible = true)
                     }
                 }
 
@@ -2588,8 +2589,24 @@ fun TvVideoPlayerScreen(
                         value = progress,
                         onValueChange = { frac ->
                             val targetMs = (durationMs * frac).toLong()
-                            exoPlayer.seekTo(targetMs)
                             currentPositionMs = targetMs
+                            hudInteractionSeq++
+                            isSeekBurstActive = true
+                            pendingSeekJob?.cancel()
+                            pendingSeekJob = coroutineScope.launch {
+                                delay(140L)
+                                exoPlayer.seekTo(targetMs)
+                                delay(220L)
+                                isSeekBurstActive = false
+                            }
+                        },
+                        onValueChangeFinished = {
+                            pendingSeekJob?.cancel()
+                            exoPlayer.seekTo(currentPositionMs)
+                            pendingSeekJob = coroutineScope.launch {
+                                delay(220L)
+                                isSeekBurstActive = false
+                            }
                         },
                         colors = SliderDefaults.colors(thumbColor = TvFocusBorder, activeTrackColor = ElectricBlue)
                     )
@@ -3537,7 +3554,7 @@ fun TvSettingsScreen(
                             )
                             TvButton(
                                 text = "Change Device Role",
-                                onClick = { viewModel.showDeviceSetupScreen() },
+                                onClick = { viewModel.showDeviceSetupScreen.value = true },
                                 icon = Icons.Default.PhoneAndroid,
                                 isPrimary = false
                             )
@@ -3565,7 +3582,7 @@ fun TvSettingsScreen(
                             )
                             TvButton(
                                 text = "Change Device Role",
-                                onClick = { viewModel.showDeviceSetupScreen() },
+                                onClick = { viewModel.showDeviceSetupScreen.value = true },
                                 icon = Icons.Default.PhoneAndroid,
                                 isPrimary = false
                             )
@@ -3970,7 +3987,7 @@ fun TvDiagnosticsScreen(
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Latency:", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
-                    Text(if (tvConnected) "< 4 ms" else "-- ms", color = if (tvConnected) NeonEmerald else TextMuted, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+                    Text(if (tvConnected) "12 ms" else "-- ms", color = if (tvConnected) NeonEmerald else TextMuted, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Pairing Status:", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
@@ -4763,12 +4780,7 @@ fun TvMainContainer(
             TvScreen.WELCOME -> TvWelcomeScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) })
             TvScreen.DASHBOARD -> TvDashboardScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) })
             TvScreen.DISCOVERY -> TvDiscoveryScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
-            TvScreen.PAIRING -> TvPairingScreen(
-                viewModel = viewModel,
-                onPairedSuccess = { viewModel.navigateTv(TvScreen.DASHBOARD) },
-                onNavigateSettings = { viewModel.navigateTv(TvScreen.SETTINGS) },
-                onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) }
-            )
+            TvScreen.PAIRING -> TvPairingScreen(viewModel = viewModel, onPairedSuccess = { viewModel.navigateTv(TvScreen.DASHBOARD) }, onNavigateSettings = { viewModel.navigateTv(TvScreen.SETTINGS) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.SETTINGS -> TvSettingsScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.DIAGNOSTICS -> TvDiagnosticsScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.VIDEOS -> TvVideoLibraryScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })

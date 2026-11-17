@@ -91,6 +91,7 @@ import com.example.localcast.ui.components.PspDpad
 import com.example.localcast.ui.components.PspPillButton
 import com.example.localcast.ui.components.PspShoulderTrigger
 import com.example.localcast.ui.components.TurboSkipIndicator
+import com.example.localcast.ui.components.YouTubeSkipOverlay
 import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.localcast.viewmodel.MobileScreen
 import com.example.ui.theme.CyanAccent
@@ -122,6 +123,8 @@ fun MobileTvRemoteScreen(
     val currentPosMs by viewModel.currentPositionMs.collectAsState()
     val durationMs by viewModel.durationMs.collectAsState()
     val skipHoldState by viewModel.skipHoldState.collectAsState()
+    val skipTapEventId by viewModel.skipTapEventId.collectAsState()
+    val skipTapSeconds by viewModel.skipTapSeconds.collectAsState()
     val customization by viewModel.gamepadCustomization.collectAsState()
     val showSettings by viewModel.showGamepadSettings.collectAsState()
 
@@ -311,16 +314,27 @@ fun MobileTvRemoteScreen(
                     )
                 }
 
-                // Turbo Skip HUD Indicator Overlay
-                TurboSkipIndicator(
-                    skipState = skipHoldState,
-                    currentPosMs = currentPosMs,
-                    durationMs = durationMs,
-                    formatTime = { viewModel.formatTime(it) },
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(bottom = 60.dp)
+                // YouTube-style curved skip ripple + triple chevron animation for 10s/20s/30s taps
+                YouTubeSkipOverlay(
+                    visible = !skipHoldState.isHolding && skipTapSeconds > 0 && skipHoldState.currentRateLabel.isNotEmpty(),
+                    isForward = skipHoldState.direction >= 0,
+                    accumulatedSeconds = skipTapSeconds,
+                    triggerId = skipTapEventId,
+                    modifier = Modifier.fillMaxSize()
                 )
+
+                // Turbo Skip HUD Indicator Overlay (only when holding >5s turbo skip)
+                if (skipHoldState.isHolding) {
+                    TurboSkipIndicator(
+                        skipState = skipHoldState,
+                        currentPosMs = currentPosMs,
+                        durationMs = durationMs,
+                        formatTime = { viewModel.formatTime(it) },
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(bottom = 60.dp)
+                    )
+                }
             }
         }
     }

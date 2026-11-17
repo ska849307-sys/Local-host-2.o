@@ -1,6 +1,0 @@
-{
-  "summary": "Revised Implementation Plan for strict folder-level privacy control and crash prevention. All folders are locked by default until granted on the phone, unauthorized photos and videos are 100% hidden on TV, and zero-crash exception barriers protect both streaming and playback.",
-  "updatedAt": "2026-11-03T03:03:57.605418163Z",
-  "requestFeedback": true,
-  "userFacing": true
-}

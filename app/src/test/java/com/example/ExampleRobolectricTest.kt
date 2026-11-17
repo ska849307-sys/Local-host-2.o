@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.localcast.ui.tv.TvSeekManager
 import com.example.localcast.viewmodel.LocalCastViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,6 +30,46 @@ class ExampleRobolectricTest {
         val initialPos = viewModel.currentPositionMs.value
         viewModel.onSkipTap(1)
         assertEquals(initialPos + 10_000L, viewModel.currentPositionMs.value)
+        assertEquals(10, viewModel.skipTapSeconds.value)
+        assertEquals(1, viewModel.skipTapEventId.value)
+    }
+
+    @Test
+    fun `test consecutive skip taps accumulate 10s 20s 30s for YouTube effect`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val viewModel = LocalCastViewModel(app)
+        val initialPos = viewModel.currentPositionMs.value
+
+        viewModel.onSkipTap(1)
+        assertEquals(10, viewModel.skipTapSeconds.value)
+        assertEquals("+10s", viewModel.skipHoldState.value.currentRateLabel)
+
+        viewModel.onSkipTap(1)
+        assertEquals(20, viewModel.skipTapSeconds.value)
+        assertEquals("+20s", viewModel.skipHoldState.value.currentRateLabel)
+        assertEquals(initialPos + 20_000L, viewModel.currentPositionMs.value)
+
+        // Switching direction resets streak to 10s
+        viewModel.onSkipTap(-1)
+        assertEquals(10, viewModel.skipTapSeconds.value)
+        assertEquals("-10s", viewModel.skipHoldState.value.currentRateLabel)
+    }
+
+    @Test
+    fun `test TvSeekManager accumulates forward and resets on direction change`() {
+        TvSeekManager.reset()
+        val first = TvSeekManager.calculateSeek(forward = true, isUiVisible = false, currentPos = 60_000L, duration = 600_000L)
+        assertEquals(10, first.accumulatedSeconds)
+        assertEquals(70_000L, first.targetPositionMs)
+
+        val second = TvSeekManager.calculateSeek(forward = true, isUiVisible = false, currentPos = 70_000L, duration = 600_000L)
+        assertEquals(20, second.accumulatedSeconds)
+        assertEquals(80_000L, second.targetPositionMs)
+
+        val rewind = TvSeekManager.calculateSeek(forward = false, isUiVisible = false, currentPos = 80_000L, duration = 600_000L)
+        assertEquals(10, rewind.accumulatedSeconds)
+        assertEquals(70_000L, rewind.targetPositionMs)
+        TvSeekManager.reset()
     }
 
     @Test
