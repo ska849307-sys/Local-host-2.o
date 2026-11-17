@@ -1,0 +1,336 @@
+package com.example.localcast.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.CyanAccent
+import kotlinx.coroutines.launch
+import kotlin.math.max
+
+/**
+ * YouTube-style half-screen curved dome + expanding touch ripple + sequential 3-chevron wave
+ * animation + spring-popped accumulated seconds counter (+10s -> +20s -> +30s...).
+ */
+@Composable
+fun YoutubeSkipEffectOverlay(
+    visible: Boolean,
+    isForward: Boolean,
+    badgeText: String,
+    targetTimeText: String?,
+    triggerSeq: Int,
+    tapOffset: Offset? = null,
+    isTvLayout: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    // Strip static arrow glyphs from TvSeekManager ("+10s  »»»" -> "+10s") since animated wave chevrons render them
+    val cleanLabel = remember(badgeText) {
+        badgeText.replace("»", "").replace("«", "").trim()
+    }
+
+    val rippleProgress = remember { Animatable(0f) }
+    val popScale = remember { Animatable(1f) }
+
+    // Trigger expanding circle ripple + elastic badge bounce on every skip tap/press
+    LaunchedEffect(triggerSeq) {
+        if (visible && triggerSeq > 0) {
+            launch {
+                rippleProgress.snapTo(0f)
+                rippleProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+                )
+            }
+            launch {
+                popScale.snapTo(1.22f)
+                popScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                )
+            }
+        }
+    }
+
+    // Continuous 3-chevron wave phase (loops cleanly 0..3 while overlay is visible)
+    val infiniteTransition = rememberInfiniteTransition(label = "yt_skip_wave")
+    val wavePhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 660, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "yt_skip_wave_phase"
+    )
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(animationSpec = tween(130)),
+        exit = fadeOut(animationSpec = tween(260)),
+        modifier = modifier.fillMaxSize()
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            val panelWidthFraction = if (isTvLayout) 0.40f else 0.48f
+            // Half-screen YouTube curved oval dome + clipped expanding radial ripple
+            Box(
+                modifier = Modifier
+                    .align(if (isForward) Alignment.CenterEnd else Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .fillMaxWidth(panelWidthFraction),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+
+                    // Signature curved inner arc (YouTube half-dome silhouette)
+                    val domePath = Path().apply {
+                        if (isForward) {
+                            moveTo(w, 0f)
+                            lineTo(w * 0.24f, 0f)
+                            quadraticTo(-w * 0.14f, h * 0.5f, w * 0.24f, h)
+                            lineTo(w, h)
+                            close()
+                        } else {
+                            moveTo(0f, 0f)
+                            lineTo(w * 0.76f, 0f)
+                            quadraticTo(w * 1.14f, h * 0.5f, w * 0.76f, h)
+                            lineTo(0f, h)
+                            close()
+                        }
+                    }
+
+                    // Soft gradient fill inside curved arc
+                    val scrimBrush = Brush.horizontalGradient(
+                        colors = if (isForward) {
+                            listOf(
+                                Color.White.copy(alpha = 0.08f),
+                                Color.White.copy(alpha = 0.18f)
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = 0.18f),
+                                Color.White.copy(alpha = 0.08f)
+                            )
+                        }
+                    )
+                    drawPath(path = domePath, brush = scrimBrush)
+
+                    // Subtle glowing arc rim for crisp separation over bright/dark video scenes
+                    val arcBorderPath = Path().apply {
+                        if (isForward) {
+                            moveTo(w * 0.24f, 0f)
+                            quadraticTo(-w * 0.14f, h * 0.5f, w * 0.24f, h)
+                        } else {
+                            moveTo(w * 0.76f, 0f)
+                            quadraticTo(w * 1.14f, h * 0.5f, w * 0.76f, h)
+                        }
+                    }
+                    drawPath(
+                        path = arcBorderPath,
+                        color = Color.White.copy(alpha = 0.16f),
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                    )
+
+                    // Circular expanding touch ripple clipped cleanly inside the curved dome
+                    clipPath(path = domePath) {
+                        val t = rippleProgress.value
+                        val origin = if (tapOffset != null) {
+                            val localX = if (isForward) {
+                                val panelStart = (w / panelWidthFraction) - w
+                                (tapOffset.x - panelStart).coerceIn(w * 0.12f, w * 0.88f)
+                            } else {
+                                tapOffset.x.coerceIn(w * 0.12f, w * 0.88f)
+                            }
+                            Offset(localX, tapOffset.y.coerceIn(h * 0.12f, h * 0.88f))
+                        } else {
+                            Offset(if (isForward) w * 0.55f else w * 0.45f, h * 0.5f)
+                        }
+
+                        val maxR = max(w, h) * 0.92f
+                        val currentR = maxR * (0.18f + 0.82f * t)
+                        val rippleAlpha = (1f - t).coerceIn(0f, 1f)
+
+                        if (rippleAlpha > 0.01f) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.26f * rippleAlpha),
+                                        CyanAccent.copy(alpha = 0.12f * rippleAlpha),
+                                        Color.Transparent
+                                    ),
+                                    center = origin,
+                                    radius = currentR.coerceAtLeast(1f)
+                                ),
+                                radius = currentR,
+                                center = origin
+                            )
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.24f * rippleAlpha),
+                                radius = currentR * 0.72f,
+                                center = origin,
+                                style = Stroke(width = 2.dp.toPx())
+                            )
+                        }
+                    }
+                }
+
+                // Foreground Content inside Curved Arc: Staggered 3 Chevrons + Popped Skip Seconds + Target Timestamp
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = if (isTvLayout) 28.dp else 18.dp)
+                ) {
+                    // 3 Sequential Animated Chevrons (▸ ▸ ▸ or ◂ ◂ ◂)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(if (isTvLayout) 8.dp else 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        for (index in 0..2) {
+                            // Forward lights up 0 -> 1 -> 2; Rewind lights up 2 -> 1 -> 0
+                            val orderedIdx = if (isForward) index else (2 - index)
+                            val distance = ((wavePhase - orderedIdx + 3f) % 3f)
+                            val activeFactor = when {
+                                distance < 1f -> 1f - distance * 0.65f
+                                distance > 2.2f -> (distance - 2.2f) / 0.8f * 0.65f
+                                else -> 0.28f
+                            }.coerceIn(0.28f, 1f)
+
+                            YoutubeSkipChevron(
+                                pointingRight = isForward,
+                                alpha = activeFactor,
+                                scale = 0.92f + 0.16f * activeFactor,
+                                sizeDp = if (isTvLayout) 26 else 20
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(if (isTvLayout) 12.dp else 8.dp))
+
+                    // Bold Accumulated Delta Text (+10s, +20s, +30s...) with Elastic Pop
+                    Text(
+                        text = cleanLabel,
+                        style = (if (isTvLayout) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge).copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.6.sp
+                        ),
+                        color = Color.White,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = popScale.value
+                            scaleY = popScale.value
+                        }
+                    )
+
+                    // Sleek Target Time Pill (e.g. "01:40 / 28:10")
+                    if (!targetTimeText.isNullOrBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = targetTimeText,
+                                style = (if (isTvLayout) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium).copy(
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = CyanAccent
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YoutubeSkipChevron(
+    pointingRight: Boolean,
+    alpha: Float,
+    scale: Float,
+    sizeDp: Int
+) {
+    Canvas(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                this.alpha = alpha
+            }
+    ) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            if (pointingRight) {
+                moveTo(w * 0.18f, h * 0.14f)
+                lineTo(w * 0.86f, h * 0.50f)
+                lineTo(w * 0.18f, h * 0.86f)
+                close()
+            } else {
+                moveTo(w * 0.82f, h * 0.14f)
+                lineTo(w * 0.14f, h * 0.50f)
+                lineTo(w * 0.82f, h * 0.86f)
+                close()
+            }
+        }
+        drawPath(
+            path = path,
+            color = Color.White
+        )
+        drawPath(
+            path = path,
+            color = Color.White,
+            style = Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round)
+        )
+    }
+}

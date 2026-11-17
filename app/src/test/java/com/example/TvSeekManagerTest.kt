@@ -73,9 +73,25 @@ class TvSeekManagerTest {
         val r2 = TvSeekManager.calculateSeek(forward = true, isUiVisible = false, currentPos = 100_000L, duration = duration, now = 1300L)
         assertEquals("+20s  »»»", r2.badgeText)
 
-        // After > 1800ms inactivity, resets back to +10s from currentPos
+        // After > 2500ms inactivity, resets back to +10s from currentPos
         val rAfterWait = TvSeekManager.calculateSeek(forward = true, isUiVisible = false, currentPos = 125_000L, duration = duration, now = 4000L)
         assertEquals(135_000L, rAfterWait.targetPositionMs)
         assertEquals("+10s  »»»", rAfterWait.badgeText)
+    }
+
+    @Test
+    fun hiddenUiSkip_continuesAccumulatingWithin2500msWindow() {
+        val duration = 3_600_000L
+        val r1 = TvSeekManager.calculateSeek(forward = true, isUiVisible = false, currentPos = 100_000L, duration = duration, now = 1000L)
+        assertEquals("+10s  »»»", r1.badgeText)
+
+        // 2.0s pause between skips still accumulates (+20s -> +30s) smoothly
+        val r2 = TvSeekManager.calculateSeek(forward = true, isUiVisible = false, currentPos = 100_000L, duration = duration, now = 3000L)
+        assertEquals(120_000L, r2.targetPositionMs)
+        assertEquals("+20s  »»»", r2.badgeText)
+
+        val r3 = TvSeekManager.calculateSeek(forward = true, isUiVisible = false, currentPos = 100_000L, duration = duration, now = 5100L)
+        assertEquals(130_000L, r3.targetPositionMs)
+        assertEquals("+30s  »»»", r3.badgeText)
     }
 }

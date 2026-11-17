@@ -341,12 +341,51 @@ class MediaRepository(private val context: Context) {
             mimeType.startsWith("audio/") -> MediaType.AUDIO
             else -> MediaType.DOCUMENT
         }
+        var resolvedSize = sizeBytes
+        var resolvedDuration = durationMs
+        var resolvedResolution = "HD"
+
+        if (resolvedSize <= 0L) {
+            try {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    if (pfd.statSize > 0L) resolvedSize = pfd.statSize
+                }
+            } catch (_: Exception) {}
+        }
+
+        if ((type == MediaType.VIDEO || type == MediaType.AUDIO) && resolvedDuration <= 0L) {
+            var retriever: android.media.MediaMetadataRetriever? = null
+            var pfd: android.os.ParcelFileDescriptor? = null
+            try {
+                retriever = android.media.MediaMetadataRetriever()
+                pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                if (pfd != null) {
+                    retriever.setDataSource(pfd.fileDescriptor)
+                } else {
+                    retriever.setDataSource(context, uri)
+                }
+                val durStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                val parsedDur = durStr?.toLongOrNull() ?: 0L
+                if (parsedDur > 0L) resolvedDuration = parsedDur
+                if (type == MediaType.VIDEO) {
+                    val w = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                    val h = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                    if (w > 0 && h > 0) resolvedResolution = "${w}x${h}"
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try { retriever?.release() } catch (_: Throwable) {}
+                try { pfd?.close() } catch (_: Throwable) {}
+            }
+        }
+
         val item = MediaItem(
-            id = "saf_picked_${System.currentTimeMillis()}",
+            id = "saf_picked_${uri.toString().hashCode().toUInt()}",
             name = name,
             type = type,
-            sizeBytes = sizeBytes,
-            durationMs = durationMs,
+            sizeBytes = resolvedSize,
+            durationMs = resolvedDuration,
+            resolution = resolvedResolution,
             mimeType = mimeType,
             contentUri = uri.toString(),
             thumbnailUri = if (type == MediaType.PHOTO || type == MediaType.VIDEO) uri.toString() else null,

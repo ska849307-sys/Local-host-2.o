@@ -3,33 +3,41 @@ package com.example.localcast.viewmodel
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.localcast.model.GamepadCustomization
-import com.example.localcast.model.MediaItem
-import com.example.localcast.model.TvDevice
-import com.example.localcast.model.VpnServer
-import com.example.localcast.model.VpnState
-import com.example.localcast.model.WifiState
-import android.net.Uri
 import com.example.localcast.model.AppMode
+import com.example.localcast.model.IncomingPairRequest
 import com.example.localcast.model.MediaFolder
+import com.example.localcast.model.MediaItem
 import com.example.localcast.model.MediaType
+import com.example.localcast.model.NetworkDiagnosticsInfo
 import com.example.localcast.model.PlaybackProgress
 import com.example.localcast.model.ServerInfo
 import com.example.localcast.model.ServerStatus
 import com.example.localcast.model.TransferItem
 import com.example.localcast.model.TransferStatus
+import com.example.localcast.model.VpnServer
+import com.example.localcast.model.VpnState
+import com.example.localcast.model.WifiState
+import com.example.localcast.model.getVideoResumeKey
 import com.example.localcast.network.DiscoveredServer
+import com.example.localcast.network.LocalCastClient
 import com.example.localcast.network.LocalNanoHttpServer
 import com.example.localcast.network.LocalNetworkManager
+import com.example.localcast.remote.LocalCastTvAccessibilityService
+import com.example.localcast.remote.LocalCastTvBackgroundService
+import com.example.localcast.remote.TvBackgroundPermissionManager
+import com.example.localcast.remote.TvRemoteAction
+import com.example.localcast.remote.TvRemoteClient
+import com.example.localcast.remote.TvRemoteCommand
+import com.example.localcast.remote.TvRemoteServer
+import com.example.localcast.remote.TvStatusInfo
 import com.example.localcast.storage.MediaRepository
 import com.example.localcast.storage.db.AppDatabase
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -38,843 +46,270 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class MobileScreen {
-    HOME,
-    VIDEO_PLAYER,
+    SPLASH,
+    ONBOARDING,
+    DASHBOARD,
+    CONNECT_TV,
+    FILE_ACCESS,
+    VIDEOS,
+    PHOTOS,
+    MUSIC,
+    ALL_FILES,
+    CONNECTIONS,
+    TRANSFER,
+    SETTINGS,
+    DIAGNOSTICS,
+    BROWSER,
     TV_REMOTE
 }
 
 enum class TvScreen {
+    SPLASH,
     WELCOME,
-    DASHBOARD,
     DISCOVERY,
     PAIRING,
-    SETTINGS,
-    DIAGNOSTICS,
+    DASHBOARD,
     VIDEOS,
     PHOTOS,
     MUSIC,
     FOLDERS,
     DOWNLOADS,
+    PLAYER,
     BROWSER,
-    PLAYER
+    SETTINGS,
+    DIAGNOSTICS
 }
 
-data class SkipHoldState(
-    val isHolding: Boolean = false,
-    val direction: Int = 0,             // +1 for forward, -1 for rewind
-    val holdDurationSeconds: Float = 0f,
-    val currentRateLabel: String = "",
-    val accumulatedDeltaMs: Long = 0L,
-    val targetPositionMs: Long = 0L,
-    val isTurboActive: Boolean = false  // active when hold >= 5s
+data class GamepadCustomization(
+    val overallScale: Float = 1.0f,
+    val verticalOffset: Float = 0f,
+    val dpadScale: Float = 1.0f,
+    val actionScale: Float = 1.0f,
+    val stickScale: Float = 1.0f
 )
 
 class LocalCastViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val prefs: SharedPreferences = application.getSharedPreferences("localcast_prefs", Context.MODE_PRIVATE)
-    private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val vibratorManager = application.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-        vibratorManager?.defaultVibrator
-    } else {
-        @Suppress("DEPRECATION")
-        application.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-    }
-
-    // Keys for Gamepad Customization
     companion object {
-        @Volatile
-        var instance: LocalCastViewModel? = null
-
-        const val KEY_GAMEPAD_OVERALL_SCALE = "key_gamepad_overall_scale"
-        const val KEY_GAMEPAD_VERTICAL_OFFSET = "key_gamepad_vertical_offset"
-        const val KEY_GAMEPAD_DPAD_SCALE = "key_gamepad_dpad_scale"
-        const val KEY_GAMEPAD_ACTION_SCALE = "key_gamepad_action_scale"
-        const val KEY_GAMEPAD_STICK_SCALE = "key_gamepad_stick_scale"
-        const val KEY_GAMEPAD_BUTTON_ALPHA = "key_gamepad_button_alpha"
-        const val KEY_GAMEPAD_HAPTIC = "key_gamepad_haptic"
+        private const val TAG = "LocalCastViewModel"
+        private const val PREFS_NAME = "localcast_prefs"
+        private const val KEY_SAVED_DEVICE_ROLE = "saved_device_role"
+        private const val KEY_GAMEPAD_OVERALL = "gamepad_overall_scale"
+        private const val KEY_GAMEPAD_OFFSET = "gamepad_vertical_offset"
+        private const val KEY_GAMEPAD_DPAD = "gamepad_dpad_scale"
+        private const val KEY_GAMEPAD_ACTION = "gamepad_action_scale"
+        private const val KEY_GAMEPAD_STICK = "gamepad_stick_scale"
+        private const val KEY_TV_HOST = "saved_tv_host"
+        private const val KEY_TV_PORT = "saved_tv_port"
+        private const val KEY_TV_TOKEN = "saved_tv_token"
+        private const val KEY_TV_DEVICE_NAME = "saved_tv_name"
+        private const val KEY_TARGET_TV_IP = "saved_target_tv_ip"
+        private const val KEY_VPN_LOCATION = "vpn_server_location"
     }
 
-    val mediaRepository = MediaRepository(application)
-    private var localServer: LocalNanoHttpServer? = null
+    private val prefs: SharedPreferences =
+        application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val db: AppDatabase = AppDatabase.getInstance(application)
+    val repository: MediaRepository = MediaRepository(application)
+    private val client: LocalCastClient = LocalCastClient(application)
+    val tvRemoteClient: TvRemoteClient = TvRemoteClient()
 
-    private val _appMode = MutableStateFlow(AppMode.PHONE_SENDER)
+    private var server: LocalNanoHttpServer? = null
+    private var localTvRemoteServer: TvRemoteServer? = null
+    private var musicTimerJob: Job? = null
+    private var slideshowJob: Job? = null
+    private var vpnJob: Job? = null
+    private var speedTestJob: Job? = null
+
+    private var savedModeString: String? = prefs.getString(KEY_SAVED_DEVICE_ROLE, null)
+
+    private val initialMode = when (savedModeString) {
+        AppMode.TV_RECEIVER.name -> AppMode.TV_RECEIVER
+        else -> AppMode.PHONE_SENDER
+    }
+
+    private val _appMode = MutableStateFlow(initialMode)
     val appMode: StateFlow<AppMode> = _appMode.asStateFlow()
 
-    fun setAppMode(mode: AppMode) {
-        _appMode.value = mode
+    private val _isDeviceSetupScreenVisible = MutableStateFlow(savedModeString == null)
+    val isDeviceSetupScreenVisible: StateFlow<Boolean> = _isDeviceSetupScreenVisible.asStateFlow()
+
+    private val _mobileScreen = MutableStateFlow(MobileScreen.DASHBOARD)
+    val mobileScreen: StateFlow<MobileScreen> = _mobileScreen.asStateFlow()
+
+    private val _tvScreen = MutableStateFlow(TvScreen.WELCOME)
+    val tvScreen: StateFlow<TvScreen> = _tvScreen.asStateFlow()
+    val currentTvScreen: StateFlow<TvScreen> get() = tvScreen
+
+    private val initialDeviceName = run {
+        val mfr = Build.MANUFACTURER?.trim().orEmpty()
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        val model = Build.MODEL?.trim().orEmpty()
+        "$mfr $model".trim().ifEmpty { "Android Phone" }
     }
 
-    // Storage and Authorized Folders Flows
-    val authorizedFolders: StateFlow<List<MediaFolder>> = mediaRepository.authorizedFolders
-    val mediaItems: StateFlow<List<MediaItem>> = mediaRepository.mediaItems
-    val tvDownloads: StateFlow<List<MediaItem>> = mediaRepository.tvDownloads
-    val transfers: StateFlow<List<TransferItem>> = mediaRepository.transfers
-
-    // TV Mirror Flows - strictly filtered so TV only receives authorized folders & media
-    val tvMediaList: StateFlow<List<MediaItem>> = mediaRepository.mediaItems
-    val activeTvVideo = MutableStateFlow<MediaItem?>(null)
-    val activePhotoIndex = MutableStateFlow(0)
-    val tvConnected = MutableStateFlow(true)
-    val tvConnectedDeviceName = MutableStateFlow("Local Cast Hub")
-    val tvHost = MutableStateFlow(LocalNetworkManager.getPrimaryIpAddress())
-    val tvPort = MutableStateFlow(8080)
-    val tvSessionToken = MutableStateFlow("session_pin_482739")
-    val serverInfo = MutableStateFlow(ServerInfo(status = ServerStatus.SHARING, ipAddress = LocalNetworkManager.getPrimaryIpAddress(), port = 8080))
-    val tvVideoResizeMode = MutableStateFlow(0)
-    val tvAudioBoost = MutableStateFlow(false)
-    val tvKeepScreenOn = MutableStateFlow(true)
-    val tvBufferAheadMode = MutableStateFlow(false)
-    val tvOverscanPadding = MutableStateFlow(0)
-    val tvPairingError = MutableStateFlow<String?>(null)
-    val downloadNotice = MutableStateFlow<String?>(null)
-
-    val isConnectingTv = MutableStateFlow(false)
-    val isDiscoveringPhones = MutableStateFlow(false)
-    val isPairingApprovedAndConnected = MutableStateFlow(true)
-    val isPairingWaitingApproval = MutableStateFlow(false)
-    val pairingPhoneTarget = MutableStateFlow<DiscoveredServer?>(null)
-    val isPhotoSlideshowActive = MutableStateFlow(false)
-    val isPlayingMusic = MutableStateFlow(false)
-    val musicProgressSec = MutableStateFlow(0)
-    val currentTrack = MutableStateFlow<MediaItem?>(null)
-    val discoveredPhones = MutableStateFlow<List<DiscoveredServer>>(emptyList())
-    val diagnostics = MutableStateFlow<List<String>>(listOf("Wi-Fi: Connected", "Port: 8080 Active", "Stream Range RFC7233: Ready"))
-    val isTvAccessibilityEnabled = MutableStateFlow(true)
-    val isTvBackgroundServiceRunning = MutableStateFlow(true)
-    val isTvBatteryOptIgnored = MutableStateFlow(true)
-    val showDeviceSetupScreen = MutableStateFlow(false)
-
-    val continueWatchingList = MutableStateFlow<List<PlaybackProgress>>(emptyList())
-    private val playbackHistoryMap = ConcurrentHashMap<String, PlaybackProgress>()
-    val currentTvScreen = MutableStateFlow(TvScreen.DASHBOARD)
-
-    fun navigateTv(screen: TvScreen) {
-        currentTvScreen.value = screen
-    }
-
-    fun playTvVideo(item: MediaItem?) {
-        activeTvVideo.value = item
-        currentTvScreen.value = TvScreen.PLAYER
-    }
-
-    fun deleteTvDownloaded(id: String) {
-        mediaRepository.deleteTvDownloadedFile(id)
-    }
-
-    fun downloadTvFile(item: MediaItem, streamUrl: String = "") {
-        _toastEvent.tryEmit("Downloading ${item.name} to TV")
-    }
-
-    fun cycleTvVideoResizeMode() {
-        tvVideoResizeMode.value = (tvVideoResizeMode.value + 1) % 4
-    }
-
-    fun toggleTvAudioBoost() {
-        tvAudioBoost.value = !tvAudioBoost.value
-    }
-
-    fun toggleTvKeepScreenOn() {
-        tvKeepScreenOn.value = !tvKeepScreenOn.value
-    }
-
-    fun toggleTvOverscanPadding() {
-        tvOverscanPadding.value = if (tvOverscanPadding.value == 0) 24 else 0
-    }
-
-    fun clearDownloadNotice() {
-        downloadNotice.value = null
-    }
-
-    fun getSavedPlayback(item: MediaItem?): PlaybackProgress? {
-        if (item == null) return null
-        return playbackHistoryMap[item.id]
-    }
-
-    fun savePlaybackPosition(item: MediaItem, pos: Long, dur: Long) {
-        val rec = PlaybackProgress(
-            videoKey = item.id,
-            videoId = item.id,
-            videoName = item.name,
-            positionMs = pos,
-            durationMs = dur,
-            lastPlayedTimestamp = System.currentTimeMillis()
-        )
-        playbackHistoryMap[item.id] = rec
-        continueWatchingList.value = playbackHistoryMap.values.toList()
-        viewModelScope.launch {
-            try {
-                AppDatabase.getInstance(getApplication()).savePlaybackProgress(rec)
-            } catch (_: Exception) {}
-        }
-    }
-
-    fun playContinueWatching(record: PlaybackProgress, onNeedConnection: (() -> Unit)? = null) {
-        if (!tvConnected.value) {
-            onNeedConnection?.invoke()
-            return
-        }
-        val item = mediaRepository.mediaItems.value.find { it.id == record.videoKey }
-            ?: MediaItem(id = record.videoKey, name = record.videoName, durationMs = record.durationMs)
-        playTvVideo(item)
-    }
-
-
-    fun selectTvPhoto(index: Int) {
-        activePhotoIndex.value = index
-    }
-
-    fun nextPhoto(totalCount: Int = 0) {
-        val photos = mediaRepository.mediaItems.value.filter { it.type == MediaType.PHOTO }
-        val count = if (totalCount > 0) totalCount else photos.size
-        if (count > 0) {
-            activePhotoIndex.value = (activePhotoIndex.value + 1) % count
-        }
-    }
-
-    fun prevPhoto(totalCount: Int = 0) {
-        val photos = mediaRepository.mediaItems.value.filter { it.type == MediaType.PHOTO }
-        val count = if (totalCount > 0) totalCount else photos.size
-        if (count > 0) {
-            activePhotoIndex.value = (activePhotoIndex.value - 1 + count) % count
-        }
-    }
-
-    fun togglePhotoSlideshow(totalCount: Int = 0) {
-        isPhotoSlideshowActive.value = !isPhotoSlideshowActive.value
-    }
-
-    fun playTrack(track: MediaItem) {
-        currentTrack.value = track
-        isPlayingMusic.value = true
-    }
-
-    fun toggleMusicPlayPause() {
-        isPlayingMusic.value = !isPlayingMusic.value
-    }
-
-    fun nextTrack() {
-        val audios = mediaRepository.mediaItems.value.filter { it.type == MediaType.AUDIO }
-        if (audios.isNotEmpty()) {
-            val idx = audios.indexOfFirst { it.id == currentTrack.value?.id }
-            val nextIdx = (idx + 1) % audios.size
-            currentTrack.value = audios[nextIdx]
-        }
-    }
-
-    fun prevTrack() {
-        val audios = mediaRepository.mediaItems.value.filter { it.type == MediaType.AUDIO }
-        if (audios.isNotEmpty()) {
-            val idx = audios.indexOfFirst { it.id == currentTrack.value?.id }
-            val prevIdx = if (idx > 0) idx - 1 else audios.size - 1
-            currentTrack.value = audios[prevIdx]
-        }
-    }
-
-    fun seekMusic(sec: Int) {
-        musicProgressSec.value = sec
-    }
-
-    fun seekMusic(fraction: Float) {
-        val durSec = ((currentTrack.value?.durationMs ?: 200_000L) / 1000f).coerceAtLeast(1f)
-        musicProgressSec.value = (fraction.coerceIn(0f, 1f) * durSec).toInt()
-    }
-
-    fun scanForPhones() {
-        viewModelScope.launch {
-            isDiscoveringPhones.value = true
-            delay(800)
-            discoveredPhones.value = listOf(
-                DiscoveredServer("My Phone (${LocalNetworkManager.getPrimaryIpAddress()})", LocalNetworkManager.getPrimaryIpAddress(), 8080, mediaRepository.mediaItems.value.size)
-            )
-            isDiscoveringPhones.value = false
-        }
-    }
-
-    fun connectTvDirectly(
-        host: String,
-        port: Int = 8080,
-        pin: String,
-        onSuccess: (() -> Unit)? = null
-    ) {
-        tvHost.value = host
-        tvPort.value = port
-        tvConnected.value = true
-        _toastEvent.tryEmit("TV connected to $host")
-        onSuccess?.invoke()
-    }
-
-    fun disconnectTv() {
-        tvConnected.value = false
-        _toastEvent.tryEmit("TV disconnected")
-    }
-
-    fun requestOneClickPairing(phone: DiscoveredServer, onConnected: (() -> Unit)? = null) {
-        pairingPhoneTarget.value = phone
-        tvHost.value = phone.ip
-        tvPort.value = phone.port
-        tvConnected.value = true
-        isPairingApprovedAndConnected.value = true
-        isPairingWaitingApproval.value = false
-        onConnected?.invoke()
-    }
-
-    fun cancelPairingApprovalWait() {
-        isPairingWaitingApproval.value = false
-    }
-
-    fun fetchTvMedia(category: String? = null) {
-        scanDeviceStorage()
-    }
-
-    fun refreshMediaFiles() {
-        scanDeviceStorage()
-    }
-
-    fun runDiagnostics() {
-        diagnostics.value = listOf(
-            "Wi-Fi Subnet: ${LocalNetworkManager.getPrimaryIpAddress()}",
-            "HTTP Server Port 8080: Active",
-            "Byte-Range RFC 7233: Supported",
-            "Authorized Media Items: ${mediaRepository.mediaItems.value.size}",
-            "Folder Privacy Filter: Enforced"
-        )
-    }
-
-    fun checkTvBackgroundPermissions(context: Context? = null) {}
-    fun openTvAccessibilitySettings(context: Context? = null) {}
-    fun startTvBackgroundService(context: Context? = null) {}
-    fun requestTvBatteryOptimization(context: Context? = null) {}
-
-    fun scanDeviceStorage() {
-        viewModelScope.launch {
-            try {
-                mediaRepository.queryDeviceMediaStore()
-                localServer?.updateAuthorizedItems(mediaRepository.mediaItems.value)
-                val count = mediaRepository.authorizedFolders.value.size
-                _toastEvent.tryEmit("Storage scanned: $count folders detected")
-            } catch (e: Exception) {
-                _toastEvent.tryEmit("Storage scan failed: ${e.message}")
-            }
-        }
-    }
-
-    fun toggleFolderPermission(folderId: String) {
-        mediaRepository.toggleFolderAuthorization(folderId)
-        localServer?.updateAuthorizedItems(mediaRepository.mediaItems.value)
-        val folder = mediaRepository.authorizedFolders.value.find { it.id == folderId }
-        val status = if (folder?.isAuthorized == true) "Allowed on TV" else "Hidden from TV (Photos & Videos)"
-        _toastEvent.tryEmit("${folder?.name ?: "Folder"}: $status")
-        vibrate(25)
-    }
-
-    fun toggleFolderAuthorization(folderId: String) {
-        toggleFolderPermission(folderId)
-    }
-
-    /**
-     * Dedicated Save Button Action requested by the user:
-     * 1. Permanently commits all folder privacy states to SharedPreferences synchronously.
-     * 2. Refreshes the local media list and updates the TV HTTP server whitelist.
-     * 3. Refreshes TV connected views so unauthorized photos/videos disappear immediately.
-     * 4. Emits haptic vibration and user confirmation Toast.
-     */
-    fun saveAndApplyFolderPermissions() {
-        val saved = mediaRepository.saveFolderPermissions()
-        val currentItems = mediaRepository.mediaItems.value
-        localServer?.updateAuthorizedItems(currentItems)
-
-        val allowedCount = mediaRepository.authorizedFolders.value.count { it.isAuthorized }
-        val totalCount = mediaRepository.authorizedFolders.value.size
-        _toastEvent.tryEmit("✓ Settings saved! $allowedCount of $totalCount folders shared. App refreshed.")
-        vibrate(50)
-    }
-
-    fun grantAllFolders(authorize: Boolean) {
-        mediaRepository.grantAllFolders(authorize)
-        localServer?.updateAuthorizedItems(mediaRepository.mediaItems.value)
-        _toastEvent.tryEmit(if (authorize) "All folders shared with TV" else "All folders hidden from TV")
-        vibrate(35)
-    }
-
-
-    fun pickMedia(uri: Uri, mimeType: String, name: String, sizeBytes: Long, durationMs: Long = 0L) {
-        mediaRepository.addPickedMedia(uri, mimeType, name, sizeBytes, durationMs)
-        localServer?.updateAuthorizedItems(mediaRepository.mediaItems.value)
-        _toastEvent.tryEmit("Added $name to Shared Folders")
-    }
-
-    // Navigation State
-    private val _currentScreen = MutableStateFlow(MobileScreen.HOME)
-    val currentScreen: StateFlow<MobileScreen> = _currentScreen.asStateFlow()
-
-    // Remote Tab (0 = Smart TV Remote, 1 = PSP Gamepad)
-    private val _remoteTab = MutableStateFlow(1) // Default to PSP Gamepad as per user preference
-    val remoteTab: StateFlow<Int> = _remoteTab.asStateFlow()
-
-    // Connected TV Devices
-    private val _tvDevices = MutableStateFlow(
-        listOf(
-            TvDevice("tv_1", "Living Room Bravia 4K", "192.168.1.105", "Sony", "XR-65A80K", isConnected = true),
-            TvDevice("tv_2", "Master Bedroom OLED", "192.168.1.109", "LG", "OLED55C2", isConnected = false),
-            TvDevice("tv_3", "Game Room QLED", "192.168.1.112", "Samsung", "QN90B", isConnected = false)
+    private val _serverInfo = MutableStateFlow(
+        ServerInfo(
+            status = ServerStatus.SHARING,
+            deviceName = initialDeviceName,
+            ipAddress = LocalNetworkManager.getPrimaryIpAddress(),
+            port = 8080,
+            pinCode = (1000..9999).random().toString() + (10..99).random().toString()
         )
     )
-    val tvDevices: StateFlow<List<TvDevice>> = _tvDevices.asStateFlow()
+    val serverInfo: StateFlow<ServerInfo> = _serverInfo.asStateFlow()
 
-    private val _connectedDevice = MutableStateFlow<TvDevice?>(_tvDevices.value.firstOrNull { it.isConnected })
-    val connectedDevice: StateFlow<TvDevice?> = _connectedDevice.asStateFlow()
+    val authorizedFolders: StateFlow<List<MediaFolder>> = repository.authorizedFolders
+    val mediaItems: StateFlow<List<MediaItem>> = repository.mediaItems
+    val transfers: StateFlow<List<TransferItem>> = repository.transfers
+    val tvDownloads: StateFlow<List<MediaItem>> = repository.tvDownloads
 
-    // Movie Media Library
-    private val _mediaList = MutableStateFlow(
-        listOf(
-            MediaItem(
-                id = "m1",
-                name = "Cyber Odyssey: 2099",
-                durationMs = 7_200_000L, // 2 hours
-                artist = "Sci-Fi / Action",
-                album = "2026",
-                contentUri = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
-            ),
-            MediaItem(
-                id = "m2",
-                name = "Interstellar Horizons",
-                durationMs = 6_300_000L, // 1h 45m
-                artist = "Adventure / Drama",
-                album = "2025",
-                contentUri = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4"
-            ),
-            MediaItem(
-                id = "m3",
-                name = "Shadow Runner: Tokyo Drift",
-                durationMs = 5_400_000L, // 1h 30m
-                artist = "Racing / Thriller",
-                album = "2024",
-                contentUri = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4"
-            ),
-            MediaItem(
-                id = "m4",
-                name = "Quantum Paradox",
-                durationMs = 8_100_000L, // 2h 15m
-                artist = "Mystery / Sci-Fi",
-                album = "2026",
-                contentUri = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4"
-            )
+    private val _playbackHistory = MutableStateFlow<Map<String, PlaybackProgress>>(emptyMap())
+    val playbackHistory: StateFlow<Map<String, PlaybackProgress>> = _playbackHistory.asStateFlow()
+
+    private val _continueWatchingList = MutableStateFlow<List<PlaybackProgress>>(emptyList())
+    val continueWatchingList: StateFlow<List<PlaybackProgress>> = _continueWatchingList.asStateFlow()
+
+    private val _currentTrack = MutableStateFlow<MediaItem?>(null)
+    val currentTrack: StateFlow<MediaItem?> = _currentTrack.asStateFlow()
+
+    private val _isPlayingMusic = MutableStateFlow(false)
+    val isPlayingMusic: StateFlow<Boolean> = _isPlayingMusic.asStateFlow()
+
+    private val _musicProgressSec = MutableStateFlow(0f)
+    val musicProgressSec: StateFlow<Float> = _musicProgressSec.asStateFlow()
+
+    private val _activeTvVideo = MutableStateFlow<MediaItem?>(null)
+    val activeTvVideo: StateFlow<MediaItem?> = _activeTvVideo.asStateFlow()
+
+    private val _activePhotoIndex = MutableStateFlow(0)
+    val activePhotoIndex: StateFlow<Int> = _activePhotoIndex.asStateFlow()
+
+    private val _isPhotoSlideshowActive = MutableStateFlow(false)
+    val isPhotoSlideshowActive: StateFlow<Boolean> = _isPhotoSlideshowActive.asStateFlow()
+
+    private val _downloadNotice = MutableStateFlow<String?>(null)
+    val downloadNotice: StateFlow<String?> = _downloadNotice.asStateFlow()
+
+    private val savedHost = prefs.getString(KEY_TV_HOST, "") ?: ""
+    private val savedPort = prefs.getInt(KEY_TV_PORT, 8080)
+    private val savedToken = prefs.getString(KEY_TV_TOKEN, "") ?: ""
+    private val savedTvName = prefs.getString(KEY_TV_DEVICE_NAME, "My Phone") ?: "My Phone"
+
+    private val _tvHost = MutableStateFlow(savedHost)
+    val tvHost: StateFlow<String> = _tvHost.asStateFlow()
+
+    private val _tvPort = MutableStateFlow(savedPort)
+    val tvPort: StateFlow<Int> = _tvPort.asStateFlow()
+
+    private val _tvSessionToken = MutableStateFlow(savedToken)
+    val tvSessionToken: StateFlow<String> = _tvSessionToken.asStateFlow()
+
+    private val _tvConnectedDeviceName = MutableStateFlow(savedTvName)
+    val tvConnectedDeviceName: StateFlow<String> = _tvConnectedDeviceName.asStateFlow()
+
+    private val _tvConnected = MutableStateFlow(savedHost.isNotBlank() && savedToken.isNotBlank())
+    val tvConnected: StateFlow<Boolean> = _tvConnected.asStateFlow()
+
+    private val _tvMediaList = MutableStateFlow<List<MediaItem>>(emptyList())
+    val tvMediaList: StateFlow<List<MediaItem>> = _tvMediaList.asStateFlow()
+
+    private val _isConnectingTv = MutableStateFlow(false)
+    val isConnectingTv: StateFlow<Boolean> = _isConnectingTv.asStateFlow()
+
+    private val _tvPairingError = MutableStateFlow<String?>(null)
+    val tvPairingError: StateFlow<String?> = _tvPairingError.asStateFlow()
+
+    private val _discoveredPhones = MutableStateFlow<List<DiscoveredServer>>(emptyList())
+    val discoveredPhones: StateFlow<List<DiscoveredServer>> = _discoveredPhones.asStateFlow()
+
+    private val _isDiscoveringPhones = MutableStateFlow(false)
+    val isDiscoveringPhones: StateFlow<Boolean> = _isDiscoveringPhones.asStateFlow()
+
+    private val _incomingPairRequest = MutableStateFlow<IncomingPairRequest?>(null)
+    val incomingPairRequest: StateFlow<IncomingPairRequest?> = _incomingPairRequest.asStateFlow()
+
+    private val _pairNotificationMessage = MutableStateFlow<String?>(null)
+    val pairNotificationMessage: StateFlow<String?> = _pairNotificationMessage.asStateFlow()
+
+    private val _isPairingWaitingApproval = MutableStateFlow(false)
+    val isPairingWaitingApproval: StateFlow<Boolean> = _isPairingWaitingApproval.asStateFlow()
+
+    private val _pairingPhoneTarget = MutableStateFlow<DiscoveredServer?>(null)
+    val pairingPhoneTarget: StateFlow<DiscoveredServer?> = _pairingPhoneTarget.asStateFlow()
+
+    private val _isPairingApprovedAndConnected = MutableStateFlow(false)
+    val isPairingApprovedAndConnected: StateFlow<Boolean> = _isPairingApprovedAndConnected.asStateFlow()
+
+    private val _tvOverscanPadding = MutableStateFlow(0)
+    val tvOverscanPadding: StateFlow<Int> = _tvOverscanPadding.asStateFlow()
+
+    private val _tvAudioBoost = MutableStateFlow(false)
+    val tvAudioBoost: StateFlow<Boolean> = _tvAudioBoost.asStateFlow()
+
+    private val _tvKeepScreenOn = MutableStateFlow(true)
+    val tvKeepScreenOn: StateFlow<Boolean> = _tvKeepScreenOn.asStateFlow()
+
+    private val _tvVideoResizeMode = MutableStateFlow(0)
+    val tvVideoResizeMode: StateFlow<Int> = _tvVideoResizeMode.asStateFlow()
+
+    private val _tvBufferAheadMode = MutableStateFlow("Balanced")
+    val tvBufferAheadMode: StateFlow<String> = _tvBufferAheadMode.asStateFlow()
+
+    private val _diagnostics = MutableStateFlow(
+        NetworkDiagnosticsInfo(
+            serverStatus = "SHARING",
+            networkInterface = "Wi-Fi / Hotspot",
+            localIp = LocalNetworkManager.getPrimaryIpAddress(),
+            port = 8080,
+            isPortAvailable = true,
+            pairingStatus = "Ready",
+            rangeSupportVerified = true,
+            latencyMs = 0L
         )
     )
-    val mediaList: StateFlow<List<MediaItem>> = _mediaList.asStateFlow()
+    val diagnostics: StateFlow<NetworkDiagnosticsInfo> = _diagnostics.asStateFlow()
 
-    // Playback State
-    private val _currentMedia = MutableStateFlow(_mediaList.value.first())
-    val currentMedia: StateFlow<MediaItem> = _currentMedia.asStateFlow()
+    private val _targetTvIp = MutableStateFlow(prefs.getString(KEY_TARGET_TV_IP, "") ?: "")
+    val targetTvIp: StateFlow<String> = _targetTvIp.asStateFlow()
 
-    private val _isPlaying = MutableStateFlow(true)
-    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+    private val _remoteLatency = MutableStateFlow<Long?>(null)
+    val remoteLatency: StateFlow<Long?> = _remoteLatency.asStateFlow()
 
-    private val _currentPositionMs = MutableStateFlow(900_000L) // start 15 min into movie
-    val currentPositionMs: StateFlow<Long> = _currentPositionMs.asStateFlow()
+    private val _tvStatusInfo = MutableStateFlow<TvStatusInfo?>(null)
+    val tvStatusInfo: StateFlow<TvStatusInfo?> = _tvStatusInfo.asStateFlow()
 
-    private val _durationMs = MutableStateFlow(7_200_000L) // 2 hours
-    val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
+    private val _lastTvRemoteCommandReceived = MutableStateFlow<TvRemoteCommand?>(null)
+    val lastTvRemoteCommandReceived: StateFlow<TvRemoteCommand?> = _lastTvRemoteCommandReceived.asStateFlow()
 
-    private val _volume = MutableStateFlow(0.75f)
-    val volume: StateFlow<Float> = _volume.asStateFlow()
+    private val _remoteKeyEventFlow = MutableSharedFlow<TvRemoteCommand>(extraBufferCapacity = 32)
+    val remoteKeyEventFlow: SharedFlow<TvRemoteCommand> = _remoteKeyEventFlow.asSharedFlow()
 
-    private val _lastRemoteCommand = MutableStateFlow<String?>(null)
-    val lastRemoteCommand: StateFlow<String?> = _lastRemoteCommand.asStateFlow()
+    private val _isTvAccessibilityEnabled = MutableStateFlow(false)
+    val isTvAccessibilityEnabled: StateFlow<Boolean> = _isTvAccessibilityEnabled.asStateFlow()
 
-    // Gamepad Customization
+    private val _isTvBatteryOptIgnored = MutableStateFlow(false)
+    val isTvBatteryOptIgnored: StateFlow<Boolean> = _isTvBatteryOptIgnored.asStateFlow()
+
+    private val _isTvBackgroundServiceRunning = MutableStateFlow(false)
+    val isTvBackgroundServiceRunning: StateFlow<Boolean> = _isTvBackgroundServiceRunning.asStateFlow()
+
     private val _gamepadCustomization = MutableStateFlow(
         GamepadCustomization(
-            overallScale = prefs.getFloat(KEY_GAMEPAD_OVERALL_SCALE, 1.0f),
-            verticalOffset = prefs.getFloat(KEY_GAMEPAD_VERTICAL_OFFSET, 0f),
-            dpadScale = prefs.getFloat(KEY_GAMEPAD_DPAD_SCALE, 1.0f),
-            actionScale = prefs.getFloat(KEY_GAMEPAD_ACTION_SCALE, 1.0f),
-            stickScale = prefs.getFloat(KEY_GAMEPAD_STICK_SCALE, 1.0f),
-            buttonAlpha = prefs.getFloat(KEY_GAMEPAD_BUTTON_ALPHA, 0.95f),
-            hapticEnabled = prefs.getBoolean(KEY_GAMEPAD_HAPTIC, true)
+            overallScale = prefs.getFloat(KEY_GAMEPAD_OVERALL, 1.0f),
+            verticalOffset = prefs.getFloat(KEY_GAMEPAD_OFFSET, 0f),
+            dpadScale = prefs.getFloat(KEY_GAMEPAD_DPAD, 1.0f),
+            actionScale = prefs.getFloat(KEY_GAMEPAD_ACTION, 1.0f),
+            stickScale = prefs.getFloat(KEY_GAMEPAD_STICK, 1.0f)
         )
     )
     val gamepadCustomization: StateFlow<GamepadCustomization> = _gamepadCustomization.asStateFlow()
 
-    private val _showGamepadSettings = MutableStateFlow(false)
-    val showGamepadSettings: StateFlow<Boolean> = _showGamepadSettings.asStateFlow()
-
-    private val _toastEvent = MutableSharedFlow<String>(extraBufferCapacity = 1)
-    val toastEvent: SharedFlow<String> = _toastEvent.asSharedFlow()
-
-    // Turbo Video Skip Engine (User Request 4: Hold >5s -> 5min -> 10min)
-    private val _skipHoldState = MutableStateFlow(SkipHoldState())
-    val skipHoldState: StateFlow<SkipHoldState> = _skipHoldState.asStateFlow()
-
-    private var skipJob: Job? = null
-    private var skipTapResetJob: Job? = null
-    private var lastTapSkipTimestamp = 0L
-    private var lastTapSkipDirection = 0
-    private var accumulatedTapSkipMs = 0L
-    private var simulatedPlaybackJob: Job? = null
-
-    init {
-        instance = this
-        // Start Local HTTP server for TV streaming
-        try {
-            val srv = LocalNanoHttpServer(application, serverPort = 8080)
-            srv.startSafe()
-            localServer = srv
-        } catch (_: Exception) {}
-
-        // Keep server updated with authorized items only
-        viewModelScope.launch {
-            mediaRepository.mediaItems.collect { items ->
-                localServer?.updateAuthorizedItems(items)
-            }
-        }
-
-        // Initial scan of media store
-        viewModelScope.launch {
-            try {
-                mediaRepository.queryDeviceMediaStore()
-                localServer?.updateAuthorizedItems(mediaRepository.mediaItems.value)
-            } catch (_: Exception) {}
-        }
-
-        simulatedPlaybackJob = viewModelScope.launch {
-            while (true) {
-                delay(1000)
-                if (_isPlaying.value && !_skipHoldState.value.isHolding) {
-                    val next = _currentPositionMs.value + 1000L
-                    if (next < _durationMs.value) {
-                        _currentPositionMs.value = next
-                    }
-                }
-            }
-        }
-    }
-
-    fun navigateTo(screen: MobileScreen) {
-        _currentScreen.value = screen
-    }
-
-    fun setRemoteTab(tab: Int) {
-        _remoteTab.value = tab
-    }
-
-    fun playMedia(media: MediaItem) {
-        _currentMedia.value = media
-        _durationMs.value = media.durationMs
-        _currentPositionMs.value = 0L
-        _isPlaying.value = true
-        _currentScreen.value = MobileScreen.VIDEO_PLAYER
-    }
-
-    fun togglePlayPause() {
-        _isPlaying.value = !_isPlaying.value
-        vibrate(30)
-    }
-
-    fun seekTo(positionMs: Long) {
-        _currentPositionMs.value = positionMs.coerceIn(0L, _durationMs.value)
-    }
-
-    fun setVolume(vol: Float) {
-        _volume.value = vol.coerceIn(0f, 1f)
-    }
-
-    fun onSkipTap(direction: Int) {
-        vibrate(35)
-        val now = System.currentTimeMillis()
-        val isConsecutive = (direction == lastTapSkipDirection) && (now - lastTapSkipTimestamp < 1800L)
-        accumulatedTapSkipMs = if (isConsecutive) accumulatedTapSkipMs + 10_000L else 10_000L
-        lastTapSkipDirection = direction
-        lastTapSkipTimestamp = now
-
-        val delta = direction * 10_000L // 10 seconds
-        val newPos = (_currentPositionMs.value + delta).coerceIn(0L, _durationMs.value)
-        _currentPositionMs.value = newPos
-
-        val totalSec = accumulatedTapSkipMs / 1000L
-        val formatted = if (totalSec < 60L) {
-            "${totalSec}s"
-        } else {
-            val mins = totalSec / 60L
-            val remSec = totalSec % 60L
-            if (remSec == 0L) "${mins}m" else "${mins}m ${remSec}s"
-        }
-        val label = if (direction > 0) "+$formatted" else "-$formatted"
-        _skipHoldState.value = SkipHoldState(
-            isHolding = false,
-            direction = direction,
-            currentRateLabel = label,
-            accumulatedDeltaMs = direction * accumulatedTapSkipMs,
-            targetPositionMs = newPos
-        )
-        skipTapResetJob?.cancel()
-        skipTapResetJob = viewModelScope.launch {
-            delay(1500)
-            if (!_skipHoldState.value.isHolding) {
-                accumulatedTapSkipMs = 0L
-                _skipHoldState.value = SkipHoldState()
-            }
-        }
-    }
-
-    fun onSkipHoldStart(direction: Int) {
-        skipJob?.cancel()
-        val startPos = _currentPositionMs.value
-        val startTime = System.currentTimeMillis()
-        var accumulatedDelta = 0L
-        var turboNotified5s = false
-        var turboNotified8s = false
-
-        vibrate(40)
-
-        skipJob = viewModelScope.launch {
-            _skipHoldState.value = SkipHoldState(
-                isHolding = true,
-                direction = direction,
-                holdDurationSeconds = 0f,
-                currentRateLabel = if (direction > 0) "+10s" else "-10s",
-                accumulatedDeltaMs = 0L,
-                targetPositionMs = startPos,
-                isTurboActive = false
-            )
-
-            val tickInterval = 150L
-
-            while (true) {
-                delay(tickInterval)
-                val elapsedSec = (System.currentTimeMillis() - startTime) / 1000f
-
-                val (tickDelta, rateLabel, isTurbo) = when {
-                    elapsedSec < 1.0f -> {
-                        Triple(
-                            (15_000L * tickInterval) / 1000L,
-                            if (direction > 0) "+15s/s" else "-15s/s",
-                            false
-                        )
-                    }
-                    elapsedSec < 3.0f -> {
-                        Triple(
-                            (30_000L * tickInterval) / 1000L,
-                            if (direction > 0) "+30s/s" else "-30s/s",
-                            false
-                        )
-                    }
-                    elapsedSec < 5.0f -> {
-                        Triple(
-                            (60_000L * tickInterval) / 1000L,
-                            if (direction > 0) "+1 MIN/s" else "-1 MIN/s",
-                            false
-                        )
-                    }
-                    elapsedSec < 8.0f -> {
-                        // 5s .. 8s: 5 MINUTES PER SECOND!
-                        if (!turboNotified5s) {
-                            turboNotified5s = true
-                            vibrateLong(80)
-                            _toastEvent.tryEmit("⚡ TURBO SEEK: 5 MIN / SEC!")
-                        }
-                        Triple(
-                            (300_000L * tickInterval) / 1000L,
-                            if (direction > 0) "⏩ 5 MIN / s" else "⏪ 5 MIN / s",
-                            true
-                        )
-                    }
-                    elapsedSec < 12.0f -> {
-                        // 8s .. 12s: 10 MINUTES PER SECOND!
-                        if (!turboNotified8s) {
-                            turboNotified8s = true
-                            vibrateLong(120)
-                            _toastEvent.tryEmit("🚀 HYPER TURBO: 10 MIN / SEC!")
-                        }
-                        Triple(
-                            (600_000L * tickInterval) / 1000L,
-                            if (direction > 0) "🚀 10 MIN / s" else "🚀 10 MIN / s",
-                            true
-                        )
-                    }
-                    else -> {
-                        // 12s+: 15 MINUTES PER SECOND!
-                        Triple(
-                            (900_000L * tickInterval) / 1000L,
-                            if (direction > 0) "💥 15 MIN / s" else "💥 15 MIN / s",
-                            true
-                        )
-                    }
-                }
-
-                accumulatedDelta += (direction * tickDelta)
-                val targetPos = (startPos + accumulatedDelta).coerceIn(0L, _durationMs.value)
-                _currentPositionMs.value = targetPos
-
-                _skipHoldState.value = SkipHoldState(
-                    isHolding = true,
-                    direction = direction,
-                    holdDurationSeconds = elapsedSec,
-                    currentRateLabel = rateLabel,
-                    accumulatedDeltaMs = accumulatedDelta,
-                    targetPositionMs = targetPos,
-                    isTurboActive = isTurbo
-                )
-            }
-        }
-    }
-
-    fun onSkipHoldEnd() {
-        skipJob?.cancel()
-        skipJob = null
-        val state = _skipHoldState.value
-        vibrate(30)
-
-        if (state.isHolding) {
-            val totalSeconds = kotlin.math.abs(state.accumulatedDeltaMs) / 1000
-            val minutes = totalSeconds / 60
-            val action = if (state.direction > 0) "Skipped Forward" else "Rewound"
-            val summary = if (minutes >= 1) {
-                "$action $minutes min"
-            } else {
-                "$action $totalSeconds sec"
-            }
-            _toastEvent.tryEmit(summary)
-
-            _skipHoldState.value = state.copy(isHolding = false)
-            viewModelScope.launch {
-                delay(1200)
-                if (!_skipHoldState.value.isHolding) {
-                    _skipHoldState.value = SkipHoldState()
-                }
-            }
-        }
-    }
-
-    fun openGamepadSettings() {
-        _showGamepadSettings.value = true
-        vibrate(25)
-    }
-
-    fun closeGamepadSettings() {
-        _showGamepadSettings.value = false
-    }
-
-    fun updateGamepadOverallScale(scale: Float) {
-        _gamepadCustomization.value = _gamepadCustomization.value.copy(
-            overallScale = scale.coerceIn(0.65f, 1.55f)
-        )
-    }
-
-    fun updateGamepadVerticalOffset(offset: Float) {
-        _gamepadCustomization.value = _gamepadCustomization.value.copy(
-            verticalOffset = offset.coerceIn(-120f, 120f)
-        )
-    }
-
-    fun updateGamepadDpadScale(scale: Float) {
-        _gamepadCustomization.value = _gamepadCustomization.value.copy(
-            dpadScale = scale.coerceIn(0.7f, 1.45f)
-        )
-    }
-
-    fun updateGamepadActionScale(scale: Float) {
-        _gamepadCustomization.value = _gamepadCustomization.value.copy(
-            actionScale = scale.coerceIn(0.7f, 1.45f)
-        )
-    }
-
-    fun updateGamepadStickScale(scale: Float) {
-        _gamepadCustomization.value = _gamepadCustomization.value.copy(
-            stickScale = scale.coerceIn(0.7f, 1.45f)
-        )
-    }
-
-    fun updateGamepadAlpha(alpha: Float) {
-        _gamepadCustomization.value = _gamepadCustomization.value.copy(
-            buttonAlpha = alpha.coerceIn(0.4f, 1.0f)
-        )
-    }
-
-    fun updateGamepadHaptic(enabled: Boolean) {
-        _gamepadCustomization.value = _gamepadCustomization.value.copy(
-            hapticEnabled = enabled
-        )
-    }
-
-    fun saveGamepadCustomization() {
-        val current = _gamepadCustomization.value
-        prefs.edit().apply {
-            putFloat(KEY_GAMEPAD_OVERALL_SCALE, current.overallScale)
-            putFloat(KEY_GAMEPAD_VERTICAL_OFFSET, current.verticalOffset)
-            putFloat(KEY_GAMEPAD_DPAD_SCALE, current.dpadScale)
-            putFloat(KEY_GAMEPAD_ACTION_SCALE, current.actionScale)
-            putFloat(KEY_GAMEPAD_STICK_SCALE, current.stickScale)
-            putFloat(KEY_GAMEPAD_BUTTON_ALPHA, current.buttonAlpha)
-            putBoolean(KEY_GAMEPAD_HAPTIC, current.hapticEnabled)
-            apply()
-        }
-        vibrate(60)
-        _toastEvent.tryEmit("✓ Gamepad Layout & Button Size Saved!")
-        _showGamepadSettings.value = false
-    }
-
-    fun resetGamepadCustomization() {
-        val defaultSettings = GamepadCustomization()
-        _gamepadCustomization.value = defaultSettings
-        prefs.edit().apply {
-            putFloat(KEY_GAMEPAD_OVERALL_SCALE, 1.0f)
-            putFloat(KEY_GAMEPAD_VERTICAL_OFFSET, 0f)
-            putFloat(KEY_GAMEPAD_DPAD_SCALE, 1.0f)
-            putFloat(KEY_GAMEPAD_ACTION_SCALE, 1.0f)
-            putFloat(KEY_GAMEPAD_STICK_SCALE, 1.0f)
-            putFloat(KEY_GAMEPAD_BUTTON_ALPHA, 0.95f)
-            putBoolean(KEY_GAMEPAD_HAPTIC, true)
-            apply()
-        }
-        vibrate(40)
-        _toastEvent.tryEmit("Gamepad layout reset to defaults.")
-    }
-
-    fun sendRemoteCommand(command: String) {
-        _lastRemoteCommand.value = command
-        vibrate(25)
-    }
-
-    fun onPspButtonPress(buttonName: String) {
-        _lastRemoteCommand.value = "PSP: $buttonName"
-        vibrate(25)
-    }
-
-    fun onAnalogStickMove(x: Float, y: Float) {
-        if (kotlin.math.abs(x) > 0.05f || kotlin.math.abs(y) > 0.05f) {
-            _lastRemoteCommand.value = "Stick: (${String.format("%.2f", x)}, ${String.format("%.2f", y)})"
-        }
-    }
-
-    private fun vibrate(ms: Long) {
-        if (!_gamepadCustomization.value.hapticEnabled) return
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator?.vibrate(ms)
-            }
-        } catch (_: Exception) {}
-    }
-
-    private fun vibrateLong(ms: Long) {
-        if (!_gamepadCustomization.value.hapticEnabled) return
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator?.vibrate(VibrationEffect.createOneShot(ms, 255))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator?.vibrate(ms)
-            }
-        } catch (_: Exception) {}
-    }
-
-    // Browser, VPN & Wi-Fi States for GoogleBrowserScreen
     private val _browserUrl = MutableStateFlow("https://www.google.com")
     val browserUrl: StateFlow<String> = _browserUrl.asStateFlow()
 
@@ -884,15 +319,871 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     private val _vpnState = MutableStateFlow(VpnState())
     val vpnState: StateFlow<VpnState> = _vpnState.asStateFlow()
 
-    private val _wifiState = MutableStateFlow(WifiState())
+    private val _isVpnShieldEnabled = MutableStateFlow(false)
+    val isVpnShieldEnabled: StateFlow<Boolean> = _isVpnShieldEnabled.asStateFlow()
+
+    private val _vpnServerLocation = MutableStateFlow(prefs.getString(KEY_VPN_LOCATION, "United States") ?: "United States")
+    val vpnServerLocation: StateFlow<String> = _vpnServerLocation.asStateFlow()
+
+    private val _wifiState = MutableStateFlow(
+        WifiState(localIp = LocalNetworkManager.getPrimaryIpAddress())
+    )
     val wifiState: StateFlow<WifiState> = _wifiState.asStateFlow()
+
+    init {
+        LocalCastTvBackgroundService.onCommandListener = { cmd ->
+            onTvRemoteCommand(cmd)
+        }
+
+        // Load saved playback history from local SQLite database
+        viewModelScope.launch {
+            try {
+                val all = db.getAllPlaybackHistory()
+                _playbackHistory.value = all.associateBy { it.videoKey }
+                _continueWatchingList.value = all.filter { !it.isCompleted && it.positionMs > 1000L }
+                    .sortedByDescending { it.lastPlayedTimestamp }
+            } catch (_: Exception) {}
+        }
+
+        // Keep HTTP server synchronized with authorized media items
+        viewModelScope.launch {
+            repository.mediaItems.collect { items ->
+                server?.updateAuthorizedItems(items)
+                _serverInfo.value = _serverInfo.value.copy(authorizedFileCount = items.size)
+                if (_tvHost.value.isBlank() || _tvHost.value == "127.0.0.1") {
+                    _tvMediaList.value = items
+                }
+            }
+        }
+
+        // Initial scan + HTTP server start
+        startSharing()
+        refreshMediaFiles()
+        checkTvBackgroundPermissions(application)
+    }
+
+    fun isRoleAlreadySaved(): Boolean = savedModeString != null
+
+    fun selectDeviceType(mode: AppMode) {
+        savedModeString = mode.name
+        prefs.edit().putString(KEY_SAVED_DEVICE_ROLE, mode.name).apply()
+        _appMode.value = mode
+        _isDeviceSetupScreenVisible.value = false
+        if (mode == AppMode.TV_RECEIVER) {
+            if (!_tvConnected.value) {
+                _tvScreen.value = TvScreen.WELCOME
+            } else {
+                _tvScreen.value = TvScreen.DASHBOARD
+            }
+            startTvBackgroundService(getApplication())
+        } else {
+            _mobileScreen.value = MobileScreen.DASHBOARD
+            startSharing()
+        }
+    }
+
+    fun setAppMode(mode: AppMode) {
+        _appMode.value = mode
+        if (mode == AppMode.TV_RECEIVER) {
+            if (_tvScreen.value == TvScreen.SPLASH) {
+                _tvScreen.value = if (_tvConnected.value) TvScreen.DASHBOARD else TvScreen.WELCOME
+            }
+            if (_tvMediaList.value.isEmpty() && mediaItems.value.isNotEmpty()) {
+                _tvMediaList.value = mediaItems.value
+            }
+        } else {
+            startSharing()
+        }
+    }
+
+    fun showDeviceSetupScreen() {
+        _isDeviceSetupScreenVisible.value = true
+    }
+
+    fun dismissDeviceSetupScreen() {
+        _isDeviceSetupScreenVisible.value = false
+    }
+
+    fun navigateMobile(screen: MobileScreen) {
+        _mobileScreen.value = screen
+    }
+
+    fun navigateTv(screen: TvScreen) {
+        _tvScreen.value = screen
+    }
+
+    fun navigateTvBackFromPlayer() {
+        _tvScreen.value = TvScreen.VIDEOS
+    }
+
+    fun playTvVideo(item: MediaItem) {
+        val resolved = resolveFreshMediaItem(item)
+        _activeTvVideo.value = resolved
+        // Ensure server knows about this item if played over loopback HTTP
+        server?.let { srv ->
+            val current = repository.mediaItems.value.toMutableList()
+            if (current.none { it.id == resolved.id } && resolved.contentUri != null) {
+                current.add(resolved)
+                srv.updateAuthorizedItems(current)
+            }
+        }
+        _tvScreen.value = TvScreen.PLAYER
+    }
+
+    private fun resolveFreshMediaItem(item: MediaItem): MediaItem {
+        val candidates = mediaItems.value + tvDownloads.value + tvMediaList.value
+        val match = candidates.firstOrNull {
+            it.id == item.id ||
+                (it.name == item.name && item.sizeBytes > 0L && it.sizeBytes == item.sizeBytes) ||
+                (item.contentUri == null && it.name == item.name)
+        }
+        return if (match != null) {
+            item.copy(
+                id = if (match.id.isNotBlank()) match.id else item.id,
+                contentUri = item.contentUri ?: match.contentUri,
+                thumbnailUri = item.thumbnailUri ?: match.thumbnailUri,
+                sizeBytes = if (item.sizeBytes > 0L) item.sizeBytes else match.sizeBytes,
+                durationMs = if (item.durationMs > 0L) item.durationMs else match.durationMs,
+                mimeType = item.mimeType.ifBlank { match.mimeType },
+                resolution = item.resolution.ifBlank { match.resolution }
+            )
+        } else {
+            item
+        }
+    }
+
+    fun playContinueWatching(record: PlaybackProgress, onNeedConnection: () -> Unit = {}) {
+        val candidates = tvDownloads.value + tvMediaList.value + mediaItems.value
+        val found = candidates.firstOrNull {
+            it.id == record.videoId ||
+                getVideoResumeKey(it) == record.videoKey ||
+                (it.name == record.videoName && (record.sizeBytes <= 0L || it.sizeBytes == record.sizeBytes))
+        }
+
+        if (found != null) {
+            playTvVideo(found)
+            return
+        }
+
+        // If TV mode on single device has server sharing or remote host, construct streamable item
+        val srv = _serverInfo.value
+        val host = _tvHost.value
+        val port = _tvPort.value
+        val token = _tvSessionToken.value
+        val streamFallback = when {
+            host.isNotBlank() && token.isNotBlank() -> "http://$host:$port/api/v1/stream/${record.videoId}?token=$token"
+            srv.status == ServerStatus.SHARING -> "http://127.0.0.1:${srv.port}/api/v1/stream/${record.videoId}?token=${srv.pinCode}"
+            else -> null
+        }
+
+        if (streamFallback != null || _tvConnected.value) {
+            val item = MediaItem(
+                id = record.videoId,
+                name = record.videoName,
+                type = MediaType.VIDEO,
+                sizeBytes = record.sizeBytes,
+                durationMs = record.durationMs,
+                resolution = record.resolution.ifBlank { "HD" },
+                thumbnailUri = record.thumbnailUri,
+                contentUri = streamFallback
+            )
+            playTvVideo(item)
+        } else {
+            onNeedConnection()
+        }
+    }
+
+    fun getSavedPlayback(item: MediaItem?): PlaybackProgress? {
+        if (item == null) return null
+        val key = getVideoResumeKey(item)
+        val map = _playbackHistory.value
+        return map[key]
+            ?: map[item.id]
+            ?: map.values.firstOrNull { it.videoId == item.id || (it.videoName == item.name && it.sizeBytes == item.sizeBytes) }
+    }
+
+    fun savePlaybackPosition(item: MediaItem, positionMs: Long, durationMs: Long) {
+        val safePos = positionMs.coerceAtLeast(0L)
+        val safeDur = if (durationMs > 0L) durationMs else item.durationMs.coerceAtLeast(0L)
+        val key = getVideoResumeKey(item)
+        val completed = safeDur > 0L && safePos >= (safeDur * 0.96).toLong()
+        val rec = PlaybackProgress(
+            videoKey = key,
+            videoId = item.id,
+            videoName = item.name,
+            positionMs = safePos,
+            durationMs = safeDur,
+            lastPlayedTimestamp = System.currentTimeMillis(),
+            thumbnailUri = item.thumbnailUri,
+            resolution = item.resolution,
+            sizeBytes = item.sizeBytes,
+            isCompleted = completed
+        )
+        val updatedMap = _playbackHistory.value.toMutableMap()
+        updatedMap[key] = rec
+        _playbackHistory.value = updatedMap
+        _continueWatchingList.value = updatedMap.values
+            .filter { !it.isCompleted && it.positionMs > 1000L }
+            .sortedByDescending { it.lastPlayedTimestamp }
+
+        viewModelScope.launch {
+            try {
+                db.savePlaybackProgress(rec)
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun clearPlaybackPosition(item: MediaItem) {
+        val key = getVideoResumeKey(item)
+        val updatedMap = _playbackHistory.value.toMutableMap()
+        updatedMap.remove(key)
+        updatedMap.remove(item.id)
+        _playbackHistory.value = updatedMap
+        _continueWatchingList.value = updatedMap.values
+            .filter { !it.isCompleted && it.positionMs > 1000L }
+            .sortedByDescending { it.lastPlayedTimestamp }
+
+        viewModelScope.launch {
+            try {
+                db.deletePlaybackProgress(key)
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun clearAllPlaybackHistory() {
+        _playbackHistory.value = emptyMap()
+        _continueWatchingList.value = emptyList()
+        viewModelScope.launch {
+            try {
+                db.clearAllPlaybackHistory()
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun refreshMediaFiles() {
+        viewModelScope.launch {
+            try {
+                val items = repository.queryDeviceMediaStore()
+                server?.updateAuthorizedItems(items)
+                _serverInfo.value = _serverInfo.value.copy(authorizedFileCount = items.size)
+            } catch (e: Exception) {
+                Log.w(TAG, "refreshMediaFiles failed: ${e.message}")
+            }
+        }
+    }
+
+    fun addPickedFile(
+        uri: Uri,
+        mimeType: String,
+        name: String,
+        sizeBytes: Long,
+        durationMs: Long = 0L
+    ) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                repository.addPickedMedia(uri, mimeType, name, sizeBytes, durationMs)
+            }
+            val updated = repository.mediaItems.value
+            server?.updateAuthorizedItems(updated)
+            _serverInfo.value = _serverInfo.value.copy(authorizedFileCount = updated.size)
+        }
+    }
+
+    fun addSafFolder(uri: Uri, folderName: String) {
+        repository.addSafAuthorizedFolder(uri, folderName)
+        val updated = repository.mediaItems.value
+        server?.updateAuthorizedItems(updated)
+        _serverInfo.value = _serverInfo.value.copy(authorizedFileCount = updated.size)
+    }
+
+    fun toggleFolderAuthorization(folderId: String) {
+        repository.toggleFolderAuthorization(folderId)
+        val updated = repository.mediaItems.value
+        server?.updateAuthorizedItems(updated)
+        _serverInfo.value = _serverInfo.value.copy(authorizedFileCount = updated.size)
+    }
+
+    fun saveAndApplyFolderPermissions() {
+        repository.saveFolderPermissions()
+        val updated = repository.mediaItems.value
+        server?.updateAuthorizedItems(updated)
+        _serverInfo.value = _serverInfo.value.copy(authorizedFileCount = updated.size)
+    }
+
+    fun grantAllFolders(authorize: Boolean) {
+        repository.grantAllFolders(authorize)
+        val updated = repository.mediaItems.value
+        server?.updateAuthorizedItems(updated)
+        _serverInfo.value = _serverInfo.value.copy(authorizedFileCount = updated.size)
+    }
+
+    fun startSharing() {
+        val primaryIp = LocalNetworkManager.getPrimaryIpAddress()
+        val currentPort = _serverInfo.value.port
+        try {
+            if (server == null) {
+                val newServer = LocalNanoHttpServer(
+                    context = getApplication(),
+                    serverPort = currentPort,
+                    onClientConnected = { clientObj ->
+                        val clients = _serverInfo.value.connectedClients.filter { it.id != clientObj.id } + clientObj
+                        _serverInfo.value = _serverInfo.value.copy(connectedClients = clients)
+                    },
+                    onClientDisconnected = { clientId ->
+                        val clients = _serverInfo.value.connectedClients.filter { it.id != clientId }
+                        _serverInfo.value = _serverInfo.value.copy(connectedClients = clients)
+                    }
+                )
+                newServer.onIncomingPairRequest = { req ->
+                    _incomingPairRequest.value = req
+                }
+                val started = newServer.startSafe()
+                if (started) {
+                    server = newServer
+                    newServer.updateAuthorizedItems(repository.mediaItems.value)
+                    _serverInfo.value = _serverInfo.value.copy(
+                        status = ServerStatus.SHARING,
+                        ipAddress = primaryIp,
+                        port = newServer.listeningPort.takeIf { it > 0 } ?: currentPort,
+                        pinCode = newServer.pairingPin,
+                        authorizedFileCount = repository.mediaItems.value.size,
+                        lastError = null
+                    )
+                } else {
+                    _serverInfo.value = _serverInfo.value.copy(
+                        status = ServerStatus.ERROR,
+                        ipAddress = primaryIp,
+                        lastError = "Port $currentPort is already in use"
+                    )
+                }
+            } else {
+                val srv = server!!
+                if (!srv.isRunning) srv.startSafe()
+                srv.updateAuthorizedItems(repository.mediaItems.value)
+                _serverInfo.value = _serverInfo.value.copy(
+                    status = if (srv.isRunning) ServerStatus.SHARING else ServerStatus.ERROR,
+                    ipAddress = primaryIp,
+                    pinCode = srv.pairingPin,
+                    authorizedFileCount = repository.mediaItems.value.size
+                )
+            }
+        } catch (e: Exception) {
+            _serverInfo.value = _serverInfo.value.copy(
+                status = ServerStatus.ERROR,
+                ipAddress = primaryIp,
+                lastError = e.message
+            )
+        }
+    }
+
+    fun stopSharing() {
+        server?.stopSafe()
+        server = null
+        _serverInfo.value = _serverInfo.value.copy(status = ServerStatus.OFFLINE)
+    }
+
+    fun setServerPort(newPort: Int) {
+        val safePort = newPort.coerceIn(1024, 65535)
+        if (safePort != _serverInfo.value.port) {
+            stopSharing()
+            _serverInfo.value = _serverInfo.value.copy(port = safePort)
+            startSharing()
+        }
+    }
+
+    fun setScreenAwake(awake: Boolean) {
+        _serverInfo.value = _serverInfo.value.copy(isScreenAwakeEnabled = awake)
+    }
+
+    fun regeneratePin(): String {
+        val newPin = server?.generateNewPin() ?: (100000..999999).random().toString()
+        _serverInfo.value = _serverInfo.value.copy(pinCode = newPin)
+        return newPin
+    }
+
+    fun acceptPairRequest(request: IncomingPairRequest) {
+        val token = server?.approvePairRequest(request.requestId)
+        _incomingPairRequest.value = null
+        if (!token.isNullOrEmpty()) {
+            _pairNotificationMessage.value = "Connected ${request.clientName}"
+        }
+    }
+
+    fun declinePairRequest(request: IncomingPairRequest) {
+        server?.declinePairRequest(request.requestId)
+        _incomingPairRequest.value = null
+    }
+
+    fun clearPairNotification() {
+        _pairNotificationMessage.value = null
+    }
+
+    fun scanForPhones() {
+        if (_isDiscoveringPhones.value) return
+        viewModelScope.launch {
+            _isDiscoveringPhones.value = true
+            try {
+                val found = client.discoverLocalPhones(8080)
+                _discoveredPhones.value = found
+            } catch (_: Exception) {
+            } finally {
+                _isDiscoveringPhones.value = false
+            }
+        }
+    }
+
+    fun connectTvDirectly(
+        host: String,
+        port: Int = 8080,
+        pin: String,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isConnectingTv.value = true
+            _tvPairingError.value = null
+            try {
+                val cleanHost = host.trim()
+                val tvName = "Smart TV (${LocalNetworkManager.getPrimaryIpAddress()})"
+                val pairRes = client.pairWithPin(cleanHost, port, pin.trim(), tvName)
+                pairRes.onSuccess { token ->
+                    val info = client.fetchDeviceInfo(cleanHost, port)
+                    val devName = info?.optString("deviceName", "Connected Mobile ($cleanHost)")
+                        ?: "Connected Mobile ($cleanHost)"
+                    _tvHost.value = cleanHost
+                    _tvPort.value = port
+                    _tvSessionToken.value = token
+                    _tvConnectedDeviceName.value = devName
+                    _tvConnected.value = true
+                    prefs.edit()
+                        .putString(KEY_TV_HOST, cleanHost)
+                        .putInt(KEY_TV_PORT, port)
+                        .putString(KEY_TV_TOKEN, token)
+                        .putString(KEY_TV_DEVICE_NAME, devName)
+                        .apply()
+                    fetchTvMedia()
+                    onSuccess()
+                }.onFailure { err ->
+                    val msg = err.message ?: "Could not reach phone. Make sure Phone and TV are on the same Wi-Fi / Hotspot and LocalCast is running on Phone."
+                    _tvPairingError.value = msg
+                    onError(msg)
+                }
+            } catch (e: Exception) {
+                val msg = "Connection Failed: ${e.message}. Make sure Phone and TV are on the same Wi-Fi / Hotspot and LocalCast is running on Phone."
+                _tvPairingError.value = msg
+                onError(msg)
+            } finally {
+                _isConnectingTv.value = false
+            }
+        }
+    }
+
+    fun requestOneClickPairing(
+        phone: DiscoveredServer,
+        onConnected: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _pairingPhoneTarget.value = phone
+            _isPairingWaitingApproval.value = true
+            _isPairingApprovedAndConnected.value = false
+            _tvPairingError.value = null
+
+            try {
+                val tvName = "Android TV (${Build.MODEL})"
+                val reqResult = client.sendPairRequest(phone.ip, phone.port, tvName)
+                if (!reqResult.success) {
+                    val msg = "Could not send connection request: ${reqResult.message}"
+                    _tvPairingError.value = msg
+                    _isPairingWaitingApproval.value = false
+                    onError(msg)
+                    return@launch
+                }
+
+                // Poll up to 45 seconds for approval
+                repeat(45) {
+                    if (!_isPairingWaitingApproval.value) return@launch
+                    val status = client.checkPairStatus(phone.ip, phone.port, reqResult.requestId)
+                    when (status.status) {
+                        "APPROVED" -> {
+                            _tvHost.value = phone.ip
+                            _tvPort.value = phone.port
+                            _tvSessionToken.value = status.token
+                            _tvConnectedDeviceName.value = status.deviceName.ifBlank { phone.name }
+                            _tvConnected.value = true
+                            _isPairingApprovedAndConnected.value = true
+                            _isPairingWaitingApproval.value = false
+                            prefs.edit()
+                                .putString(KEY_TV_HOST, phone.ip)
+                                .putInt(KEY_TV_PORT, phone.port)
+                                .putString(KEY_TV_TOKEN, status.token)
+                                .putString(KEY_TV_DEVICE_NAME, _tvConnectedDeviceName.value)
+                                .apply()
+                            fetchTvMedia()
+                            onConnected()
+                            return@launch
+                        }
+                        "DECLINED" -> {
+                            val msg = "Connection request was declined on mobile phone."
+                            _tvPairingError.value = msg
+                            _isPairingWaitingApproval.value = false
+                            onError(msg)
+                            return@launch
+                        }
+                    }
+                    delay(1000L)
+                }
+
+                _isPairingWaitingApproval.value = false
+                val timeoutMsg = "Connection request timed out. Please tap Allow on your phone screen."
+                _tvPairingError.value = timeoutMsg
+                onError(timeoutMsg)
+            } catch (e: Exception) {
+                _isPairingWaitingApproval.value = false
+                val msg = "Connection failed: ${e.message}"
+                _tvPairingError.value = msg
+                onError(msg)
+            }
+        }
+    }
+
+    fun cancelPairingApprovalWait() {
+        _isPairingWaitingApproval.value = false
+    }
+
+    fun disconnectTv() {
+        _tvConnected.value = false
+        _tvSessionToken.value = ""
+        _tvMediaList.value = emptyList()
+        prefs.edit()
+            .remove(KEY_TV_HOST)
+            .remove(KEY_TV_TOKEN)
+            .apply()
+    }
+
+    fun fetchTvMedia() {
+        viewModelScope.launch {
+            val host = _tvHost.value
+            val port = _tvPort.value
+            val token = _tvSessionToken.value
+            if (host.isBlank() || token.isBlank()) {
+                _tvMediaList.value = repository.mediaItems.value
+                return@launch
+            }
+            val result = client.fetchMedia(host, port, token)
+            result.onSuccess { list ->
+                _tvMediaList.value = list
+            }.onFailure {
+                if (host == "127.0.0.1" || host == _serverInfo.value.ipAddress) {
+                    _tvMediaList.value = repository.mediaItems.value
+                }
+            }
+        }
+    }
+
+    fun downloadTvFile(item: MediaItem, streamUrl: String = "") {
+        viewModelScope.launch {
+            val transferId = "dl_${item.id}_${System.currentTimeMillis()}"
+            repository.addTransfer(
+                TransferItem(
+                    id = transferId,
+                    mediaId = item.id,
+                    fileName = item.name,
+                    totalBytes = item.sizeBytes,
+                    transferredBytes = 0L,
+                    status = TransferStatus.ACTIVE,
+                    isDownload = true
+                )
+            )
+            val startTime = System.currentTimeMillis()
+            val result = client.downloadMediaFile(
+                host = _tvHost.value.ifBlank { "127.0.0.1" },
+                port = _tvPort.value,
+                token = _tvSessionToken.value.ifBlank { _serverInfo.value.pinCode },
+                item = item,
+                sourceUri = streamUrl.ifBlank { item.contentUri }
+            ) { downloaded, total ->
+                val elapsedSec = ((System.currentTimeMillis() - startTime) / 1000.0).coerceAtLeast(0.1)
+                val speed = (downloaded / elapsedSec).toLong()
+                repository.updateTransferProgress(transferId, downloaded, speed, total)
+            }
+
+            result.onSuccess { savedFile ->
+                repository.completeTransfer(transferId, savedFile.length())
+                repository.addTvDownloadedFile(savedFile, item)
+                _downloadNotice.value = "✓ Saved to TV: ${item.name}"
+            }.onFailure { err ->
+                repository.failTransfer(transferId, err.message ?: "Download failed")
+                _downloadNotice.value = "Download error: ${err.message}"
+            }
+        }
+    }
+
+    fun deleteTvDownloaded(id: String) {
+        repository.deleteTvDownloadedFile(id)
+    }
+
+    fun clearDownloadNotice() {
+        _downloadNotice.value = null
+    }
+
+    fun cycleTvVideoResizeMode() {
+        _tvVideoResizeMode.value = (_tvVideoResizeMode.value + 1) % 3
+    }
+
+    fun toggleTvAudioBoost() {
+        _tvAudioBoost.value = !_tvAudioBoost.value
+    }
+
+    fun toggleTvKeepScreenOn() {
+        _tvKeepScreenOn.value = !_tvKeepScreenOn.value
+    }
+
+    fun toggleTvOverscanPadding() {
+        _tvOverscanPadding.value = if (_tvOverscanPadding.value > 0) 0 else 24
+    }
+
+    fun setTvBufferAheadMode(mode: String) {
+        _tvBufferAheadMode.value = mode
+    }
+
+    fun setTvHost(host: String) {
+        _tvHost.value = host
+    }
+
+    fun selectPhoto(index: Int) {
+        _activePhotoIndex.value = index.coerceAtLeast(0)
+    }
+
+    fun selectTvPhoto(index: Int) {
+        _activePhotoIndex.value = index.coerceAtLeast(0)
+    }
+
+    fun nextPhoto(totalCount: Int) {
+        if (totalCount <= 0) return
+        _activePhotoIndex.value = (_activePhotoIndex.value + 1) % totalCount
+    }
+
+    fun prevPhoto(totalCount: Int) {
+        if (totalCount <= 0) return
+        _activePhotoIndex.value = (_activePhotoIndex.value - 1 + totalCount) % totalCount
+    }
+
+    fun togglePhotoSlideshow(totalCount: Int) {
+        val nextActive = !_isPhotoSlideshowActive.value
+        _isPhotoSlideshowActive.value = nextActive
+        slideshowJob?.cancel()
+        if (nextActive && totalCount > 1) {
+            slideshowJob = viewModelScope.launch {
+                while (isActive && _isPhotoSlideshowActive.value) {
+                    delay(4000L)
+                    nextPhoto(totalCount)
+                }
+            }
+        }
+    }
+
+    fun playTrack(track: MediaItem) {
+        _currentTrack.value = track
+        _musicProgressSec.value = 0f
+        _isPlayingMusic.value = true
+        startMusicTimer()
+    }
+
+    fun toggleMusicPlayPause() {
+        val next = !_isPlayingMusic.value
+        _isPlayingMusic.value = next
+        if (next) startMusicTimer() else musicTimerJob?.cancel()
+    }
+
+    fun seekMusic(fraction: Float) {
+        val durSec = ((_currentTrack.value?.durationMs ?: 180_000L) / 1000f).coerceAtLeast(1f)
+        _musicProgressSec.value = fraction.coerceIn(0f, 1f) * durSec
+    }
+
+    fun nextTrack() {
+        val list = repository.mediaItems.value.filter { it.type == MediaType.AUDIO }
+        if (list.isEmpty()) return
+        val idx = list.indexOfFirst { it.id == _currentTrack.value?.id }
+        playTrack(list[(idx + 1) % list.size])
+    }
+
+    fun prevTrack() {
+        val list = repository.mediaItems.value.filter { it.type == MediaType.AUDIO }
+        if (list.isEmpty()) return
+        val idx = list.indexOfFirst { it.id == _currentTrack.value?.id }
+        val prevIdx = if (idx > 0) idx - 1 else list.lastIndex
+        playTrack(list[prevIdx])
+    }
+
+    private fun startMusicTimer() {
+        musicTimerJob?.cancel()
+        musicTimerJob = viewModelScope.launch {
+            while (isActive && _isPlayingMusic.value) {
+                delay(1000L)
+                val durSec = ((_currentTrack.value?.durationMs ?: 180_000L) / 1000f).coerceAtLeast(1f)
+                val next = _musicProgressSec.value + 1f
+                if (next >= durSec) {
+                    nextTrack()
+                } else {
+                    _musicProgressSec.value = next
+                }
+            }
+        }
+    }
+
+    fun runDiagnostics() {
+        viewModelScope.launch {
+            val info = _serverInfo.value
+            val bestIp = LocalNetworkManager.getPrimaryIpAddress()
+            val intfName = LocalNetworkManager.getLocalIpAddresses().firstOrNull()?.displayName ?: "Wi-Fi / Hotspot"
+            val ping = LocalNetworkManager.testPing("127.0.0.1", info.port)
+            val firstMediaId = repository.mediaItems.value.firstOrNull()?.id
+            val rangeOk = if (firstMediaId != null) {
+                client.testByteRange("127.0.0.1", info.port, info.pinCode, firstMediaId)
+            } else {
+                true
+            }
+            _serverInfo.value = info.copy(ipAddress = bestIp)
+            _diagnostics.value = NetworkDiagnosticsInfo(
+                serverStatus = info.status.name,
+                networkInterface = intfName,
+                localIp = bestIp,
+                port = info.port,
+                isPortAvailable = server?.isRunning == true || LocalNetworkManager.isPortAvailable(info.port),
+                pairingStatus = if (info.connectedClients.isNotEmpty()) "${info.connectedClients.size} TV Connected" else "Ready to Pair",
+                rangeSupportVerified = rangeOk,
+                latencyMs = if (ping >= 0L) ping else 1L,
+                lastError = info.lastError
+            )
+        }
+    }
+
+    fun setTargetTvIp(ip: String) {
+        val clean = ip.trim()
+        _targetTvIp.value = clean
+        prefs.edit().putString(KEY_TARGET_TV_IP, clean).apply()
+    }
+
+    fun sendRemoteCommand(
+        tvIp: String,
+        action: TvRemoteAction,
+        param: String = "",
+        dx: Float = 0f,
+        dy: Float = 0f,
+        x: Float = 0f,
+        y: Float = 0f,
+        text: String = ""
+    ) {
+        val cmd = TvRemoteCommand(action = action, param = param, dx = dx, dy = dy, x = x, y = y, text = text)
+        val cleanIp = tvIp.trim().ifBlank { _targetTvIp.value.ifBlank { "127.0.0.1" } }
+        viewModelScope.launch {
+            val start = System.currentTimeMillis()
+            if (cleanIp == "127.0.0.1" || cleanIp == _serverInfo.value.ipAddress) {
+                onTvRemoteCommand(cmd)
+                _remoteLatency.value = 1L
+            } else {
+                val res = tvRemoteClient.sendCommand(cleanIp, 8088, cmd)
+                if (res.isSuccess) {
+                    _remoteLatency.value = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                }
+            }
+        }
+    }
+
+    fun pingConnectedTv() {
+        val cleanIp = _targetTvIp.value.ifBlank { _tvHost.value }
+        if (cleanIp.isBlank()) return
+        viewModelScope.launch {
+            tvRemoteClient.pingTv(cleanIp, 8088).onSuccess { ms ->
+                _remoteLatency.value = ms
+            }
+        }
+    }
+
+    fun checkTvStatus() {
+        val cleanIp = _targetTvIp.value.ifBlank { _tvHost.value }
+        if (cleanIp.isBlank()) return
+        viewModelScope.launch {
+            tvRemoteClient.getTvStatus(cleanIp, 8088).onSuccess { status ->
+                _tvStatusInfo.value = status
+            }
+        }
+    }
+
+    fun onTvRemoteCommand(cmd: TvRemoteCommand) {
+        _lastTvRemoteCommandReceived.value = cmd
+        viewModelScope.launch {
+            _remoteKeyEventFlow.emit(cmd)
+            when (cmd.action) {
+                TvRemoteAction.NAVIGATE_SCREEN -> {
+                    val target = try { TvScreen.valueOf(cmd.param) } catch (_: Exception) { null }
+                    if (target != null) _tvScreen.value = target
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun checkTvBackgroundPermissions(context: Context) {
+        _isTvAccessibilityEnabled.value =
+            LocalCastTvAccessibilityService.isRunning || TvBackgroundPermissionManager.isAccessibilityServiceEnabled(context)
+        _isTvBatteryOptIgnored.value = TvBackgroundPermissionManager.isBatteryOptimizationIgnored(context)
+        _isTvBackgroundServiceRunning.value = LocalCastTvBackgroundService.instance != null || localTvRemoteServer != null
+    }
+
+    fun openTvAccessibilitySettings(context: Context) {
+        TvBackgroundPermissionManager.openAccessibilitySettings(context)
+    }
+
+    fun requestTvBatteryOptimization(context: Context) {
+        TvBackgroundPermissionManager.requestIgnoreBatteryOptimization(context)
+    }
+
+    fun startTvBackgroundService(context: Context) {
+        TvBackgroundPermissionManager.startTvBackgroundService(context)
+        if (localTvRemoteServer == null) {
+            try {
+                localTvRemoteServer = TvRemoteServer(
+                    context = context.applicationContext,
+                    port = 8088,
+                    onCommandReceived = { onTvRemoteCommand(it) }
+                ).apply { start() }
+            } catch (_: Exception) {}
+        }
+        checkTvBackgroundPermissions(context)
+    }
+
+    fun stopTvBackgroundService(context: Context) {
+        TvBackgroundPermissionManager.stopTvBackgroundService(context)
+        try {
+            localTvRemoteServer?.stop()
+        } catch (_: Exception) {}
+        localTvRemoteServer = null
+        checkTvBackgroundPermissions(context)
+    }
+
+    fun saveGamepadCustomization(custom: GamepadCustomization) {
+        _gamepadCustomization.value = custom
+        prefs.edit()
+            .putFloat(KEY_GAMEPAD_OVERALL, custom.overallScale)
+            .putFloat(KEY_GAMEPAD_OFFSET, custom.verticalOffset)
+            .putFloat(KEY_GAMEPAD_DPAD, custom.dpadScale)
+            .putFloat(KEY_GAMEPAD_ACTION, custom.actionScale)
+            .putFloat(KEY_GAMEPAD_STICK, custom.stickScale)
+            .apply()
+    }
+
+    fun resetGamepadCustomization() {
+        saveGamepadCustomization(GamepadCustomization())
+    }
 
     fun setBrowserUrl(url: String) {
         val sanitized = when {
             url.isBlank() -> "https://www.google.com"
-            url.startsWith("http://") || url.startsWith("https://") -> url
-            url.contains(".") && !url.contains(" ") -> "https://$url"
-            else -> "https://www.google.com/search?q=" + java.net.URLEncoder.encode(url, "UTF-8")
+            url.startsWith("http://") || url.startsWith("https://") -> url.trim()
+            url.contains(".") && !url.contains(" ") -> "https://${url.trim()}"
+            else -> "https://www.google.com/search?q=" + java.net.URLEncoder.encode(url.trim(), "UTF-8")
         }
         _browserUrl.value = sanitized
     }
@@ -901,14 +1192,37 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         _isDesktopMode.value = !_isDesktopMode.value
     }
 
-    fun toggleVpnShield(enable: Boolean) {
-        _vpnState.value = _vpnState.value.copy(isConnected = enable)
-        vibrate(30)
-    }
-
     fun selectVpnServer(server: VpnServer) {
         _vpnState.value = _vpnState.value.copy(selectedServer = server)
-        vibrate(25)
+        setVpnServerLocation(server.country)
+    }
+
+    fun setVpnServerLocation(location: String) {
+        _vpnServerLocation.value = location
+        prefs.edit().putString(KEY_VPN_LOCATION, location).apply()
+    }
+
+    fun toggleVpnShield(forceState: Boolean? = null) {
+        val next = forceState ?: !_vpnState.value.isConnected
+        _isVpnShieldEnabled.value = next
+        _vpnState.value = _vpnState.value.copy(isConnected = next, isConnecting = false)
+        vpnJob?.cancel()
+        if (next) {
+            startVpnSimulation()
+        }
+    }
+
+    fun startVpnSimulation() {
+        vpnJob?.cancel()
+        vpnJob = viewModelScope.launch {
+            while (isActive && _vpnState.value.isConnected) {
+                delay(1000L)
+                _vpnState.value = _vpnState.value.copy(
+                    connectionDurationSec = _vpnState.value.connectionDurationSec + 1L,
+                    dataEncryptedBytes = _vpnState.value.dataEncryptedBytes + 48_000L
+                )
+            }
+        }
     }
 
     fun toggleVpnKillSwitch() {
@@ -920,42 +1234,42 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun refreshWifiState() {
-        _wifiState.value = _wifiState.value.copy(rssiDbm = -50, linkSpeedMbps = 433)
+        val ip = LocalNetworkManager.getPrimaryIpAddress()
+        _wifiState.value = _wifiState.value.copy(
+            localIp = ip,
+            rssiDbm = -50,
+            linkSpeedMbps = 433
+        )
     }
 
     fun runWifiSpeedTest() {
-        viewModelScope.launch {
+        speedTestJob?.cancel()
+        speedTestJob = viewModelScope.launch {
             _wifiState.value = _wifiState.value.copy(isTestingSpeed = true)
-            delay(1200)
+            val ping = LocalNetworkManager.testPing("1.1.1.1", 443)
+            delay(800L)
             _wifiState.value = _wifiState.value.copy(
                 isTestingSpeed = false,
                 downloadSpeedMbps = 94.2f,
                 uploadSpeedMbps = 48.5f,
-                pingMs = 12
+                pingMs = if (ping > 0L) ping.toInt() else 14
             )
         }
     }
 
     fun optimizeWifiDns() {
-        _wifiState.value = _wifiState.value.copy(isDnsOptimized = true)
-        vibrate(40)
-        _toastEvent.tryEmit("Wi-Fi DNS Optimized (Cloudflare 1.1.1.1)")
-    }
-
-    fun formatTime(ms: Long): String {
-        val totalSec = ms / 1000
-        val hrs = totalSec / 3600
-        val mins = (totalSec % 3600) / 60
-        val secs = totalSec % 60
-        return if (hrs > 0) {
-            String.format("%02d:%02d:%02d", hrs, mins, secs)
-        } else {
-            String.format("%02d:%02d", mins, secs)
-        }
+        _wifiState.value = _wifiState.value.copy(
+            isDnsOptimized = true,
+            dnsPrimary = "1.1.1.1 (Cloudflare Ultra)"
+        )
     }
 
     override fun onCleared() {
         super.onCleared()
-        localServer?.stopSafe()
+        server?.stopSafe()
+        try {
+            localTvRemoteServer?.stop()
+        } catch (_: Exception) {}
+        LocalCastTvBackgroundService.onCommandListener = null
     }
 }

@@ -1,21 +1,22 @@
 package com.example.localcast.ui.mobile
 
-import android.app.Activity
-import android.content.res.Configuration
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,981 +29,1175 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.VolumeDown
-import androidx.compose.material.icons.automirrored.filled.VolumeMute
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.ScreenRotation
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.SettingsRemote
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
-import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.SecondaryIndicator
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
-import com.example.localcast.model.GamepadCustomization
-import com.example.localcast.ui.components.AnalogJoystick
-import com.example.localcast.ui.components.GamepadSettingsDialog
-import com.example.localcast.ui.components.PspActionCluster
-import com.example.localcast.ui.components.PspDpad
-import com.example.localcast.ui.components.PspPillButton
-import com.example.localcast.ui.components.PspShoulderTrigger
-import com.example.localcast.ui.components.TurboSkipIndicator
-import com.example.localcast.ui.components.YouTubeSkipOverlay
+import com.example.localcast.remote.TvRemoteAction
+import com.example.localcast.viewmodel.GamepadCustomization
 import com.example.localcast.viewmodel.LocalCastViewModel
-import com.example.localcast.viewmodel.MobileScreen
+import com.example.ui.theme.AmberPending
+import com.example.ui.theme.CoralWarning
 import com.example.ui.theme.CyanAccent
+import com.example.ui.theme.DarkBackground
 import com.example.ui.theme.DarkBorder
+import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceCard
-import com.example.ui.theme.ElectricYellow
-import com.example.ui.theme.NeonGreen
-import com.example.ui.theme.NeonPink
-import com.example.ui.theme.PureBlack
+import com.example.ui.theme.DarkSurfaceVariant
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.PspCircleRed
+import com.example.ui.theme.PspCrossBlue
+import com.example.ui.theme.PspDpadPressed
+import com.example.ui.theme.PspDpadSlate
+import com.example.ui.theme.PspSquarePink
+import com.example.ui.theme.PspTriangleGreen
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+private fun triggerHapticTap(context: Context, strong: Boolean = false) {
+    try {
+        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val mgr = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            mgr?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        vibrator?.let {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                it.vibrate(
+                    VibrationEffect.createOneShot(
+                        if (strong) 28L else 14L,
+                        VibrationEffect.DEFAULT_AMPLITUDE
+                    )
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                it.vibrate(if (strong) 28L else 14L)
+            }
+        }
+    } catch (_: Exception) {
+    }
+}
+
 @Composable
 fun MobileTvRemoteScreen(
     viewModel: LocalCastViewModel,
     onBack: () -> Unit
 ) {
-    val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val context = LocalContext.current
+    val targetTvIp by viewModel.targetTvIp.collectAsState()
+    val tvHost by viewModel.tvHost.collectAsState()
+    val serverInfo by viewModel.serverInfo.collectAsState()
+    val latency by viewModel.remoteLatency.collectAsState()
+    val tvStatus by viewModel.tvStatusInfo.collectAsState()
+    val gamepadCustom by viewModel.gamepadCustomization.collectAsState()
 
-    val selectedTab by viewModel.remoteTab.collectAsState()
-    val connectedTv by viewModel.connectedDevice.collectAsState()
-    val lastCommand by viewModel.lastRemoteCommand.collectAsState()
-    val isPlaying by viewModel.isPlaying.collectAsState()
-    val currentPosMs by viewModel.currentPositionMs.collectAsState()
-    val durationMs by viewModel.durationMs.collectAsState()
-    val skipHoldState by viewModel.skipHoldState.collectAsState()
-    val skipTapEventId by viewModel.skipTapEventId.collectAsState()
-    val skipTapSeconds by viewModel.skipTapSeconds.collectAsState()
-    val customization by viewModel.gamepadCustomization.collectAsState()
-    val showSettings by viewModel.showGamepadSettings.collectAsState()
+    val firstConnectedIp = serverInfo.connectedClients.firstOrNull()?.ipAddress.orEmpty()
+    val effectiveIp = remember(targetTvIp, tvHost, firstConnectedIp) {
+        targetTvIp.ifBlank { firstConnectedIp }.ifBlank { tvHost }.ifBlank { "127.0.0.1" }
+    }
 
-    // Immersive Mode Management for Landscape Gamepad
-    DisposableEffect(isLandscape, selectedTab) {
-        val window = (context as? Activity)?.window
-        if (window != null && isLandscape && selectedTab == 1) {
-            val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-            insetsController.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            insetsController.hide(WindowInsetsCompat.Type.systemBars())
-        } else if (window != null) {
-            val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-            insetsController.show(WindowInsetsCompat.Type.systemBars())
-        }
+    var ipDraft by remember(effectiveIp) { mutableStateOf(if (effectiveIp == "127.0.0.1" && targetTvIp.isBlank()) "" else effectiveIp) }
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var showGamepadSettings by remember { mutableStateOf(false) }
 
-        onDispose {
-            val win = (context as? Activity)?.window
-            if (win != null) {
-                val insetsController = WindowCompat.getInsetsController(win, win.decorView)
-                insetsController.show(WindowInsetsCompat.Type.systemBars())
-            }
+    LaunchedEffect(effectiveIp) {
+        if (effectiveIp.isNotBlank()) {
+            viewModel.checkTvStatus()
         }
     }
 
-    // Gamepad Settings Dialog
-    if (showSettings) {
-        GamepadSettingsDialog(
-            customization = customization,
-            onOverallScaleChange = { viewModel.updateGamepadOverallScale(it) },
-            onVerticalOffsetChange = { viewModel.updateGamepadVerticalOffset(it) },
-            onDpadScaleChange = { viewModel.updateGamepadDpadScale(it) },
-            onActionScaleChange = { viewModel.updateGamepadActionScale(it) },
-            onStickScaleChange = { viewModel.updateGamepadStickScale(it) },
-            onHapticChange = { viewModel.updateGamepadHaptic(it) },
-            onSave = { viewModel.saveGamepadCustomization() },
-            onReset = { viewModel.resetGamepadCustomization() },
-            onDismiss = { viewModel.closeGamepadSettings() }
+    fun send(
+        action: TvRemoteAction,
+        param: String = "",
+        dx: Float = 0f,
+        dy: Float = 0f,
+        x: Float = 0f,
+        y: Float = 0f,
+        text: String = "",
+        strong: Boolean = false
+    ) {
+        triggerHapticTap(context, strong)
+        val destination = ipDraft.trim().ifBlank { effectiveIp }
+        viewModel.sendRemoteCommand(
+            tvIp = destination,
+            action = action,
+            param = param,
+            dx = dx,
+            dy = dy,
+            x = x,
+            y = y,
+            text = text
         )
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = PureBlack,
-        topBar = {
-            if (!isLandscape) {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(
-                                text = if (selectedTab == 1) "PSP Controller" else "Smart TV Remote",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = connectedTv?.name ?: "No TV Connected",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (connectedTv != null) NeonGreen else TextMuted
-                            )
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.testTag("remote_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = TextPrimary
-                            )
-                        }
-                    },
-                    actions = {
-                        if (selectedTab == 1) {
-                            IconButton(
-                                onClick = { viewModel.openGamepadSettings() },
-                                modifier = Modifier.testTag("gamepad_settings_top_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Settings,
-                                    contentDescription = "Gamepad Settings",
-                                    tint = CyanAccent
-                                )
-                            }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = PureBlack,
-                        navigationIconContentColor = TextPrimary,
-                        titleContentColor = TextPrimary
-                    )
-                )
+    if (showGamepadSettings) {
+        GamepadSettingsDialog(
+            initialSettings = gamepadCustom,
+            onDismiss = { showGamepadSettings = false },
+            onSave = { updated ->
+                viewModel.saveGamepadCustomization(updated)
+                showGamepadSettings = false
+            },
+            onReset = {
+                viewModel.resetGamepadCustomization()
             }
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .background(PureBlack)
-        ) {
-            // Tab Selector (Only in portrait mode)
-            if (!isLandscape) {
-                TabRow(
-                    selectedTabIndex = selectedTab,
-                    containerColor = PureBlack,
-                    contentColor = CyanAccent,
-                    indicator = { tabPositions ->
-                        TabRowDefaults.SecondaryIndicator(
-                            modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                            color = CyanAccent,
-                            height = 3.dp
-                        )
-                    },
-                    divider = {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(DarkBorder)
-                        )
-                    }
-                ) {
-                    Tab(
-                        selected = selectedTab == 0,
-                        onClick = { viewModel.setRemoteTab(0) },
-                        text = {
-                            Text(
-                                "TV Remote",
-                                fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal,
-                                color = if (selectedTab == 0) CyanAccent else TextMuted
-                            )
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Default.Tv,
-                                contentDescription = null,
-                                tint = if (selectedTab == 0) CyanAccent else TextMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    )
-                    Tab(
-                        selected = selectedTab == 1,
-                        onClick = { viewModel.setRemoteTab(1) },
-                        text = {
-                            Text(
-                                "PSP Gamepad",
-                                fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal,
-                                color = if (selectedTab == 1) CyanAccent else TextMuted
-                            )
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Default.SportsEsports,
-                                contentDescription = null,
-                                tint = if (selectedTab == 1) CyanAccent else TextMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    )
-                }
-            }
-
-            // Tab Content
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(PureBlack)
-            ) {
-                if (selectedTab == 0 && !isLandscape) {
-                    TvRemoteTab(viewModel = viewModel)
-                } else {
-                    PspGamepadTab(
-                        viewModel = viewModel,
-                        isLandscape = isLandscape,
-                        customization = customization,
-                        isPlaying = isPlaying,
-                        currentPosMs = currentPosMs,
-                        durationMs = durationMs,
-                        skipState = skipHoldState,
-                        lastCommand = lastCommand,
-                        onOpenSettings = { viewModel.openGamepadSettings() },
-                        onBack = onBack
-                    )
-                }
-
-                // YouTube-style curved skip ripple + triple chevron animation for 10s/20s/30s taps
-                YouTubeSkipOverlay(
-                    visible = !skipHoldState.isHolding && skipTapSeconds > 0 && skipHoldState.currentRateLabel.isNotEmpty(),
-                    isForward = skipHoldState.direction >= 0,
-                    accumulatedSeconds = skipTapSeconds,
-                    triggerId = skipTapEventId,
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                // Turbo Skip HUD Indicator Overlay (only when holding >5s turbo skip)
-                if (skipHoldState.isHolding) {
-                    TurboSkipIndicator(
-                        skipState = skipHoldState,
-                        currentPosMs = currentPosMs,
-                        durationMs = durationMs,
-                        formatTime = { viewModel.formatTime(it) },
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(bottom = 60.dp)
-                    )
-                }
-            }
-        }
+        )
     }
-}
 
-@Composable
-private fun PspGamepadTab(
-    viewModel: LocalCastViewModel,
-    isLandscape: Boolean,
-    customization: GamepadCustomization,
-    isPlaying: Boolean,
-    currentPosMs: Long,
-    durationMs: Long,
-    skipState: com.example.localcast.viewmodel.SkipHoldState,
-    lastCommand: String?,
-    onOpenSettings: () -> Unit,
-    onBack: () -> Unit
-) {
-    val overallScale = customization.overallScale
-    val verticalOffsetDp = customization.verticalOffset.dp
-    val dpadScale = customization.dpadScale * overallScale
-    val actionScale = customization.actionScale * overallScale
-    val stickScale = customization.stickScale * overallScale
-    val alpha = customization.buttonAlpha
-
-    if (isLandscape) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(PureBlack)
-                .testTag("psp_gamepad_horizontal_fullscreen")
-        ) {
-            // TOP BAR: L Trigger, Exit/Back, Settings Button (Right Corner), R Trigger
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PspShoulderTrigger(
-                    label = "L TRIGGER",
-                    onClick = { viewModel.onPspButtonPress("L_TRIGGER") },
-                    modifier = Modifier.testTag("btn_psp_l_trigger")
-                )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(DarkSurfaceCard)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Exit Gamepad",
-                            tint = TextMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    Card(
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                        modifier = Modifier.border(0.5.dp, DarkBorder, RoundedCornerShape(12.dp))
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(NeonGreen)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = lastCommand ?: "PSP LINK ACTIVE",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CyanAccent,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier
-                            .testTag("gamepad_settings_corner_button")
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(CyanAccent.copy(alpha = 0.15f))
-                            .border(1.dp, CyanAccent.copy(alpha = 0.5f), CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Gamepad Settings",
-                            tint = CyanAccent,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-
-                PspShoulderTrigger(
-                    label = "R TRIGGER",
-                    onClick = { viewModel.onPspButtonPress("R_TRIGGER") },
-                    modifier = Modifier.testTag("btn_psp_r_trigger")
-                )
-            }
-
-            // MAIN CONTROLLER BODY
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = 44.dp, bottom = 8.dp, start = 16.dp, end = 16.dp)
-                    .offset(y = verticalOffsetDp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // LEFT WING
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceEvenly,
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .width(180.dp)
-                        .background(PureBlack)
-                ) {
-                    PspDpad(
-                        scale = dpadScale,
-                        alpha = alpha,
-                        onDirectionPress = { viewModel.onPspButtonPress(it) }
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    AnalogJoystick(
-                        scale = stickScale,
-                        alpha = alpha,
-                        onMove = { x, y -> viewModel.onAnalogStickMove(x, y) }
-                    )
-                }
-
-                // CENTER CONSOLE
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .padding(horizontal = 12.dp)
-                        .background(PureBlack)
-                ) {
-                    Spacer(modifier = Modifier.height(2.dp))
-
-                    MediaControlBar(
-                        viewModel = viewModel,
-                        isPlaying = isPlaying,
-                        currentPosMs = currentPosMs,
-                        durationMs = durationMs
-                    )
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(32.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(bottom = 6.dp)
-                    ) {
-                        PspPillButton(
-                            label = "SELECT",
-                            onClick = { viewModel.onPspButtonPress("SELECT") },
-                            modifier = Modifier.testTag("btn_psp_select")
-                        )
-
-                        IconButton(
-                            onClick = { viewModel.sendRemoteCommand("HOME") },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(DarkSurfaceCard)
-                                .border(1.dp, DarkBorder, CircleShape)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Home,
-                                contentDescription = "Home",
-                                tint = CyanAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        PspPillButton(
-                            label = "START",
-                            onClick = { viewModel.onPspButtonPress("START") },
-                            modifier = Modifier.testTag("btn_psp_start")
-                        )
-                    }
-                }
-
-                // RIGHT WING
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .width(180.dp)
-                        .background(PureBlack)
-                ) {
-                    PspActionCluster(
-                        scale = actionScale,
-                        alpha = alpha,
-                        onButtonPress = { viewModel.onPspButtonPress(it) }
-                    )
-                }
-            }
-        }
-    } else {
-        // PORTRAIT PSP GAMEPAD
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(PureBlack)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = PureBlack),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, Brush.horizontalGradient(listOf(CyanAccent, DarkBorder)), RoundedCornerShape(16.dp))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ScreenRotation,
-                                contentDescription = "Rotate",
-                                tint = ElectricYellow,
-                                modifier = Modifier.size(26.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "Landscape Fullscreen Gamepad",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimary
-                                )
-                                Text(
-                                    text = "Rotate phone for 100% fullscreen PSP emulator layout",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextMuted
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier
-                                .testTag("portrait_settings_button")
-                                .clip(CircleShape)
-                                .background(CyanAccent.copy(alpha = 0.15f))
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = "Settings",
-                                tint = CyanAccent
-                            )
-                        }
-                    }
-                }
-            }
-
-            item {
-                MediaControlBar(
-                    viewModel = viewModel,
-                    isPlaying = isPlaying,
-                    currentPosMs = currentPosMs,
-                    durationMs = durationMs
-                )
-            }
-
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    PspShoulderTrigger(
-                        label = "L TRIGGER",
-                        onClick = { viewModel.onPspButtonPress("L_TRIGGER") }
-                    )
-                    PspShoulderTrigger(
-                        label = "R TRIGGER",
-                        onClick = { viewModel.onPspButtonPress("R_TRIGGER") }
-                    )
-                }
-            }
-
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .offset(y = verticalOffsetDp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PspDpad(
-                        scale = dpadScale,
-                        alpha = alpha,
-                        onDirectionPress = { viewModel.onPspButtonPress(it) }
-                    )
-
-                    PspActionCluster(
-                        scale = actionScale,
-                        alpha = alpha,
-                        onButtonPress = { viewModel.onPspButtonPress(it) }
-                    )
-                }
-            }
-
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AnalogJoystick(
-                        scale = stickScale,
-                        alpha = alpha,
-                        onMove = { x, y -> viewModel.onAnalogStickMove(x, y) }
-                    )
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PspPillButton(
-                            label = "SELECT",
-                            onClick = { viewModel.onPspButtonPress("SELECT") }
-                        )
-                        PspPillButton(
-                            label = "START",
-                            onClick = { viewModel.onPspButtonPress("START") }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MediaControlBar(
-    viewModel: LocalCastViewModel,
-    isPlaying: Boolean,
-    currentPosMs: Long,
-    durationMs: Long
-) {
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = PureBlack),
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
-            .padding(8.dp)
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = viewModel.formatTime(currentPosMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = CyanAccent
-                )
-                Text(
-                    text = "Hold skip >5s for Turbo (5m ➔ 10m)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted,
-                    fontSize = 10.sp
-                )
-                Text(
-                    text = viewModel.formatTime(durationMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextSecondary
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // REWIND BUTTON (Continuous Hold Support)
-                Box(
-                    modifier = Modifier
-                        .testTag("skip_rewind_button")
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(DarkSurfaceCard)
-                        .border(1.dp, DarkBorder, CircleShape)
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onTap = { viewModel.onSkipTap(-1) },
-                                onPress = {
-                                    viewModel.onSkipHoldStart(-1)
-                                    tryAwaitRelease()
-                                    viewModel.onSkipHoldEnd()
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FastRewind,
-                        contentDescription = "Rewind",
-                        tint = CyanAccent,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(20.dp))
-
-                // PLAY / PAUSE BUTTON
-                Box(
-                    modifier = Modifier
-                        .testTag("play_pause_button")
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.radialGradient(listOf(CyanAccent, Color(0xFF00838F)))
-                        )
-                        .pointerInput(Unit) {
-                            detectTapGestures(onTap = { viewModel.togglePlayPause() })
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = PureBlack,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(20.dp))
-
-                // FAST FORWARD BUTTON (Continuous Hold: 5s -> 5min -> 10min)
-                Box(
-                    modifier = Modifier
-                        .testTag("skip_forward_button")
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(DarkSurfaceCard)
-                        .border(1.dp, DarkBorder, CircleShape)
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onTap = { viewModel.onSkipTap(1) },
-                                onPress = {
-                                    viewModel.onSkipHoldStart(1)
-                                    tryAwaitRelease()
-                                    viewModel.onSkipHoldEnd()
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FastForward,
-                        contentDescription = "Fast Forward",
-                        tint = CyanAccent,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TvRemoteTab(viewModel: LocalCastViewModel) {
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(PureBlack)
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .background(DarkBackground)
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+        // Header bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(DarkSurface)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
-                    onClick = { viewModel.sendRemoteCommand("POWER") },
-                    modifier = Modifier
-                        .testTag("remote_btn_power")
-                        .size(50.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF33141E))
-                        .border(1.dp, NeonPink, CircleShape)
+                    onClick = onBack,
+                    modifier = Modifier.testTag("remote_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = TextPrimary
+                    )
+                }
+                Column {
+                    Text(
+                        text = "TV Remote & PSP Gamepad",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = TextPrimary
+                    )
+                    val statusSubtitle = when {
+                        tvStatus != null -> "${tvStatus?.deviceName} • ${tvStatus?.activeAppOrScreen}"
+                        latency != null -> "Connected (${latency}ms) • $effectiveIp"
+                        else -> "Target: $effectiveIp:8088"
+                    }
+                    Text(
+                        text = statusSubtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (latency != null || tvStatus != null) NeonEmerald else TextSecondary
+                    )
+                }
+            }
+
+            if (selectedTab == 1) {
+                IconButton(
+                    onClick = { showGamepadSettings = true },
+                    modifier = Modifier.testTag("gamepad_customize_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "Customize Gamepad",
+                        tint = CyanAccent
+                    )
+                }
+            } else {
+                IconButton(
+                    onClick = { send(TvRemoteAction.POWER, strong = true) },
+                    modifier = Modifier.testTag("remote_power_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.PowerSettingsNew,
                         contentDescription = "Power",
-                        tint = NeonPink
-                    )
-                }
-
-                IconButton(
-                    onClick = { viewModel.sendRemoteCommand("INPUT_SOURCE") },
-                    modifier = Modifier
-                        .testTag("remote_btn_cast")
-                        .size(50.dp)
-                        .clip(CircleShape)
-                        .background(DarkSurfaceCard)
-                        .border(1.dp, DarkBorder, CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Cast,
-                        contentDescription = "Source",
-                        tint = CyanAccent
+                        tint = CoralWarning
                     )
                 }
             }
         }
 
-        item {
-            Box(
-                modifier = Modifier
-                    .size(210.dp)
-                    .clip(CircleShape)
-                    .background(DarkSurfaceCard)
-                    .border(1.5.dp, DarkBorder, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                IconButton(
-                    onClick = { viewModel.sendRemoteCommand("UP") },
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
-                ) {
-                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Up", tint = TextPrimary, modifier = Modifier.size(32.dp))
-                }
-
-                IconButton(
-                    onClick = { viewModel.sendRemoteCommand("DOWN") },
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
-                ) {
-                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Down", tint = TextPrimary, modifier = Modifier.size(32.dp))
-                }
-
-                IconButton(
-                    onClick = { viewModel.sendRemoteCommand("LEFT") },
-                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp)
-                ) {
-                    Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Left", tint = TextPrimary, modifier = Modifier.size(32.dp))
-                }
-
-                IconButton(
-                    onClick = { viewModel.sendRemoteCommand("RIGHT") },
-                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp)
-                ) {
-                    Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Right", tint = TextPrimary, modifier = Modifier.size(32.dp))
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.radialGradient(listOf(Color(0xFF263346), Color(0xFF131A26)))
-                        )
-                        .border(1.dp, CyanAccent.copy(alpha = 0.5f), CircleShape)
-                        .pointerInput(Unit) {
-                            detectTapGestures(onTap = { viewModel.sendRemoteCommand("OK") })
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("OK", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                }
-            }
-        }
-
-        item {
+        // Target TV IP Bar
+        Card(
+            colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(0.85f),
-                horizontalArrangement = Arrangement.SpaceBetween
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                RemoteCircleButton(icon = Icons.AutoMirrored.Filled.ArrowBack, label = "BACK") {
-                    viewModel.sendRemoteCommand("BACK")
-                }
-                RemoteCircleButton(icon = Icons.Default.Home, label = "HOME") {
-                    viewModel.sendRemoteCommand("HOME")
-                }
-                RemoteCircleButton(icon = Icons.Default.Menu, label = "MENU") {
-                    viewModel.sendRemoteCommand("MENU")
+                Icon(Icons.Default.Tv, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(20.dp))
+                OutlinedTextField(
+                    value = ipDraft,
+                    onValueChange = {
+                        ipDraft = it
+                        viewModel.setTargetTvIp(it)
+                    },
+                    placeholder = { Text("TV IP (e.g. 192.168.1.50 or blank=this screen)", color = TextMuted, fontSize = 12.sp) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CyanAccent,
+                        unfocusedBorderColor = DarkBorder,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("remote_tv_ip_input")
+                )
+                Button(
+                    onClick = {
+                        viewModel.setTargetTvIp(ipDraft)
+                        viewModel.pingConnectedTv()
+                        viewModel.checkTvStatus()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.testTag("remote_ping_button")
+                ) {
+                    Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (latency != null) "${latency}ms" else "Ping", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
 
+        // Tabs: D-Pad | PSP Gamepad | Apps & Text
+        TabRow(
+            selectedTabIndex = selectedTab,
+            containerColor = DarkSurface,
+            contentColor = CyanAccent,
+            indicator = { tabPositions ->
+                SecondaryIndicator(
+                    modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
+                    color = CyanAccent
+                )
+            }
+        ) {
+            Tab(
+                selected = selectedTab == 0,
+                onClick = { selectedTab = 0 },
+                text = { Text("D-Pad", fontWeight = FontWeight.SemiBold, maxLines = 1) },
+                icon = { Icon(Icons.Default.SettingsRemote, contentDescription = null, modifier = Modifier.size(18.dp)) }
+            )
+            Tab(
+                selected = selectedTab == 1,
+                onClick = { selectedTab = 1 },
+                text = { Text("PSP Gamepad", fontWeight = FontWeight.SemiBold, maxLines = 1) },
+                icon = { Icon(Icons.Default.Gamepad, contentDescription = null, modifier = Modifier.size(18.dp)) }
+            )
+            Tab(
+                selected = selectedTab == 2,
+                onClick = { selectedTab = 2 },
+                text = { Text("Apps & Text", fontWeight = FontWeight.SemiBold, maxLines = 1) },
+                icon = { Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(18.dp)) }
+            )
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (selectedTab) {
+                0 -> RemoteDpadTab(onAction = { act -> send(act) })
+                1 -> RemotePspGamepadTab(
+                    custom = gamepadCustom,
+                    onOpenCustomize = { showGamepadSettings = true },
+                    onAction = { act -> send(act) }
+                )
+                else -> RemoteAppsAndTextTab(
+                    onAction = { act, param, dx, dy, txt ->
+                        send(act, param = param, dx = dx, dy = dy, text = txt)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteDpadTab(
+    onAction: (TvRemoteAction) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Circular D-Pad
         item {
             Card(
-                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                modifier = Modifier.fillMaxWidth(0.85f)
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, DarkBorder, RoundedCornerShape(28.dp))
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    RemoteCircleButton(
+                        icon = Icons.Default.KeyboardArrowUp,
+                        label = "Up",
+                        onClick = { onAction(TvRemoteAction.DPAD_UP) },
+                        testTag = "dpad_up"
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RemoteCircleButton(
+                            icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            label = "Left",
+                            onClick = { onAction(TvRemoteAction.DPAD_LEFT) },
+                            testTag = "dpad_left"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(84.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(ElectricBlue, Color(0xFF1543B5))
+                                    )
+                                )
+                                .border(2.dp, CyanAccent, CircleShape)
+                                .clickable { onAction(TvRemoteAction.DPAD_OK) }
+                                .testTag("dpad_ok"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "OK",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White
+                            )
+                        }
+                        RemoteCircleButton(
+                            icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            label = "Right",
+                            onClick = { onAction(TvRemoteAction.DPAD_RIGHT) },
+                            testTag = "dpad_right"
+                        )
+                    }
+                    RemoteCircleButton(
+                        icon = Icons.Default.KeyboardArrowDown,
+                        label = "Down",
+                        onClick = { onAction(TvRemoteAction.DPAD_DOWN) },
+                        testTag = "dpad_down"
+                    )
+                }
+            }
+        }
+
+        // System Nav Row: Back | Home | Menu
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                RemotePillButton(
+                    title = "Back",
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    onClick = { onAction(TvRemoteAction.BACK) },
+                    modifier = Modifier.weight(1f).testTag("remote_back_nav")
+                )
+                RemotePillButton(
+                    title = "Home",
+                    icon = Icons.Default.Home,
+                    onClick = { onAction(TvRemoteAction.HOME) },
+                    highlighted = true,
+                    modifier = Modifier.weight(1f).testTag("remote_home_nav")
+                )
+                RemotePillButton(
+                    title = "Menu",
+                    icon = Icons.Default.Menu,
+                    onClick = { onAction(TvRemoteAction.MENU) },
+                    modifier = Modifier.weight(1f).testTag("remote_menu_nav")
+                )
+            }
+        }
+
+        // Volume Rocker + Playback Strip
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RemoteRockerColumn(
+                    title = "VOLUME",
+                    topIcon = Icons.Default.Add,
+                    bottomIcon = Icons.Default.Remove,
+                    onTop = { onAction(TvRemoteAction.VOLUME_UP) },
+                    onBottom = { onAction(TvRemoteAction.VOLUME_DOWN) },
+                    modifier = Modifier.weight(1f)
+                )
+                Column(
+                    modifier = Modifier.weight(2f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RemoteSmallButton(
+                            icon = Icons.Default.FastRewind,
+                            label = "Rewind",
+                            onClick = { onAction(TvRemoteAction.SEEK_BACKWARD) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        RemoteSmallButton(
+                            icon = Icons.Default.PlayArrow,
+                            label = "Play/Pause",
+                            onClick = { onAction(TvRemoteAction.PLAY_PAUSE) },
+                            modifier = Modifier.weight(1f),
+                            tint = CyanAccent
+                        )
+                        RemoteSmallButton(
+                            icon = Icons.Default.FastForward,
+                            label = "Forward",
+                            onClick = { onAction(TvRemoteAction.SEEK_FORWARD) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RemoteSmallButton(
+                            icon = Icons.AutoMirrored.Filled.VolumeOff,
+                            label = "Mute",
+                            onClick = { onAction(TvRemoteAction.MUTE) },
+                            modifier = Modifier.weight(1f),
+                            tint = AmberPending
+                        )
+                        RemoteSmallButton(
+                            icon = Icons.AutoMirrored.Filled.VolumeUp,
+                            label = "Ch/Pg +",
+                            onClick = { onAction(TvRemoteAction.DPAD_UP) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemotePspGamepadTab(
+    custom: GamepadCustomization,
+    onOpenCustomize: () -> Unit,
+    onAction: (TvRemoteAction) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .offset(y = custom.verticalOffset.dp)
+            .scale(custom.overallScale),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        // L1 / R1 Shoulder Triggers
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PspShoulderButton(
+                label = "L1",
+                onClick = { onAction(TvRemoteAction.GAME_L1) },
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(14.dp))
+            OutlinedButton(
+                onClick = onOpenCustomize,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp), tint = CyanAccent)
+                Spacer(Modifier.width(4.dp))
+                Text("Customize", fontSize = 11.sp, color = CyanAccent)
+            }
+            Spacer(Modifier.width(14.dp))
+            PspShoulderButton(
+                label = "R1",
+                onClick = { onAction(TvRemoteAction.GAME_R1) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Main PSP Console Body
+        Card(
+            colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(vertical = 8.dp)
+                .border(1.dp, DarkBorder, RoundedCornerShape(24.dp))
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(14.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
+                    modifier = Modifier.fillMaxWidth().weight(1f),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { viewModel.sendRemoteCommand("VOL_DOWN") }) {
-                        Icon(Icons.AutoMirrored.Filled.VolumeDown, contentDescription = "Vol -", tint = TextPrimary)
+                    // Left Wing: D-Pad + Analog Stick
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceEvenly,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        PspDpadControl(
+                            scale = custom.dpadScale,
+                            onDirection = onAction
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        PspAnalogJoystick(
+                            scale = custom.stickScale,
+                            onDirection = onAction
+                        )
                     }
-                    Text("VOLUME", fontWeight = FontWeight.Bold, color = TextMuted, fontSize = 12.sp)
-                    IconButton(onClick = { viewModel.sendRemoteCommand("VOL_UP") }) {
-                        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Vol +", tint = TextPrimary)
+
+                    // Center mini OK/Back pill
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(CircleShape)
+                                .background(DarkSurfaceVariant)
+                                .border(1.dp, CyanAccent.copy(alpha = 0.6f), CircleShape)
+                                .clickable { onAction(TvRemoteAction.DPAD_OK) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("OK", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+
+                    // Right Wing: Triangle / Circle / Cross / Square
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PspActionCluster(
+                            scale = custom.actionScale,
+                            onAction = onAction
+                        )
+                    }
+                }
+
+                // Bottom Ribbon: SELECT | HOME | START
+                PspBottomRibbon(onAction = onAction)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PspShoulderButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(PspDpadSlate)
+            .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = TextPrimary,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold)
+        )
+    }
+}
+
+@Composable
+private fun PspDpadControl(
+    scale: Float,
+    onDirection: (TvRemoteAction) -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.scale(scale)
+    ) {
+        PspSmallDirBtn("▲") { onDirection(TvRemoteAction.DPAD_UP) }
+        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            PspSmallDirBtn("◀") { onDirection(TvRemoteAction.DPAD_LEFT) }
+            PspSmallDirBtn("▶") { onDirection(TvRemoteAction.DPAD_RIGHT) }
+        }
+        PspSmallDirBtn("▼") { onDirection(TvRemoteAction.DPAD_DOWN) }
+    }
+}
+
+@Composable
+private fun PspSmallDirBtn(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(PspDpadSlate)
+            .border(1.dp, PspDpadPressed, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun PspAnalogJoystick(
+    scale: Float,
+    onDirection: (TvRemoteAction) -> Unit
+) {
+    var knobOffset by remember { mutableStateOf(Offset.Zero) }
+    var lastFiredDir by remember { mutableStateOf<TvRemoteAction?>(null) }
+
+    Box(
+        modifier = Modifier
+            .size(82.dp)
+            .scale(scale)
+            .clip(CircleShape)
+            .background(DarkBackground)
+            .border(1.5.dp, DarkBorder, CircleShape)
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragEnd = {
+                        knobOffset = Offset.Zero
+                        lastFiredDir = null
+                    },
+                    onDragCancel = {
+                        knobOffset = Offset.Zero
+                        lastFiredDir = null
+                    }
+                ) { change, dragAmount ->
+                    change.consume()
+                    val maxRadius = 26.dp.toPx()
+                    val next = Offset(
+                        (knobOffset.x + dragAmount.x).coerceIn(-maxRadius, maxRadius),
+                        (knobOffset.y + dragAmount.y).coerceIn(-maxRadius, maxRadius)
+                    )
+                    knobOffset = next
+                    val dir = when {
+                        kotlin.math.abs(next.x) > kotlin.math.abs(next.y) && next.x > maxRadius * 0.45f -> TvRemoteAction.DPAD_RIGHT
+                        kotlin.math.abs(next.x) > kotlin.math.abs(next.y) && next.x < -maxRadius * 0.45f -> TvRemoteAction.DPAD_LEFT
+                        next.y > maxRadius * 0.45f -> TvRemoteAction.DPAD_DOWN
+                        next.y < -maxRadius * 0.45f -> TvRemoteAction.DPAD_UP
+                        else -> null
+                    }
+                    if (dir != null && dir != lastFiredDir) {
+                        lastFiredDir = dir
+                        onDirection(dir)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(knobOffset.x.roundToInt(), knobOffset.y.roundToInt()) }
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(PspDpadPressed)
+                .border(1.5.dp, CyanAccent, CircleShape)
+        )
+    }
+}
+
+@Composable
+private fun PspActionCluster(
+    scale: Float,
+    onAction: (TvRemoteAction) -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.scale(scale)
+    ) {
+        PspActionButton("△", PspTriangleGreen) { onAction(TvRemoteAction.GAME_TRIANGLE) }
+        Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+            PspActionButton("□", PspSquarePink) { onAction(TvRemoteAction.GAME_SQUARE) }
+            PspActionButton("○", PspCircleRed) { onAction(TvRemoteAction.GAME_CIRCLE) }
+        }
+        PspActionButton("✕", PspCrossBlue) { onAction(TvRemoteAction.GAME_CROSS) }
+    }
+}
+
+@Composable
+private fun PspActionButton(symbol: String, color: Color, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(DarkBackground)
+            .border(2.dp, color, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = symbol,
+            color = color,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+    }
+}
+
+@Composable
+private fun PspBottomRibbon(onAction: (TvRemoteAction) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly
+    ) {
+        PspBottomButton("SELECT") { onAction(TvRemoteAction.GAME_SELECT) }
+        PspBottomButton("HOME") { onAction(TvRemoteAction.HOME) }
+        PspBottomButton("START") { onAction(TvRemoteAction.GAME_START) }
+    }
+}
+
+@Composable
+private fun PspBottomButton(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(PspDpadSlate)
+            .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun RemoteAppsAndTextTab(
+    onAction: (TvRemoteAction, String, Float, Float, String) -> Unit
+) {
+    var textInput by remember { mutableStateOf("") }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+        contentPadding = PaddingValues(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Quick TV Text Input
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Send Text / Search to TV",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = CyanAccent
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = textInput,
+                            onValueChange = { textInput = it },
+                            placeholder = { Text("Type movie name or URL...", color = TextMuted) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = CyanAccent,
+                                unfocusedBorderColor = DarkBorder,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            )
+                        )
+                        Button(
+                            onClick = {
+                                if (textInput.isNotBlank()) {
+                                    onAction(TvRemoteAction.INPUT_TEXT, "", 0f, 0f, textInput.trim())
+                                    textInput = ""
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
+                        }
                     }
                 }
             }
+        }
+
+        // Air Mouse Touchpad
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(145.dp)
+                    .border(1.dp, CyanAccent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            onAction(TvRemoteAction.MOUSE_MOVE, "", dragAmount.x, dragAmount.y, "")
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = { onAction(TvRemoteAction.MOUSE_CLICK, "", 0f, 0f, "") }
+                        )
+                    }
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.Mouse, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(30.dp))
+                        Spacer(Modifier.height(6.dp))
+                        Text("TV Air Mouse Touchpad", color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Text("Slide finger to move pointer • Tap to click", color = TextSecondary, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        // Launch TV Apps
+        item {
+            Text(
+                text = "Launch TV Apps",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = TextPrimary
+            )
+            Spacer(Modifier.height(8.dp))
+            val apps = listOf(
+                "YouTube" to "com.google.android.youtube.tv",
+                "Netflix" to "com.netflix.ninja",
+                "Prime Video" to "com.amazon.amazonvideo.livingroom",
+                "Hotstar" to "in.startv.hotstar"
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                apps.chunked(2).forEach { row ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { (title, pkg) ->
+                            AppLaunchCard(
+                                title = title,
+                                onClick = { onAction(TvRemoteAction.LAUNCH_APP, pkg, 0f, 0f, "") },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppLaunchCard(
+    title: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier
+            .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(Icons.Default.Apps, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
 private fun RemoteCircleButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    testTag: String
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+    Box(
+        modifier = Modifier
+            .size(62.dp)
+            .clip(CircleShape)
+            .background(DarkSurfaceVariant)
+            .border(1.dp, DarkBorder, CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
     ) {
-        IconButton(
-            onClick = onClick,
-            modifier = Modifier
-                .size(46.dp)
-                .clip(CircleShape)
-                .background(DarkSurfaceCard)
-                .border(1.dp, DarkBorder, CircleShape)
-        ) {
-            Icon(icon, contentDescription = label, tint = TextPrimary, modifier = Modifier.size(20.dp))
-        }
-        Text(label, color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        Icon(icon, contentDescription = label, tint = TextPrimary, modifier = Modifier.size(30.dp))
     }
+}
+
+@Composable
+private fun RemoteRockerColumn(
+    title: String,
+    topIcon: ImageVector,
+    bottomIcon: ImageVector,
+    onTop: () -> Unit,
+    onBottom: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
+        shape = RoundedCornerShape(22.dp),
+        modifier = modifier.border(1.dp, DarkBorder, RoundedCornerShape(22.dp))
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IconButton(onClick = onTop) {
+                Icon(topIcon, contentDescription = "$title Up", tint = TextPrimary)
+            }
+            Text(title, color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            IconButton(onClick = onBottom) {
+                Icon(bottomIcon, contentDescription = "$title Down", tint = TextPrimary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemotePillButton(
+    title: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (highlighted) ElectricBlue.copy(alpha = 0.28f) else DarkSurfaceCard
+        ),
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+            .border(1.dp, if (highlighted) CyanAccent else DarkBorder, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = title, tint = if (highlighted) CyanAccent else TextPrimary, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(title, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun RemoteSmallButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = TextPrimary
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier
+            .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.height(2.dp))
+            Text(label, color = TextSecondary, fontSize = 11.sp, textAlign = TextAlign.Center, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+fun GamepadSettingsDialog(
+    initialSettings: GamepadCustomization,
+    onDismiss: () -> Unit,
+    onSave: (GamepadCustomization) -> Unit,
+    onReset: () -> Unit
+) {
+    var overall by remember { mutableFloatStateOf(initialSettings.overallScale) }
+    var verticalOffset by remember { mutableFloatStateOf(initialSettings.verticalOffset) }
+    var dpadScale by remember { mutableFloatStateOf(initialSettings.dpadScale) }
+    var actionScale by remember { mutableFloatStateOf(initialSettings.actionScale) }
+    var stickScale by remember { mutableFloatStateOf(initialSettings.stickScale) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DarkSurfaceCard,
+        title = { Text("Customize PSP Gamepad", color = TextPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Overall Size: ${(overall * 100).toInt()}%", color = TextSecondary, fontSize = 12.sp)
+                Slider(
+                    value = overall,
+                    onValueChange = { overall = it },
+                    valueRange = 0.7f..1.3f,
+                    colors = SliderDefaults.colors(thumbColor = CyanAccent, activeTrackColor = ElectricBlue)
+                )
+                Text("Vertical Position: ${verticalOffset.toInt()} dp", color = TextSecondary, fontSize = 12.sp)
+                Slider(
+                    value = verticalOffset,
+                    onValueChange = { verticalOffset = it },
+                    valueRange = -40f..40f,
+                    colors = SliderDefaults.colors(thumbColor = CyanAccent, activeTrackColor = ElectricBlue)
+                )
+                Text("D-Pad Size: ${(dpadScale * 100).toInt()}%", color = TextSecondary, fontSize = 12.sp)
+                Slider(
+                    value = dpadScale,
+                    onValueChange = { dpadScale = it },
+                    valueRange = 0.7f..1.4f,
+                    colors = SliderDefaults.colors(thumbColor = CyanAccent, activeTrackColor = ElectricBlue)
+                )
+                Text("Action Buttons Size: ${(actionScale * 100).toInt()}%", color = TextSecondary, fontSize = 12.sp)
+                Slider(
+                    value = actionScale,
+                    onValueChange = { actionScale = it },
+                    valueRange = 0.7f..1.4f,
+                    colors = SliderDefaults.colors(thumbColor = CyanAccent, activeTrackColor = ElectricBlue)
+                )
+                Text("Analog Stick Size: ${(stickScale * 100).toInt()}%", color = TextSecondary, fontSize = 12.sp)
+                Slider(
+                    value = stickScale,
+                    onValueChange = { stickScale = it },
+                    valueRange = 0.7f..1.4f,
+                    colors = SliderDefaults.colors(thumbColor = CyanAccent, activeTrackColor = ElectricBlue)
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        GamepadCustomization(
+                            overallScale = overall,
+                            verticalOffset = verticalOffset,
+                            dpadScale = dpadScale,
+                            actionScale = actionScale,
+                            stickScale = stickScale
+                        )
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
+            ) {
+                Text("Save", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = {
+                    onReset()
+                    overall = 1.0f
+                    verticalOffset = 0f
+                    dpadScale = 1.0f
+                    actionScale = 1.0f
+                    stickScale = 1.0f
+                }) {
+                    Text("Reset", color = AmberPending)
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        }
+    )
 }

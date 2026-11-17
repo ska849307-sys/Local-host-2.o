@@ -1,6 +1,8 @@
 package com.example.localcast.ui.tv
 
 import android.content.Context
+import android.net.Uri
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
@@ -19,10 +21,17 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.HorizontalDivider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import com.example.R
+import com.example.localcast.ui.browser.GoogleBrowserScreen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -127,6 +136,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -146,6 +156,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
@@ -153,6 +164,8 @@ import coil.request.ImageRequest
 import com.example.localcast.model.MediaItem
 import com.example.localcast.model.MediaType
 import com.example.localcast.network.LocalNetworkManager
+import com.example.localcast.remote.TvRemoteAction
+import com.example.localcast.ui.components.YoutubeSkipEffectOverlay
 import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.localcast.viewmodel.TvScreen
 import com.example.ui.theme.AmberPending
@@ -1975,17 +1988,23 @@ fun TvVideoPlayerScreen(
     val serverInfo by viewModel.serverInfo.collectAsState()
     val resizeModeIndex by viewModel.tvVideoResizeMode.collectAsState()
     val audioBoost by viewModel.tvAudioBoost.collectAsState()
+    val keepAwake by viewModel.tvKeepScreenOn.collectAsState()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var isPlaying by remember { mutableStateOf(true) }
+    var isBuffering by remember { mutableStateOf(true) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(activeVideo?.durationMs ?: 600000L) }
+    var durationMs by remember { mutableLongStateOf((activeVideo?.durationMs ?: 0L).coerceAtLeast(0L)) }
     var showControls by remember { mutableStateOf(true) }
     var seekNoticeText by remember { mutableStateOf<String?>(null) }
+    var seekTargetPreviewMs by remember { mutableStateOf<Long?>(null) }
+    var seekDirectionForward by remember { mutableStateOf<Boolean?>(null) }
     var seekNoticeSeq by remember { mutableIntStateOf(0) }
     var hudInteractionSeq by remember { mutableIntStateOf(0) }
     var isSeekBurstActive by remember { mutableStateOf(false) }
     var pendingSeekJob by remember { mutableStateOf<Job?>(null) }
+    val seekTimingRef = remember { LongArray(1) } // [0] = lastActualSeekAtMs (no recomposition overhead)
     val coroutineScope = rememberCoroutineScope()
     val savedProgress = remember(activeVideo) { viewModel.getSavedPlayback(activeVideo) }
     var hasResumedInitially by remember { mutableStateOf(false) }
@@ -1996,6 +2015,8 @@ fun TvVideoPlayerScreen(
 
     LaunchedEffect(downloadNotice) {
         downloadNotice?.let { notice ->
+            seekDirectionForward = null
+            seekTargetPreviewMs = null
             seekNoticeText = notice
             seekNoticeSeq++
             viewModel.clearDownloadNotice()
@@ -2017,30 +2038,41 @@ fun TvVideoPlayerScreen(
     var realSubtitleTracks by remember { mutableStateOf<List<TvRealTrack>>(emptyList()) }
 
     val exoPlayer = remember {
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 15_000, // minBufferMs
-                50_000, // maxBufferMs
-                350,    // bufferForPlaybackMs (fast seek recovery)
-                750     // bufferForPlaybackAfterRebufferMs (smooth skip resume)
+                60_000, // maxBufferMs (keeps 60s ahead in RAM for instant forward skips)
+                150,    // bufferForPlaybackMs (ultra-fast start)
+                200     // bufferForPlaybackAfterRebufferMs (zero-stutter skip resume)
             )
+            .setBackBuffer(30_000, true) // Keep 30s back-buffer from keyframe for instant backward skips!
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setConnectTimeoutMs(8_000)
-            .setReadTimeoutMs(8_000)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
             .setAllowCrossProtocolRedirects(true)
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(context)
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(context, extractorsFactory)
             .setDataSourceFactory(DefaultDataSource.Factory(context, httpDataSourceFactory))
 
         ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setAudioAttributes(audioAttributes, true)
             .build()
             .apply {
                 playWhenReady = true
+                setWakeMode(C.WAKE_MODE_NETWORK)
                 volume = 1.0f // Natural clean audio volume without boost distortion
                 setSeekParameters(SeekParameters.CLOSEST_SYNC) // Instant keyframe seek without decode stutter
                 trackSelectionParameters = trackSelectionParameters
@@ -2052,7 +2084,7 @@ fun TvVideoPlayerScreen(
 
     fun triggerSmoothSkip(forward: Boolean, isUiVisible: Boolean) {
         val playerDur = exoPlayer.duration
-        val effectiveDuration = if (playerDur > 0L) playerDur else durationMs
+        val effectiveDuration = if (playerDur != C.TIME_UNSET && playerDur > 0L) playerDur else durationMs
         val res = TvSeekManager.calculateSeek(
             forward = forward,
             isUiVisible = isUiVisible,
@@ -2060,41 +2092,74 @@ fun TvVideoPlayerScreen(
             duration = effectiveDuration
         )
         currentPositionMs = res.targetPositionMs
+        seekDirectionForward = forward
+        seekTargetPreviewMs = res.targetPositionMs
         seekNoticeText = res.badgeText
         seekNoticeSeq++
         if (isUiVisible) {
             hudInteractionSeq++
         }
 
-        // Coalesce rapid presses into a single smooth seek so decoder & HTTP stream never stutter
+        // Instant zero-lag seek on normal presses; micro-coalesce (75ms) only if mash-tapping rapidly
+        val now = System.currentTimeMillis()
         isSeekBurstActive = true
         pendingSeekJob?.cancel()
-        pendingSeekJob = coroutineScope.launch {
-            delay(220L)
+        if (now - seekTimingRef[0] >= 95L) {
+            seekTimingRef[0] = now
             exoPlayer.seekTo(res.targetPositionMs)
-            delay(260L)
-            isSeekBurstActive = false
+            pendingSeekJob = coroutineScope.launch {
+                delay(180L)
+                isSeekBurstActive = false
+            }
+        } else {
+            pendingSeekJob = coroutineScope.launch {
+                delay(75L)
+                seekTimingRef[0] = System.currentTimeMillis()
+                exoPlayer.seekTo(res.targetPositionMs)
+                delay(150L)
+                isSeekBurstActive = false
+            }
         }
     }
 
     var playerErrorMessage by remember { mutableStateOf<String?>(null) }
+    var attemptIndex by remember(activeVideo?.id) { mutableIntStateOf(0) }
+    var retryNonce by remember(activeVideo?.id) { mutableIntStateOf(0) }
 
-    val streamUri = remember(activeVideo, tvHost, tvPort, tvToken, serverInfo) {
+    val primaryStreamUri = remember(activeVideo, tvHost, tvPort, tvToken, serverInfo) {
         val candidate = activeVideo?.contentUri
+        val encodedId = activeVideo?.id?.let { Uri.encode(it) }.orEmpty()
         when {
             // 1. If it's a local downloaded video on the TV, play it offline directly from the local file Uri!
             activeVideo?.id?.startsWith("local_tv_") == true ->
                 candidate ?: ""
             // 2. Direct local Wi-Fi lossless streaming from phone's HTTP server (100% offline, original movie quality)
             activeVideo != null && tvHost.isNotEmpty() && tvToken.isNotEmpty() && tvHost != "127.0.0.1" ->
-                "http://$tvHost:$tvPort/api/v1/stream/${activeVideo?.id}?token=$tvToken"
+                "http://$tvHost:$tvPort/api/v1/stream/$encodedId?token=$tvToken"
             // 3. Local device preview fallback
             candidate != null && (candidate.startsWith("content://") || candidate.startsWith("file://")) -> candidate
             // 4. Fallback to local server stream
             activeVideo != null && serverInfo.status == com.example.localcast.model.ServerStatus.SHARING ->
-                "http://127.0.0.1:${serverInfo.port}/api/v1/stream/${activeVideo?.id}?token=${serverInfo.pinCode}"
+                "http://127.0.0.1:${serverInfo.port}/api/v1/stream/$encodedId?token=${serverInfo.pinCode}"
             else -> candidate ?: ""
         }
+    }
+
+    val fallbackStreamUri = remember(activeVideo, serverInfo, primaryStreamUri) {
+        val encodedId = activeVideo?.id?.let { Uri.encode(it) }.orEmpty()
+        val localHttp = if (encodedId.isNotEmpty()) {
+            "http://127.0.0.1:${serverInfo.port}/api/v1/stream/$encodedId?token=${serverInfo.pinCode}"
+        } else ""
+        val localContent = activeVideo?.contentUri.orEmpty()
+        when {
+            localHttp.isNotEmpty() && localHttp != primaryStreamUri -> localHttp
+            localContent.isNotEmpty() && localContent != primaryStreamUri -> localContent
+            else -> ""
+        }
+    }
+
+    val streamUri = remember(primaryStreamUri, fallbackStreamUri, attemptIndex) {
+        if (attemptIndex == 0) primaryStreamUri else fallbackStreamUri.ifBlank { primaryStreamUri }
     }
 
     var hasAutoSelectedHindi by remember(activeVideo?.id, streamUri) { mutableStateOf(false) }
@@ -2146,17 +2211,37 @@ fun TvVideoPlayerScreen(
         applyTvAudioTrack(realAudioTracks[nextIdx])
     }
 
-    DisposableEffect(streamUri) {
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && exoPlayer.isPlaying) {
+                exoPlayer.pause()
+                isPlaying = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    DisposableEffect(streamUri, retryNonce) {
         playerErrorMessage = null
+        isBuffering = true
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                playerErrorMessage = "Unable to stream video: ${error.localizedMessage ?: "Connection error"}. Ensure both phone and TV are on the same Wi-Fi."
+                if (attemptIndex == 0 && fallbackStreamUri.isNotBlank() && fallbackStreamUri != streamUri) {
+                    attemptIndex = 1
+                } else {
+                    isBuffering = false
+                    isPlaying = false
+                    playerErrorMessage = "Unable to play video: ${error.localizedMessage ?: "Connection error"}. Ensure both phone and TV are on the same Wi-Fi."
+                }
             }
 
             override fun onPlaybackStateChanged(state: Int) {
+                isBuffering = state == Player.STATE_BUFFERING && !isSeekBurstActive
                 if (state == Player.STATE_READY) {
+                    isSeekBurstActive = false
                     val d = exoPlayer.duration
-                    if (d > 0) durationMs = d
+                    if (d != C.TIME_UNSET && d > 0L) durationMs = d
                     playerErrorMessage = null
                     val (audios, subs) = extractRealTvTracks(exoPlayer.currentTracks)
                     realAudioTracks = audios
@@ -2165,12 +2250,15 @@ fun TvVideoPlayerScreen(
 
                     // Auto-resume from saved position!
                     if (!hasResumedInitially && savedProgress != null && savedProgress.positionMs > 2000L && !savedProgress.isCompleted) {
-                        val targetPos = savedProgress.positionMs.coerceAtMost(if (d > 0) (d - 2000L).coerceAtLeast(0L) else savedProgress.positionMs)
+                        val targetPos = savedProgress.positionMs.coerceAtMost(if (d > 2000L) (d - 2000L).coerceAtLeast(0L) else savedProgress.positionMs)
                         if (targetPos > 0L) {
                             exoPlayer.seekTo(targetPos)
                             currentPositionMs = targetPos
                             hasResumedInitially = true
+                            seekDirectionForward = null
+                            seekTargetPreviewMs = null
                             seekNoticeText = "▶ Resumed from ${savedProgress.formattedPosition}"
+                            seekNoticeSeq++
                         }
                     }
                 }
@@ -2193,6 +2281,10 @@ fun TvVideoPlayerScreen(
             val exoItem = ExoMediaItem.fromUri(streamUri)
             exoPlayer.setMediaItem(exoItem)
             exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
+        } else {
+            isBuffering = false
+            playerErrorMessage = "Video source URI is empty. Re-pick or re-scan video on phone."
         }
 
         onDispose {
@@ -2206,6 +2298,11 @@ fun TvVideoPlayerScreen(
                 }
             }
             exoPlayer.removeListener(listener)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
             exoPlayer.release()
         }
     }
@@ -2236,11 +2333,13 @@ fun TvVideoPlayerScreen(
         }
     }
 
-    // Notice timeout (resets smoothly on every skip press)
+    // Notice timeout (matches 2.5s seek accumulation window so hidden-UI badge never prematurely clears!)
     LaunchedEffect(seekNoticeSeq, seekNoticeText) {
         if (seekNoticeText != null) {
-            delay(1500)
+            delay(2400L)
             seekNoticeText = null
+            seekTargetPreviewMs = null
+            seekDirectionForward = null
         }
     }
 
@@ -2249,6 +2348,49 @@ fun TvVideoPlayerScreen(
 
     LaunchedEffect(Unit) {
         playerFocusRequester.requestFocus()
+    }
+
+    // Re-anchor D-pad focus to the root player container whenever HUD auto-hides or slide panel closes
+    LaunchedEffect(showControls, showSlidePanel) {
+        if (!showControls && !showSlidePanel) {
+            delay(50)
+            try {
+                playerFocusRequester.requestFocus()
+            } catch (_: Exception) {}
+        }
+    }
+
+    // Collect Phone-to-TV Remote skip & playback commands directly so remote skip works smoothly even with UI hidden
+    LaunchedEffect(Unit) {
+        viewModel.remoteKeyEventFlow.collect { cmd ->
+            if (!showSlidePanel) {
+                when (cmd.action) {
+                    TvRemoteAction.SEEK_FORWARD -> triggerSmoothSkip(forward = true, isUiVisible = showControls)
+                    TvRemoteAction.SEEK_BACKWARD -> triggerSmoothSkip(forward = false, isUiVisible = showControls)
+                    TvRemoteAction.DPAD_RIGHT -> if (!showControls) triggerSmoothSkip(forward = true, isUiVisible = false)
+                    TvRemoteAction.DPAD_LEFT -> if (!showControls) triggerSmoothSkip(forward = false, isUiVisible = false)
+                    TvRemoteAction.PLAY_PAUSE -> {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        isPlaying = !isPlaying
+                        showControls = true
+                        hudInteractionSeq++
+                    }
+                    TvRemoteAction.PLAY -> {
+                        exoPlayer.play()
+                        isPlaying = true
+                        showControls = true
+                        hudInteractionSeq++
+                    }
+                    TvRemoteAction.PAUSE -> {
+                        exoPlayer.pause()
+                        isPlaying = false
+                        showControls = true
+                        hudInteractionSeq++
+                    }
+                    else -> Unit
+                }
+            }
+        }
     }
 
     // When slide panel opens or closes, sync real tracks and manage focus
@@ -2291,6 +2433,33 @@ fun TvVideoPlayerScreen(
             .background(Color.Black)
             .focusRequester(playerFocusRequester)
             .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyDown && !showSlidePanel) {
+                    when (keyEvent.key) {
+                        Key.MediaRewind -> {
+                            triggerSmoothSkip(forward = false, isUiVisible = showControls)
+                            true
+                        }
+                        Key.MediaFastForward -> {
+                            triggerSmoothSkip(forward = true, isUiVisible = showControls)
+                            true
+                        }
+                        Key.DirectionLeft -> {
+                            if (!showControls) {
+                                triggerSmoothSkip(forward = false, isUiVisible = false)
+                                true
+                            } else false
+                        }
+                        Key.DirectionRight -> {
+                            if (!showControls) {
+                                triggerSmoothSkip(forward = true, isUiVisible = false)
+                                true
+                            } else false
+                        }
+                        else -> false
+                    }
+                } else false
+            }
             .onKeyEvent { keyEvent ->
                 if (keyEvent.type == KeyEventType.KeyDown) {
                     if (showSlidePanel) {
@@ -2380,13 +2549,17 @@ fun TvVideoPlayerScreen(
                 }
             }
     ) {
-        // Media3 ExoPlayer View with AspectRatio configuration & Clean Subtitle Rendering
+        // Media3 ExoPlayer TextureView (prevents black SurfaceView compositing on TV & Android dialogs)
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                val view = LayoutInflater.from(ctx).inflate(R.layout.localcast_texture_player_view, null, false) as PlayerView
+                view.apply {
                     player = exoPlayer
                     useController = false
+                    isFocusable = false
+                    isFocusableInTouchMode = false
                     resizeMode = actualResizeMode
+                    keepScreenOn = keepAwake
                     setKeepContentOnPlayerReset(true)
                     subtitleView?.apply {
                         setApplyEmbeddedStyles(false)
@@ -2401,47 +2574,101 @@ fun TvVideoPlayerScreen(
                             )
                         )
                     }
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
                 }
             },
             update = { playerView ->
+                if (playerView.player !== exoPlayer) playerView.player = exoPlayer
                 playerView.resizeMode = actualResizeMode
+                playerView.keepScreenOn = keepAwake
             },
             modifier = Modifier.fillMaxSize()
         )
 
-        // VLC-Style Quick Seek Ripple Overlay (Side-anchored, translucent pill, no intrusive center border)
+        if (isBuffering && playerErrorMessage == null) {
+            CircularProgressIndicator(
+                color = CyanAccent,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
+
+        playerErrorMessage?.let { errMsg ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xF0121722)),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .widthIn(max = 520.dp)
+                    .padding(24.dp)
+                    .border(1.5.dp, CoralWarning, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.Warning, contentDescription = null, tint = CoralWarning, modifier = Modifier.size(40.dp))
+                    Text("Playback Error", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.White)
+                    Text(errMsg, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, textAlign = TextAlign.Center)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        TvButton(
+                            text = "Retry Playback",
+                            icon = Icons.Default.Refresh,
+                            isPrimary = true,
+                            onClick = {
+                                attemptIndex = 0
+                                retryNonce++
+                            }
+                        )
+                        TvButton(
+                            text = "Back",
+                            isPrimary = false,
+                            onClick = onBack
+                        )
+                    }
+                }
+            }
+        }
+
+        // YouTube-Style Curved Dome + Ripple + Wave Chevrons Skip Effect Overlay
+        val tvTargetTimeText = seekTargetPreviewMs?.let { targetMs ->
+            val tSec = (targetMs / 1000L).coerceAtLeast(0L)
+            val dSec = (durationMs / 1000L).coerceAtLeast(0L)
+            val fmtTarget = if (tSec >= 3600L) "%d:%02d:%02d".format(tSec / 3600, (tSec % 3600) / 60, tSec % 60)
+            else "%02d:%02d".format(tSec / 60, tSec % 60)
+            val fmtDur = if (dSec >= 3600L) "%d:%02d:%02d".format(dSec / 3600, (dSec % 3600) / 60, dSec % 60)
+            else "%02d:%02d".format(dSec / 60, dSec % 60)
+            if (dSec > 0L) "$fmtTarget / $fmtDur" else fmtTarget
+        }
+        YoutubeSkipEffectOverlay(
+            visible = seekNoticeText != null && seekDirectionForward != null,
+            isForward = seekDirectionForward == true,
+            badgeText = seekNoticeText.orEmpty(),
+            targetTimeText = tvTargetTimeText,
+            triggerSeq = seekNoticeSeq,
+            isTvLayout = true
+        )
+
+        // Status Pill Overlay (Resume / Restart / Download notices)
         AnimatedVisibility(
-            visible = seekNoticeText != null,
+            visible = seekNoticeText != null && seekDirectionForward == null,
             enter = fadeIn() + scaleIn(initialScale = 0.85f),
             exit = fadeOut() + scaleOut(targetScale = 0.9f),
-            modifier = Modifier.align(
-                when {
-                    seekNoticeText?.contains("»") == true -> Alignment.CenterEnd
-                    seekNoticeText?.contains("«") == true -> Alignment.CenterStart
-                    else -> Alignment.TopCenter
-                }
-            ).padding(
-                start = if (seekNoticeText?.contains("«") == true) 64.dp else 0.dp,
-                end = if (seekNoticeText?.contains("»") == true) 64.dp else 0.dp,
-                top = if (seekNoticeText?.contains("»") != true && seekNoticeText?.contains("«") != true) 36.dp else 0.dp
-            )
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 36.dp)
         ) {
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(32.dp))
-                    .background(Color.Black.copy(alpha = 0.60f))
-                    .padding(horizontal = 32.dp, vertical = 16.dp),
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .padding(horizontal = 32.dp, vertical = 14.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = seekNoticeText ?: "",
-                    style = MaterialTheme.typography.headlineMedium.copy(
+                    style = MaterialTheme.typography.titleLarge.copy(
                         fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.sp
+                        letterSpacing = 0.6.sp
                     ),
                     color = Color.White
                 )
@@ -2493,7 +2720,10 @@ fun TvVideoPlayerScreen(
                         ) {
                             exoPlayer.seekTo(0L)
                             currentPositionMs = 0L
+                            seekDirectionForward = null
+                            seekTargetPreviewMs = null
                             seekNoticeText = "⏮ Playing from beginning"
+                            seekNoticeSeq++
                             activeVideo?.let { v -> viewModel.savePlaybackPosition(v, 0L, durationMs) }
                         }
                         TvNavPill(
@@ -2503,7 +2733,10 @@ fun TvVideoPlayerScreen(
                             if (!isDownloaded && !isDownloading) {
                                 activeVideo?.let { v ->
                                     viewModel.downloadTvFile(v, streamUri)
+                                    seekDirectionForward = null
+                                    seekTargetPreviewMs = null
                                     seekNoticeText = "⚡ Fast Download to TV Started"
+                                    seekNoticeSeq++
                                 }
                             }
                         }
@@ -2594,9 +2827,9 @@ fun TvVideoPlayerScreen(
                             isSeekBurstActive = true
                             pendingSeekJob?.cancel()
                             pendingSeekJob = coroutineScope.launch {
-                                delay(140L)
+                                delay(65L)
                                 exoPlayer.seekTo(targetMs)
-                                delay(220L)
+                                delay(140L)
                                 isSeekBurstActive = false
                             }
                         },
@@ -2604,7 +2837,7 @@ fun TvVideoPlayerScreen(
                             pendingSeekJob?.cancel()
                             exoPlayer.seekTo(currentPositionMs)
                             pendingSeekJob = coroutineScope.launch {
-                                delay(220L)
+                                delay(140L)
                                 isSeekBurstActive = false
                             }
                         },
@@ -3554,7 +3787,7 @@ fun TvSettingsScreen(
                             )
                             TvButton(
                                 text = "Change Device Role",
-                                onClick = { viewModel.showDeviceSetupScreen.value = true },
+                                onClick = { viewModel.showDeviceSetupScreen() },
                                 icon = Icons.Default.PhoneAndroid,
                                 isPrimary = false
                             )
@@ -3582,7 +3815,7 @@ fun TvSettingsScreen(
                             )
                             TvButton(
                                 text = "Change Device Role",
-                                onClick = { viewModel.showDeviceSetupScreen.value = true },
+                                onClick = { viewModel.showDeviceSetupScreen() },
                                 icon = Icons.Default.PhoneAndroid,
                                 isPrimary = false
                             )
@@ -4777,6 +5010,7 @@ fun TvMainContainer(
             .background(DarkBackground)
     ) {
         when (currentTvScreen) {
+            TvScreen.SPLASH -> TvSplashScreen { viewModel.navigateTv(TvScreen.WELCOME) }
             TvScreen.WELCOME -> TvWelcomeScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) })
             TvScreen.DASHBOARD -> TvDashboardScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) })
             TvScreen.DISCOVERY -> TvDiscoveryScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
@@ -4789,7 +5023,7 @@ fun TvMainContainer(
             TvScreen.FOLDERS -> TvFolderBrowserScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.DOWNLOADS -> TvDownloadsScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.PLAYER -> TvVideoPlayerScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
-            else -> TvDashboardScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) })
+            TvScreen.BROWSER -> GoogleBrowserScreen(viewModel = viewModel, isTv = true, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
         }
     }
 }

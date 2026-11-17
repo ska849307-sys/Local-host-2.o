@@ -10,10 +10,10 @@ package com.example.localcast.ui.tv
  * 2. When video player UI IS visible:
  *    - Progressive fast skip speeds (10s -> 30s -> 50s -> 2 min -> 5 min)
  *    - Rapid consecutive presses escalate the skip speed, making long movie seeks effortless.
- *    - Automatically resets after 1.8s of inactivity.
+ *    - Automatically resets after 2.5s of inactivity.
  */
 object TvSeekManager {
-    private const val SEEK_SESSION_WINDOW_MS = 1800L
+    private const val SEEK_SESSION_WINDOW_MS = 2500L
     private const val HIDDEN_UI_STEP_MS = 10_000L
 
     private var lastSeekTimestamp: Long = 0L

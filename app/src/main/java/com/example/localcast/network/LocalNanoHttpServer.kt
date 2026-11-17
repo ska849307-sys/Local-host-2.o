@@ -60,8 +60,12 @@ class LocalNanoHttpServer(
 
     fun isDeviceTrusted(clientIp: String): Boolean {
         if (clientIp.isBlank()) return false
+        val normalized = clientIp.trim()
+        if (normalized == "127.0.0.1" || normalized == "::1" || normalized == "0:0:0:0:0:0:0:1" || normalized.equals("localhost", ignoreCase = true)) {
+            return true
+        }
         val prefs = trustedPrefs
-        return prefs.getBoolean("trusted_all", false) || prefs.getBoolean(clientIp, false)
+        return prefs.getBoolean("trusted_all", false) || prefs.getBoolean(normalized, false)
     }
 
     fun saveTrustedDevice(clientIp: String) {
@@ -320,7 +324,7 @@ class LocalNanoHttpServer(
 
         // Thumbnail endpoint (serves real video frames and photo previews with byte caching)
         if (uri.startsWith("/api/v1/thumbnail/")) {
-            val isAuthorized = isSessionValid(token) || pairedClients.values.any { it.ipAddress == clientIp } || pairedClients.isNotEmpty()
+            val isAuthorized = isSessionValid(token) || isDeviceTrusted(clientIp) || pairedClients.values.any { it.ipAddress == clientIp } || pairedClients.isNotEmpty()
             if (!isAuthorized) {
                 val resp = JSONObject().apply {
                     put("error", "Unauthorized")
@@ -328,7 +332,8 @@ class LocalNanoHttpServer(
                 }
                 return jsonResponse(Status.UNAUTHORIZED, resp.toString())
             }
-            val mediaId = uri.removePrefix("/api/v1/thumbnail/").substringBefore("?").trim()
+            val rawId = uri.removePrefix("/api/v1/thumbnail/").substringBefore("?").trim()
+            val mediaId = try { java.net.URLDecoder.decode(rawId, "UTF-8") } catch (_: Exception) { rawId }
             if (!authorizedMediaMap.containsKey(mediaId)) {
                 val resp = JSONObject().apply {
                     put("error", "Access Denied")
@@ -362,7 +367,7 @@ class LocalNanoHttpServer(
                     put("id", item.id)
                     put("name", item.name)
                     put("type", item.type.name)
-                    put("sizeBytes", item.sizeBytes)
+                    put("sizeBytes", resolveMediaLength(item).coerceAtLeast(0L))
                     put("durationMs", item.durationMs)
                     put("resolution", item.resolution)
                     put("mimeType", item.mimeType)
@@ -399,7 +404,7 @@ class LocalNanoHttpServer(
                     put("id", item.id)
                     put("name", item.name)
                     put("type", item.type.name)
-                    put("sizeBytes", item.sizeBytes)
+                    put("sizeBytes", resolveMediaLength(item).coerceAtLeast(0L))
                     put("folderName", item.folderName)
                 })
             }
@@ -412,11 +417,47 @@ class LocalNanoHttpServer(
 
         // Streaming endpoint supporting HTTP Byte-Range requests
         if (uri.startsWith("/api/v1/stream/")) {
-            val mediaId = uri.removePrefix("/api/v1/stream/").trim()
+            val rawId = uri.removePrefix("/api/v1/stream/").substringBefore("?").trim()
+            val mediaId = try { java.net.URLDecoder.decode(rawId, "UTF-8") } catch (_: Exception) { rawId }
             return handleStreamRequest(session, mediaId)
         }
 
         return jsonResponse(Status.NOT_FOUND, """{"error":"Endpoint not found"}""")
+    }
+
+    internal fun resolveMediaLength(item: MediaItem): Long {
+        if (item.sizeBytes > 0L) return item.sizeBytes
+        val contentUri = item.contentUri ?: return -1L
+        try {
+            if (contentUri.startsWith("content://")) {
+                val uri = Uri.parse(contentUri)
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    if (pfd.statSize > 0L) return pfd.statSize
+                }
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                    if (afd.length > 0L) return afd.length
+                }
+                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                        if (idx >= 0) {
+                            val size = cursor.getLong(idx)
+                            if (size > 0L) return size
+                        }
+                    }
+                }
+            } else if (contentUri.startsWith("file://") || contentUri.startsWith("/")) {
+                val path = if (contentUri.startsWith("file://")) Uri.parse(contentUri).path ?: "" else contentUri
+                val file = java.io.File(path)
+                if (file.exists() && file.length() > 0L) return file.length()
+            } else if (contentUri.startsWith("asset:///")) {
+                val assetPath = contentUri.removePrefix("asset:///")
+                context.assets.openFd(assetPath).use { fd ->
+                    if (fd.length > 0L) return fd.length
+                }
+            }
+        } catch (_: Exception) {}
+        return -1L
     }
 
     private fun handleStreamRequest(session: IHTTPSession, mediaId: String): Response {
@@ -429,11 +470,23 @@ class LocalNanoHttpServer(
             return jsonResponse(Status.FORBIDDEN, resp.toString())
         }
 
-        val totalLength = mediaItem.sizeBytes
+        val totalLength = resolveMediaLength(mediaItem)
         val mimeType = mediaItem.mimeType.ifEmpty { "video/mp4" }
         val rangeHeader = session.headers["range"]
 
         try {
+            if (totalLength <= 0L) {
+                val stream = if (session.method == Method.GET) {
+                    createRangeInputStream(mediaItem, 0L, Long.MAX_VALUE)
+                } else {
+                    ByteArrayInputStream(ByteArray(0))
+                }
+                val resp = newChunkedResponse(Status.OK, mimeType, stream)
+                resp.addHeader("Connection", "keep-alive")
+                addCorsHeaders(resp)
+                return resp
+            }
+
             if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
                 // Parse Range: bytes=start-end
                 val rangeSpec = rangeHeader.removePrefix("bytes=").trim()
@@ -444,8 +497,14 @@ class LocalNanoHttpServer(
                 if (dashIdx != -1) {
                     val startStr = rangeSpec.substring(0, dashIdx).trim()
                     val endStr = rangeSpec.substring(dashIdx + 1).trim()
-                    if (startStr.isNotEmpty()) start = startStr.toLongOrNull() ?: 0L
-                    if (endStr.isNotEmpty()) end = endStr.toLongOrNull() ?: (totalLength - 1)
+                    if (startStr.isNotEmpty()) {
+                        start = startStr.toLongOrNull() ?: 0L
+                        if (endStr.isNotEmpty()) end = endStr.toLongOrNull() ?: (totalLength - 1)
+                    } else if (endStr.isNotEmpty()) {
+                        val suffix = endStr.toLongOrNull() ?: 0L
+                        start = (totalLength - suffix).coerceAtLeast(0L)
+                        end = totalLength - 1
+                    }
                 }
 
                 if (start > end || start >= totalLength) {
@@ -492,45 +551,61 @@ class LocalNanoHttpServer(
         }
     }
 
+    private fun skipFully(input: InputStream, targetOffset: Long) {
+        if (targetOffset <= 0L) return
+        var remaining = targetOffset
+        val discard = ByteArray(16 * 1024)
+        while (remaining > 0L) {
+            val skipped = try { input.skip(remaining) } catch (_: Exception) { 0L }
+            if (skipped > 0L) {
+                remaining -= skipped
+            } else {
+                val read = input.read(discard, 0, remaining.coerceAtMost(discard.size.toLong()).toInt())
+                if (read <= 0) break
+                remaining -= read
+            }
+        }
+    }
+
     private fun createRangeInputStream(item: MediaItem, offset: Long, length: Long): InputStream {
         val contentUri = item.contentUri
         // 1. High-Performance direct FileDescriptor streaming for content:// URIs (Lossless original quality)
         if (contentUri != null && contentUri.startsWith("content://")) {
+            val uri = Uri.parse(contentUri)
+            var pfd: ParcelFileDescriptor? = null
             try {
-                val uri = Uri.parse(contentUri)
-                val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                pfd = context.contentResolver.openFileDescriptor(uri, "r")
                 if (pfd != null) {
                     val fis = java.io.FileInputStream(pfd.fileDescriptor)
-                    fis.channel.position(offset)
+                    if (offset > 0L) {
+                        fis.channel.position(offset)
+                    }
                     val buffered = java.io.BufferedInputStream(fis, 128 * 1024)
                     return BoundedInputStream(buffered, length, pfd)
                 }
             } catch (_: Exception) {
-                // Secondary stream fallback if PFD not available
+                try { pfd?.close() } catch (_: Exception) {}
+                // Secondary stream fallback if PFD is non-seekable or not available
                 try {
-                    val uri = Uri.parse(contentUri)
                     val input = context.contentResolver.openInputStream(uri)
                     if (input != null) {
-                        var skipped = 0L
-                        while (skipped < offset) {
-                            val count = input.skip(offset - skipped)
-                            if (count <= 0) break
-                            skipped += count
-                        }
+                        skipFully(input, offset)
                         return BoundedInputStream(java.io.BufferedInputStream(input, 128 * 1024), length)
                     }
                 } catch (_: Exception) {}
             }
         }
 
-        // 2. Direct file:// URI or local disk file
-        if (contentUri != null && contentUri.startsWith("file://")) {
+        // 2. Direct file:// URI or local disk file path
+        if (contentUri != null && (contentUri.startsWith("file://") || contentUri.startsWith("/"))) {
             try {
-                val path = Uri.parse(contentUri).path ?: ""
+                val path = if (contentUri.startsWith("file://")) Uri.parse(contentUri).path ?: "" else contentUri
                 val file = java.io.File(path)
                 if (file.exists()) {
                     val fis = java.io.FileInputStream(file)
-                    fis.channel.position(offset)
+                    if (offset > 0L) {
+                        fis.channel.position(offset)
+                    }
                     return BoundedInputStream(java.io.BufferedInputStream(fis, 128 * 1024), length)
                 }
             } catch (_: Exception) {}
@@ -541,14 +616,17 @@ class LocalNanoHttpServer(
             try {
                 val assetPath = contentUri.removePrefix("asset:///")
                 val input = context.assets.open(assetPath)
-                input.skip(offset)
+                skipFully(input, offset)
                 return BoundedInputStream(input, length)
             } catch (_: Exception) {}
         }
 
+        if (!contentUri.isNullOrBlank()) {
+            throw java.io.IOException("Unable to open media source: $contentUri")
+        }
 
-        // 4. Safe binary test stream for unit testing
-        val cappedLength = length.coerceAtMost(5 * 1024 * 1024)
+        // 4. Synthetic byte stream only when contentUri is null/empty (unit testing)
+        val cappedLength = if (length == Long.MAX_VALUE) 1024L else length.coerceAtMost(5 * 1024 * 1024)
         val buffer = ByteArray(cappedLength.toInt())
         for (i in buffer.indices) {
             buffer[i] = ((offset + i) % 256).toByte()
