@@ -16,9 +16,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -161,6 +164,7 @@ import com.example.localcast.model.MediaType
 import com.example.localcast.model.ServerStatus
 import com.example.localcast.model.TransferStatus
 import com.example.localcast.ui.components.QrCodeView
+import com.example.localcast.ui.components.ResumeDeleteCardOverlay
 import com.example.localcast.ui.components.YoutubeSkipEffectOverlay
 import com.example.localcast.ui.tv.TvSeekManager
 import com.example.localcast.viewmodel.LocalCastViewModel
@@ -889,6 +893,7 @@ fun MobileFileAccessScreen(
 // -------------------------------------------------------------
 // Videos Screen + FIXED Video Player Dialog
 // -------------------------------------------------------------
+@kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MobileVideosScreen(
     viewModel: LocalCastViewModel,
@@ -1009,6 +1014,8 @@ fun MobileVideosScreen(
             ) {
                 items(filtered, key = { it.id }) { item ->
                     val saved = remember(item, history) { viewModel.getSavedPlayback(item) }
+                    val hasResume = saved != null && saved.positionMs > 1000L && !saved.isCompleted
+                    var showDeleteResumeOverlay by remember(item.id, hasResume) { mutableStateOf(false) }
                     val thumbUrl = remember(item.id, serverInfo.port, serverInfo.pinCode) {
                         "http://127.0.0.1:${serverInfo.port}/api/v1/thumbnail/${Uri.encode(item.id)}?token=${serverInfo.pinCode}"
                     }
@@ -1016,45 +1023,64 @@ fun MobileVideosScreen(
                         colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
-                            .border(1.dp, if (saved != null) CyanAccent.copy(alpha = 0.55f) else DarkBorder, RoundedCornerShape(14.dp))
-                            .clickable { selectedVideo = item }
+                            .border(1.dp, if (hasResume) CyanAccent.copy(alpha = 0.55f) else DarkBorder, RoundedCornerShape(14.dp))
+                            .combinedClickable(
+                                enabled = !showDeleteResumeOverlay,
+                                onClick = { selectedVideo = item },
+                                onLongClick = if (hasResume) {
+                                    { showDeleteResumeOverlay = true }
+                                } else null
+                            )
                             .testTag("video_grid_card_${item.id}")
                     ) {
-                        Column {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(104.dp)
-                                    .background(DarkSurfaceVariant),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.Movie, contentDescription = null, tint = TextMuted, modifier = Modifier.size(34.dp))
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context).data(thumbUrl).crossfade(true).build(),
-                                    contentDescription = item.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                if (saved != null && saved.positionMs > 1000L && !saved.isCompleted) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .padding(6.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(CyanAccent)
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    ) {
-                                        Text("▶ ${saved.formattedPosition}", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(104.dp)
+                                        .background(DarkSurfaceVariant),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Movie, contentDescription = null, tint = TextMuted, modifier = Modifier.size(34.dp))
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context).data(thumbUrl).crossfade(true).build(),
+                                        contentDescription = item.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (hasResume && saved != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(6.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(CyanAccent)
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text("▶ ${saved.formattedPosition}", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                 }
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(item.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = "${item.resolution} • ${item.formattedSize}",
+                                        color = TextSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1
+                                    )
+                                }
                             }
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(item.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    text = "${item.resolution} • ${item.formattedSize}",
-                                    color = TextSecondary,
-                                    fontSize = 11.sp,
-                                    maxLines = 1
+                            if (hasResume) {
+                                ResumeDeleteCardOverlay(
+                                    visible = showDeleteResumeOverlay,
+                                    onDelete = {
+                                        showDeleteResumeOverlay = false
+                                        viewModel.clearPlaybackPosition(item)
+                                    },
+                                    onCancel = { showDeleteResumeOverlay = false },
+                                    modifier = Modifier.matchParentSize()
                                 )
                             }
                         }
@@ -1073,6 +1099,7 @@ fun MobileVideosScreen(
                         "http://127.0.0.1:${serverInfo.port}/api/v1/thumbnail/${Uri.encode(item.id)}?token=${serverInfo.pinCode}"
                     }
                     val hasResume = saved != null && saved.positionMs > 1000L && !saved.isCompleted
+                    var showDeleteResumeOverlay by remember(item.id, hasResume) { mutableStateOf(false) }
 
                     Card(
                         colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
@@ -1084,72 +1111,92 @@ fun MobileVideosScreen(
                                 color = if (hasResume) CyanAccent.copy(alpha = 0.6f) else DarkBorder,
                                 shape = RoundedCornerShape(14.dp)
                             )
-                            .clickable { selectedVideo = item }
+                            .combinedClickable(
+                                enabled = !showDeleteResumeOverlay,
+                                onClick = { selectedVideo = item },
+                                onLongClick = if (hasResume) {
+                                    { showDeleteResumeOverlay = true }
+                                } else null
+                            )
                             .testTag("video_list_card_${item.id}")
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(106.dp)
-                                    .height(64.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(DarkSurfaceVariant),
-                                contentAlignment = Alignment.Center
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.Movie, contentDescription = null, tint = TextMuted, modifier = Modifier.size(28.dp))
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context).data(thumbUrl).crossfade(true).build(),
-                                    contentDescription = item.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                if (hasResume && saved != null) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .padding(4.dp)
-                                            .clip(RoundedCornerShape(5.dp))
-                                            .background(CyanAccent)
-                                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                                    ) {
-                                        Text("▶ ${saved.formattedPosition}", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Box(
+                                    modifier = Modifier
+                                        .width(106.dp)
+                                        .height(64.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(DarkSurfaceVariant),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Movie, contentDescription = null, tint = TextMuted, modifier = Modifier.size(28.dp))
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context).data(thumbUrl).crossfade(true).build(),
+                                        contentDescription = item.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (hasResume && saved != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(4.dp)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(CyanAccent)
+                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        ) {
+                                            Text("▶ ${saved.formattedPosition}", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                 }
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = item.name,
-                                    color = TextPrimary,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (hasResume && saved != null) {
-                                    val pct = (saved.progressFraction * 100f).toInt()
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
-                                        text = "Watched ${saved.formattedPosition} ($pct%)",
-                                        color = CyanAccent,
-                                        style = MaterialTheme.typography.bodySmall
+                                        text = item.name,
+                                        color = TextPrimary,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                } else {
+                                    if (hasResume && saved != null) {
+                                        val pct = (saved.progressFraction * 100f).toInt()
+                                        Text(
+                                            text = "Watched ${saved.formattedPosition} ($pct%)",
+                                            color = CyanAccent,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "${item.resolution} • ${item.formattedSize} • ${item.format}",
+                                            color = TextSecondary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 2
+                                        )
+                                    }
+                                }
+                                if (item.formattedDuration.isNotBlank()) {
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = "${item.resolution} • ${item.formattedSize} • ${item.format}",
+                                        text = item.formattedDuration,
                                         color = TextSecondary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 2
+                                        style = MaterialTheme.typography.labelMedium
                                     )
                                 }
                             }
-                            if (item.formattedDuration.isNotBlank()) {
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = item.formattedDuration,
-                                    color = TextSecondary,
-                                    style = MaterialTheme.typography.labelMedium
+                            if (hasResume) {
+                                ResumeDeleteCardOverlay(
+                                    visible = showDeleteResumeOverlay,
+                                    onDelete = {
+                                        showDeleteResumeOverlay = false
+                                        viewModel.clearPlaybackPosition(item)
+                                    },
+                                    onCancel = { showDeleteResumeOverlay = false },
+                                    compactRow = true,
+                                    modifier = Modifier.matchParentSize()
                                 )
                             }
                         }
@@ -1204,7 +1251,7 @@ fun MobileVideoPlayerDialog(
     var hudInteractionSeq by remember { mutableIntStateOf(0) }
     var skipBadgeText by remember { mutableStateOf<String?>(null) }
     var skipTargetPreviewMs by remember { mutableStateOf<Long?>(null) }
-    var skipDirectionForward by remember { mutableStateOf<Boolean?>(null) }
+    var skipDirectionForward by remember { mutableStateOf(true) }
     var skipNoticeSeq by remember { mutableIntStateOf(0) }
     var lastSkipTapOffset by remember { mutableStateOf<Offset?>(null) }
     var isSeekBurstActive by remember { mutableStateOf(false) }
@@ -1393,8 +1440,6 @@ fun MobileVideoPlayerDialog(
             delay(2400L)
             skipBadgeText = null
             skipTargetPreviewMs = null
-            skipDirectionForward = null
-            lastSkipTapOffset = null
         }
     }
 
@@ -1444,10 +1489,9 @@ fun MobileVideoPlayerDialog(
                         },
                         onTap = { offset ->
                             // If a hidden-UI skip session is already active on that side, a quick follow-up tap also accumulates +10s!
-                            val activeForward = skipDirectionForward
-                            if (skipBadgeText != null && activeForward != null) {
+                            if (skipBadgeText != null) {
                                 val tapRight = offset.x >= (surfaceWidthPx / 2f)
-                                if (tapRight == activeForward) {
+                                if (tapRight == skipDirectionForward) {
                                     triggerPhoneSkip(forward = tapRight, fromHudButton = false, tapOffset = offset)
                                     return@detectTapGestures
                                 }
@@ -1527,8 +1571,8 @@ fun MobileVideoPlayerDialog(
                 else formatDurationMs(targetMs)
             }
             YoutubeSkipEffectOverlay(
-                visible = skipBadgeText != null && skipDirectionForward != null,
-                isForward = skipDirectionForward == true,
+                visible = skipBadgeText != null,
+                isForward = skipDirectionForward,
                 badgeText = skipBadgeText.orEmpty(),
                 targetTimeText = mobileTargetTimeText,
                 triggerSeq = skipNoticeSeq,
@@ -1546,7 +1590,7 @@ fun MobileVideoPlayerDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.82f))
+                        .background(Color.Black.copy(alpha = 0.94f))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -1580,7 +1624,6 @@ fun MobileVideoPlayerDialog(
                             TvSeekManager.reset()
                             skipBadgeText = null
                             skipTargetPreviewMs = null
-                            skipDirectionForward = null
                             exoPlayer.seekTo(0L)
                             currentPosMs = 0L
                             exoPlayer.playWhenReady = true
@@ -1606,7 +1649,7 @@ fun MobileVideoPlayerDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.86f))
+                        .background(Color.Black.copy(alpha = 0.94f))
                         .padding(horizontal = 18.dp, vertical = 12.dp)
                 ) {
                     Row(

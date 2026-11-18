@@ -32,7 +32,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,6 +72,19 @@ fun YoutubeSkipEffectOverlay(
     // Strip static arrow glyphs from TvSeekManager ("+10s  »»»" -> "+10s") since animated wave chevrons render them
     val cleanLabel = remember(badgeText) {
         badgeText.replace("»", "").replace("«", "").trim()
+    }
+
+    // Cache last visible values so AnimatedVisibility's fadeOut exit stays on the EXACT same side with its text
+    var activeIsForward by remember { mutableStateOf(isForward) }
+    var activeLabel by remember { mutableStateOf(cleanLabel) }
+    var activeTargetTimeText by remember { mutableStateOf(targetTimeText) }
+    var activeTapOffset by remember { mutableStateOf(tapOffset) }
+
+    if (visible) {
+        activeIsForward = isForward
+        if (cleanLabel.isNotBlank()) activeLabel = cleanLabel
+        activeTargetTimeText = targetTimeText
+        activeTapOffset = tapOffset
     }
 
     val rippleProgress = remember { Animatable(0f) }
@@ -121,7 +136,7 @@ fun YoutubeSkipEffectOverlay(
             // Half-screen YouTube curved oval dome + clipped expanding radial ripple
             Box(
                 modifier = Modifier
-                    .align(if (isForward) Alignment.CenterEnd else Alignment.CenterStart)
+                    .align(if (activeIsForward) Alignment.CenterEnd else Alignment.CenterStart)
                     .fillMaxHeight()
                     .fillMaxWidth(panelWidthFraction),
                 contentAlignment = Alignment.Center
@@ -132,7 +147,7 @@ fun YoutubeSkipEffectOverlay(
 
                     // Signature curved inner arc (YouTube half-dome silhouette)
                     val domePath = Path().apply {
-                        if (isForward) {
+                        if (activeIsForward) {
                             moveTo(w, 0f)
                             lineTo(w * 0.24f, 0f)
                             quadraticTo(-w * 0.14f, h * 0.5f, w * 0.24f, h)
@@ -149,7 +164,7 @@ fun YoutubeSkipEffectOverlay(
 
                     // Soft gradient fill inside curved arc
                     val scrimBrush = Brush.horizontalGradient(
-                        colors = if (isForward) {
+                        colors = if (activeIsForward) {
                             listOf(
                                 Color.White.copy(alpha = 0.08f),
                                 Color.White.copy(alpha = 0.18f)
@@ -165,7 +180,7 @@ fun YoutubeSkipEffectOverlay(
 
                     // Subtle glowing arc rim for crisp separation over bright/dark video scenes
                     val arcBorderPath = Path().apply {
-                        if (isForward) {
+                        if (activeIsForward) {
                             moveTo(w * 0.24f, 0f)
                             quadraticTo(-w * 0.14f, h * 0.5f, w * 0.24f, h)
                         } else {
@@ -182,16 +197,17 @@ fun YoutubeSkipEffectOverlay(
                     // Circular expanding touch ripple clipped cleanly inside the curved dome
                     clipPath(path = domePath) {
                         val t = rippleProgress.value
-                        val origin = if (tapOffset != null) {
-                            val localX = if (isForward) {
+                        val origin = if (activeTapOffset != null) {
+                            val tap = activeTapOffset!!
+                            val localX = if (activeIsForward) {
                                 val panelStart = (w / panelWidthFraction) - w
-                                (tapOffset.x - panelStart).coerceIn(w * 0.12f, w * 0.88f)
+                                (tap.x - panelStart).coerceIn(w * 0.12f, w * 0.88f)
                             } else {
-                                tapOffset.x.coerceIn(w * 0.12f, w * 0.88f)
+                                tap.x.coerceIn(w * 0.12f, w * 0.88f)
                             }
-                            Offset(localX, tapOffset.y.coerceIn(h * 0.12f, h * 0.88f))
+                            Offset(localX, tap.y.coerceIn(h * 0.12f, h * 0.88f))
                         } else {
-                            Offset(if (isForward) w * 0.55f else w * 0.45f, h * 0.5f)
+                            Offset(if (activeIsForward) w * 0.55f else w * 0.45f, h * 0.5f)
                         }
 
                         val maxR = max(w, h) * 0.92f
@@ -235,7 +251,7 @@ fun YoutubeSkipEffectOverlay(
                     ) {
                         for (index in 0..2) {
                             // Forward lights up 0 -> 1 -> 2; Rewind lights up 2 -> 1 -> 0
-                            val orderedIdx = if (isForward) index else (2 - index)
+                            val orderedIdx = if (activeIsForward) index else (2 - index)
                             val distance = ((wavePhase - orderedIdx + 3f) % 3f)
                             val activeFactor = when {
                                 distance < 1f -> 1f - distance * 0.65f
@@ -244,7 +260,7 @@ fun YoutubeSkipEffectOverlay(
                             }.coerceIn(0.28f, 1f)
 
                             YoutubeSkipChevron(
-                                pointingRight = isForward,
+                                pointingRight = activeIsForward,
                                 alpha = activeFactor,
                                 scale = 0.92f + 0.16f * activeFactor,
                                 sizeDp = if (isTvLayout) 26 else 20
@@ -256,7 +272,7 @@ fun YoutubeSkipEffectOverlay(
 
                     // Bold Accumulated Delta Text (+10s, +20s, +30s...) with Elastic Pop
                     Text(
-                        text = cleanLabel,
+                        text = activeLabel,
                         style = (if (isTvLayout) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge).copy(
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.6.sp
@@ -269,7 +285,8 @@ fun YoutubeSkipEffectOverlay(
                     )
 
                     // Sleek Target Time Pill (e.g. "01:40 / 28:10")
-                    if (!targetTimeText.isNullOrBlank()) {
+                    val shownTime = activeTargetTimeText
+                    if (!shownTime.isNullOrBlank()) {
                         Spacer(Modifier.height(6.dp))
                         Box(
                             modifier = Modifier
@@ -278,7 +295,7 @@ fun YoutubeSkipEffectOverlay(
                                 .padding(horizontal = 12.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = targetTimeText,
+                                text = shownTime,
                                 style = (if (isTvLayout) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium).copy(
                                     fontWeight = FontWeight.SemiBold
                                 ),

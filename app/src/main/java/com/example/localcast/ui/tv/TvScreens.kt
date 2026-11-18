@@ -32,9 +32,12 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import com.example.R
 import com.example.localcast.ui.browser.GoogleBrowserScreen
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -165,6 +168,7 @@ import com.example.localcast.model.MediaItem
 import com.example.localcast.model.MediaType
 import com.example.localcast.network.LocalNetworkManager
 import com.example.localcast.remote.TvRemoteAction
+import com.example.localcast.ui.components.ResumeDeleteCardOverlay
 import com.example.localcast.ui.components.YoutubeSkipEffectOverlay
 import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.localcast.viewmodel.TvScreen
@@ -1093,6 +1097,7 @@ fun TvDashboardScreen(
     val music = mediaItems.filter { it.type == MediaType.AUDIO }
     val downloads by viewModel.tvDownloads.collectAsState()
     val continueWatching by viewModel.continueWatchingList.collectAsState()
+    val playbackHistory by viewModel.playbackHistory.collectAsState()
     val context = LocalContext.current
     val featuredVideo = videos.firstOrNull()
 
@@ -1320,7 +1325,7 @@ fun TvDashboardScreen(
                         )
                     }
                     Text(
-                        text = "Auto-saved where you left off • Click to resume",
+                        text = "Auto-saved • Click to resume • Hold to delete",
                         style = MaterialTheme.typography.bodySmall,
                         color = CyanAccent
                     )
@@ -1347,6 +1352,9 @@ fun TvDashboardScreen(
                                         onNavigate(TvScreen.WELCOME)
                                     }
                                 )
+                            },
+                            onDeleteResume = {
+                                viewModel.deleteContinueWatchingRecord(record)
                             }
                         )
                     }
@@ -1372,10 +1380,12 @@ fun TvDashboardScreen(
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                 ) {
                     itemsIndexed(videos, key = { _, video -> video.id }) { index, video ->
+                        val savedProgress = remember(video, playbackHistory) { viewModel.getSavedPlayback(video) }
                         TvVideoCard(
                             item = video,
                             onClick = { viewModel.playTvVideo(video) },
-                            playbackProgress = viewModel.getSavedPlayback(video)
+                            playbackProgress = savedProgress,
+                            onDeleteResume = { viewModel.clearPlaybackPosition(video) }
                         )
                     }
                 }
@@ -1511,6 +1521,7 @@ fun TvVideoLibraryScreen(
     onBack: () -> Unit
 ) {
     val items by viewModel.tvMediaList.collectAsState()
+    val playbackHistory by viewModel.playbackHistory.collectAsState()
     val tvConnected by viewModel.tvConnected.collectAsState()
     val overscan by viewModel.tvOverscanPadding.collectAsState()
     val videos = items.filter { it.type == MediaType.VIDEO }
@@ -1596,12 +1607,14 @@ fun TvVideoLibraryScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 itemsIndexed(videos, key = { _, video -> video.id }) { index, video ->
+                    val savedProgress = remember(video, playbackHistory) { viewModel.getSavedPlayback(video) }
                     TvVideoCard(
                         item = video,
                         onClick = { viewModel.playTvVideo(video) },
                         modifier = Modifier.fillMaxWidth(),
                         focusRequester = if (index == activeIndex) focusedVideoRequester else null,
-                        playbackProgress = viewModel.getSavedPlayback(video)
+                        playbackProgress = savedProgress,
+                        onDeleteResume = { viewModel.clearPlaybackPosition(video) }
                     )
                 }
             }
@@ -1999,7 +2012,8 @@ fun TvVideoPlayerScreen(
     var showControls by remember { mutableStateOf(true) }
     var seekNoticeText by remember { mutableStateOf<String?>(null) }
     var seekTargetPreviewMs by remember { mutableStateOf<Long?>(null) }
-    var seekDirectionForward by remember { mutableStateOf<Boolean?>(null) }
+    var seekDirectionForward by remember { mutableStateOf(true) }
+    var isSeekNoticeSkip by remember { mutableStateOf(false) }
     var seekNoticeSeq by remember { mutableIntStateOf(0) }
     var hudInteractionSeq by remember { mutableIntStateOf(0) }
     var isSeekBurstActive by remember { mutableStateOf(false) }
@@ -2015,7 +2029,7 @@ fun TvVideoPlayerScreen(
 
     LaunchedEffect(downloadNotice) {
         downloadNotice?.let { notice ->
-            seekDirectionForward = null
+            isSeekNoticeSkip = false
             seekTargetPreviewMs = null
             seekNoticeText = notice
             seekNoticeSeq++
@@ -2093,6 +2107,7 @@ fun TvVideoPlayerScreen(
         )
         currentPositionMs = res.targetPositionMs
         seekDirectionForward = forward
+        isSeekNoticeSkip = true
         seekTargetPreviewMs = res.targetPositionMs
         seekNoticeText = res.badgeText
         seekNoticeSeq++
@@ -2255,7 +2270,7 @@ fun TvVideoPlayerScreen(
                             exoPlayer.seekTo(targetPos)
                             currentPositionMs = targetPos
                             hasResumedInitially = true
-                            seekDirectionForward = null
+                            isSeekNoticeSkip = false
                             seekTargetPreviewMs = null
                             seekNoticeText = "▶ Resumed from ${savedProgress.formattedPosition}"
                             seekNoticeSeq++
@@ -2339,7 +2354,6 @@ fun TvVideoPlayerScreen(
             delay(2400L)
             seekNoticeText = null
             seekTargetPreviewMs = null
-            seekDirectionForward = null
         }
     }
 
@@ -2640,8 +2654,8 @@ fun TvVideoPlayerScreen(
             if (dSec > 0L) "$fmtTarget / $fmtDur" else fmtTarget
         }
         YoutubeSkipEffectOverlay(
-            visible = seekNoticeText != null && seekDirectionForward != null,
-            isForward = seekDirectionForward == true,
+            visible = seekNoticeText != null && isSeekNoticeSkip,
+            isForward = seekDirectionForward,
             badgeText = seekNoticeText.orEmpty(),
             targetTimeText = tvTargetTimeText,
             triggerSeq = seekNoticeSeq,
@@ -2650,7 +2664,7 @@ fun TvVideoPlayerScreen(
 
         // Status Pill Overlay (Resume / Restart / Download notices)
         AnimatedVisibility(
-            visible = seekNoticeText != null && seekDirectionForward == null,
+            visible = seekNoticeText != null && !isSeekNoticeSkip,
             enter = fadeIn() + scaleIn(initialScale = 0.85f),
             exit = fadeOut() + scaleOut(targetScale = 0.9f),
             modifier = Modifier
@@ -2720,7 +2734,7 @@ fun TvVideoPlayerScreen(
                         ) {
                             exoPlayer.seekTo(0L)
                             currentPositionMs = 0L
-                            seekDirectionForward = null
+                            isSeekNoticeSkip = false
                             seekTargetPreviewMs = null
                             seekNoticeText = "⏮ Playing from beginning"
                             seekNoticeSeq++
@@ -2733,7 +2747,7 @@ fun TvVideoPlayerScreen(
                             if (!isDownloaded && !isDownloading) {
                                 activeVideo?.let { v ->
                                     viewModel.downloadTvFile(v, streamUri)
-                                    seekDirectionForward = null
+                                    isSeekNoticeSkip = false
                                     seekTargetPreviewMs = null
                                     seekNoticeText = "⚡ Fast Download to TV Started"
                                     seekNoticeSeq++
@@ -4582,103 +4596,291 @@ fun TvDeviceRow(
     }
 }
 
+@kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TvVideoCard(
     item: MediaItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
-    playbackProgress: com.example.localcast.model.PlaybackProgress? = null
+    playbackProgress: com.example.localcast.model.PlaybackProgress? = null,
+    onDeleteResume: (() -> Unit)? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val scale by animateFloatAsState(if (isFocused) 1.07f else 1f, label = "videoScale")
 
     val hasSavedProgress = playbackProgress != null && playbackProgress.positionMs > 2000L && !playbackProgress.isCompleted
+    val canDeleteResume = hasSavedProgress && onDeleteResume != null
+    var showDeleteOverlay by remember(item.id, hasSavedProgress) { mutableStateOf(false) }
+    var suppressNextKeyUp by remember { mutableStateOf(false) }
+    val cardFocusRequester = focusRequester ?: remember { FocusRequester() }
 
-    var baseModifier = modifier
+    val baseModifier = modifier
         .width(230.dp)
         .graphicsLayer { scaleX = scale; scaleY = scale }
-    if (focusRequester != null) {
-        baseModifier = baseModifier.focusRequester(focusRequester)
-    }
+        .focusRequester(cardFocusRequester)
 
     Card(
         colors = CardDefaults.cardColors(containerColor = if (isFocused) TvCardFocused else TvCardUnfocused),
         shape = RoundedCornerShape(14.dp),
         modifier = baseModifier
-            .focusable(interactionSource = interactionSource)
-            .clickable(onClick = onClick)
+            .onPreviewKeyEvent { keyEvent ->
+                if (canDeleteResume && !showDeleteOverlay && (keyEvent.key == Key.DirectionCenter || keyEvent.key == Key.Enter)) {
+                    if (keyEvent.type == KeyEventType.KeyDown && (keyEvent.nativeKeyEvent.isLongPress || keyEvent.nativeKeyEvent.repeatCount >= 4)) {
+                        suppressNextKeyUp = true
+                        showDeleteOverlay = true
+                        true
+                    } else if (keyEvent.type == KeyEventType.KeyUp && suppressNextKeyUp) {
+                        suppressNextKeyUp = false
+                        true
+                    } else false
+                } else false
+            }
+            .focusable(enabled = !showDeleteOverlay, interactionSource = interactionSource)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                enabled = !showDeleteOverlay,
+                onClick = onClick,
+                onLongClick = if (canDeleteResume) {
+                    { showDeleteOverlay = true }
+                } else null
+            )
             .border(if (isFocused) 3.5.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(14.dp))
     ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(130.dp)
-                    .background(DarkSurfaceVariant)
-            ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF1E293B), Color(0xFF0F172A))
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .height(130.dp)
+                        .background(DarkSurfaceVariant)
                 ) {
-                    Icon(
-                        Icons.Default.Movie,
-                        contentDescription = null,
-                        tint = CyanAccent.copy(alpha = 0.35f),
-                        modifier = Modifier.size(38.dp)
-                    )
-                }
-                if (!item.thumbnailUri.isNullOrBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(item.thumbnailUri)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = item.name,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF1E293B), Color(0xFF0F172A))
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Movie,
+                            contentDescription = null,
+                            tint = CyanAccent.copy(alpha = 0.35f),
+                            modifier = Modifier.size(38.dp)
+                        )
+                    }
+                    if (!item.thumbnailUri.isNullOrBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(item.thumbnailUri)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = item.name,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
 
-                // If this video was played and stopped, show a bright "Resume" badge
-                if (hasSavedProgress) {
+                    // If this video was played and stopped, show a bright "Resume" badge
+                    if (hasSavedProgress) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(6.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(CyanAccent.copy(alpha = 0.95f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "▶ Resume ${playbackProgress!!.formattedPosition}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.Black
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    ) {
+                        Text(item.formattedDuration, style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    }
+
+                    // Bottom Watch Progress Bar on thumbnail
+                    if (hasSavedProgress) {
+                        LinearProgressIndicator(
+                            progress = { playbackProgress!!.progressFraction },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(4.dp),
+                            color = CyanAccent,
+                            trackColor = Color.Black.copy(alpha = 0.6f)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                        color = if (isFocused) CyanAccent else TextPrimary,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    if (hasSavedProgress) {
+                        Text(
+                            text = "Watched ${playbackProgress!!.formattedPosition} (${(playbackProgress.progressFraction * 100).toInt()}%)",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = CyanAccent
+                        )
+                    } else {
+                        Text("${item.resolution} • ${item.formattedSize}", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    }
+                }
+            }
+
+            if (canDeleteResume) {
+                ResumeDeleteCardOverlay(
+                    visible = showDeleteOverlay,
+                    onDelete = {
+                        showDeleteOverlay = false
+                        onDeleteResume?.invoke()
+                    },
+                    onCancel = {
+                        showDeleteOverlay = false
+                        try {
+                            cardFocusRequester.requestFocus()
+                        } catch (_: Exception) {}
+                    },
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+        }
+    }
+}
+
+@kotlin.OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun TvContinueWatchingCard(
+    record: com.example.localcast.model.PlaybackProgress,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onDeleteResume: (() -> Unit)? = null
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (isFocused) 1.07f else 1f, label = "cwScale")
+
+    var showDeleteOverlay by remember(record.videoKey) { mutableStateOf(false) }
+    var suppressNextKeyUp by remember { mutableStateOf(false) }
+    val cardFocusRequester = remember { FocusRequester() }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = if (isFocused) TvCardFocused else DarkSurfaceCard),
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier
+            .width(260.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .focusRequester(cardFocusRequester)
+            .onPreviewKeyEvent { keyEvent ->
+                if (onDeleteResume != null && !showDeleteOverlay && (keyEvent.key == Key.DirectionCenter || keyEvent.key == Key.Enter)) {
+                    if (keyEvent.type == KeyEventType.KeyDown && (keyEvent.nativeKeyEvent.isLongPress || keyEvent.nativeKeyEvent.repeatCount >= 4)) {
+                        suppressNextKeyUp = true
+                        showDeleteOverlay = true
+                        true
+                    } else if (keyEvent.type == KeyEventType.KeyUp && suppressNextKeyUp) {
+                        suppressNextKeyUp = false
+                        true
+                    } else false
+                } else false
+            }
+            .focusable(enabled = !showDeleteOverlay, interactionSource = interactionSource)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                enabled = !showDeleteOverlay,
+                onClick = onClick,
+                onLongClick = if (onDeleteResume != null) {
+                    { showDeleteOverlay = true }
+                } else null
+            )
+            .border(if (isFocused) 3.5.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(14.dp))
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(130.dp)
+                        .background(DarkSurfaceVariant)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF1E293B), Color(0xFF0F172A))
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Movie,
+                            contentDescription = null,
+                            tint = CyanAccent.copy(alpha = 0.35f),
+                            modifier = Modifier.size(38.dp)
+                        )
+                    }
+                    if (!record.thumbnailUri.isNullOrBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(record.thumbnailUri)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = record.videoName,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
+
+                    // Resume Badge
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(6.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(6.dp))
                             .background(CyanAccent.copy(alpha = 0.95f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
                     ) {
                         Text(
-                            text = "▶ Resume ${playbackProgress!!.formattedPosition}",
+                            text = "▶ Resume • ${record.formattedPosition}",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = Color.Black
                         )
                     }
-                }
 
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(8.dp)
-                        .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                ) {
-                    Text(item.formattedDuration, style = MaterialTheme.typography.labelSmall, color = Color.White)
-                }
+                    // Duration badge
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    ) {
+                        Text(record.formattedDuration, style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    }
 
-                // Bottom Watch Progress Bar on thumbnail
-                if (hasSavedProgress) {
+                    // Bottom Watch Progress Bar on thumbnail
                     LinearProgressIndicator(
-                        progress = { playbackProgress!!.progressFraction },
+                        progress = { record.progressFraction },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
@@ -4687,146 +4889,47 @@ fun TvVideoCard(
                         trackColor = Color.Black.copy(alpha = 0.6f)
                     )
                 }
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = record.videoName,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                        color = if (isFocused) CyanAccent else TextPrimary,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Watched ${record.formattedPosition}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = CyanAccent
+                        )
+                        Text(
+                            text = "${(record.progressFraction * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted
+                        )
+                    }
+                }
             }
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(
-                    text = item.name,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                    color = if (isFocused) CyanAccent else TextPrimary,
-                    maxLines = 1
+
+            if (onDeleteResume != null) {
+                ResumeDeleteCardOverlay(
+                    visible = showDeleteOverlay,
+                    onDelete = {
+                        showDeleteOverlay = false
+                        onDeleteResume()
+                    },
+                    onCancel = {
+                        showDeleteOverlay = false
+                        try {
+                            cardFocusRequester.requestFocus()
+                        } catch (_: Exception) {}
+                    },
+                    modifier = Modifier.matchParentSize()
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                if (hasSavedProgress) {
-                    Text(
-                        text = "Watched ${playbackProgress!!.formattedPosition} (${(playbackProgress.progressFraction * 100).toInt()}%)",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = CyanAccent
-                    )
-                } else {
-                    Text("${item.resolution} • ${item.formattedSize}", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun TvContinueWatchingCard(
-    record: com.example.localcast.model.PlaybackProgress,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (isFocused) 1.07f else 1f, label = "cwScale")
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = if (isFocused) TvCardFocused else DarkSurfaceCard),
-        shape = RoundedCornerShape(14.dp),
-        modifier = modifier
-            .width(260.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .focusable(interactionSource = interactionSource)
-            .clickable(onClick = onClick)
-            .border(if (isFocused) 3.5.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(14.dp))
-    ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(130.dp)
-                    .background(DarkSurfaceVariant)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF1E293B), Color(0xFF0F172A))
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Default.Movie,
-                        contentDescription = null,
-                        tint = CyanAccent.copy(alpha = 0.35f),
-                        modifier = Modifier.size(38.dp)
-                    )
-                }
-                if (!record.thumbnailUri.isNullOrBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(record.thumbnailUri)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = record.videoName,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                }
-
-                // Resume Badge
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(CyanAccent.copy(alpha = 0.95f))
-                        .padding(horizontal = 7.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = "▶ Resume • ${record.formattedPosition}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = Color.Black
-                    )
-                }
-
-                // Duration badge
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(8.dp)
-                        .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                ) {
-                    Text(record.formattedDuration, style = MaterialTheme.typography.labelSmall, color = Color.White)
-                }
-
-                // Bottom Watch Progress Bar on thumbnail
-                LinearProgressIndicator(
-                    progress = { record.progressFraction },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(4.dp),
-                    color = CyanAccent,
-                    trackColor = Color.Black.copy(alpha = 0.6f)
-                )
-            }
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(
-                    text = record.videoName,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                    color = if (isFocused) CyanAccent else TextPrimary,
-                    maxLines = 1
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Watched ${record.formattedPosition}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = CyanAccent
-                    )
-                    Text(
-                        text = "${(record.progressFraction * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted
-                    )
-                }
             }
         }
     }

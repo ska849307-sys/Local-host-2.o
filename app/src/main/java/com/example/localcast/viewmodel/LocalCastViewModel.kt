@@ -536,6 +536,15 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     fun clearPlaybackPosition(item: MediaItem) {
         val key = getVideoResumeKey(item)
         val updatedMap = _playbackHistory.value.toMutableMap()
+        val keysToRemove = updatedMap.entries
+            .filter { (_, rec) ->
+                rec.videoKey == key ||
+                    rec.videoId == item.id ||
+                    (rec.videoName == item.name && rec.sizeBytes == item.sizeBytes)
+            }
+            .map { it.key }
+            .toSet()
+        keysToRemove.forEach { updatedMap.remove(it) }
         updatedMap.remove(key)
         updatedMap.remove(item.id)
         _playbackHistory.value = updatedMap
@@ -546,6 +555,43 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             try {
                 db.deletePlaybackProgress(key)
+                if (item.id.isNotBlank() && item.id != key) {
+                    db.deletePlaybackProgress(item.id)
+                }
+                keysToRemove.forEach { k ->
+                    if (k != key && k != item.id) db.deletePlaybackProgress(k)
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun deleteContinueWatchingRecord(record: PlaybackProgress) {
+        val updatedMap = _playbackHistory.value.toMutableMap()
+        val keysToRemove = updatedMap.entries
+            .filter { (_, rec) ->
+                rec.videoKey == record.videoKey ||
+                    (record.videoId.isNotEmpty() && rec.videoId == record.videoId) ||
+                    (rec.videoName == record.videoName && rec.sizeBytes == record.sizeBytes)
+            }
+            .map { it.key }
+            .toSet()
+        keysToRemove.forEach { updatedMap.remove(it) }
+        updatedMap.remove(record.videoKey)
+        if (record.videoId.isNotEmpty()) updatedMap.remove(record.videoId)
+        _playbackHistory.value = updatedMap
+        _continueWatchingList.value = updatedMap.values
+            .filter { !it.isCompleted && it.positionMs > 1000L }
+            .sortedByDescending { it.lastPlayedTimestamp }
+
+        viewModelScope.launch {
+            try {
+                db.deletePlaybackProgress(record.videoKey)
+                if (record.videoId.isNotEmpty() && record.videoId != record.videoKey) {
+                    db.deletePlaybackProgress(record.videoId)
+                }
+                keysToRemove.forEach { k ->
+                    if (k != record.videoKey && k != record.videoId) db.deletePlaybackProgress(k)
+                }
             } catch (_: Exception) {}
         }
     }
