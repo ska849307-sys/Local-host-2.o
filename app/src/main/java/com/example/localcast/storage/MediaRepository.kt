@@ -99,7 +99,14 @@ class MediaRepository(private val context: Context) {
 
                         val name = (if (nameCol >= 0) cursor.getString(nameCol) else null) ?: "Video $id"
                         val dur = if (durCol >= 0) cursor.getLong(durCol) else 0L
-                        val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+                        var size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+                        if (size <= 0L) {
+                            try {
+                                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                                    if (pfd.statSize > 0L) size = pfd.statSize
+                                }
+                            } catch (_: Exception) {}
+                        }
                         val mime = (if (mimeCol >= 0) cursor.getString(mimeCol) else null) ?: "video/mp4"
 
                         list.add(

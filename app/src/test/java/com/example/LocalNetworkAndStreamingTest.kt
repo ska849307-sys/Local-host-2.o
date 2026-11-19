@@ -79,4 +79,28 @@ class LocalNetworkAndStreamingTest {
         assertEquals(TvRemoteAction.INPUT_TEXT, cmd.action)
         assertEquals("Jailer 2 Hindi", cmd.text)
     }
+
+    @Test
+    fun playerFactoryHelper_classifiesFallbackAndNetworkErrorsAccurately() {
+        val containerCode = androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+        val containerCause = RuntimeException("None of the available extractors could read the stream.")
+        assertTrue(com.example.localcast.util.PlayerFactoryHelper.shouldTryNativeMediaPlayerFallback(containerCode, containerCause))
+        assertFalse(com.example.localcast.util.PlayerFactoryHelper.isNetworkOrIoError(containerCode, containerCause))
+        val containerMsg = com.example.localcast.util.PlayerFactoryHelper.formatPlaybackError(
+            errorCode = containerCode,
+            cause = containerCause
+        )
+        assertTrue(containerMsg.contains("Unsupported video container format", ignoreCase = true))
+
+        val timeoutCode = androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        val timeoutCause = java.net.SocketTimeoutException("Read timed out")
+        assertTrue(com.example.localcast.util.PlayerFactoryHelper.isNetworkOrIoError(timeoutCode, timeoutCause))
+        assertFalse(com.example.localcast.util.PlayerFactoryHelper.shouldTryNativeMediaPlayerFallback(timeoutCode, timeoutCause))
+        val timeoutMsg = com.example.localcast.util.PlayerFactoryHelper.formatPlaybackError(
+            errorCode = timeoutCode,
+            cause = timeoutCause
+        )
+        assertTrue(timeoutMsg.contains("Connection to phone interrupted", ignoreCase = true))
+    }
 }
+

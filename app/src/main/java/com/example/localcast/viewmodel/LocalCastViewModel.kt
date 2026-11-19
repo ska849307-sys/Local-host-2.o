@@ -25,6 +25,7 @@ import com.example.localcast.model.WifiState
 import com.example.localcast.model.getVideoResumeKey
 import com.example.localcast.network.DiscoveredServer
 import com.example.localcast.network.LocalCastClient
+import com.example.localcast.network.LocalCastHostForegroundService
 import com.example.localcast.network.LocalNanoHttpServer
 import com.example.localcast.network.LocalNetworkManager
 import com.example.localcast.remote.LocalCastTvAccessibilityService
@@ -333,6 +334,9 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     init {
         LocalCastTvBackgroundService.onCommandListener = { cmd ->
             onTvRemoteCommand(cmd)
+        }
+        LocalCastHostForegroundService.onEnsureServerAlive = {
+            ensureHostServerAlive()
         }
 
         // Load saved playback history from local SQLite database
@@ -683,6 +687,14 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
                 newServer.onIncomingPairRequest = { req ->
                     _incomingPairRequest.value = req
                 }
+                newServer.onEnsureCatalogLoaded = {
+                    val cached = repository.mediaItems.value
+                    if (cached.isNotEmpty()) {
+                        newServer.updateAuthorizedItems(cached)
+                    } else {
+                        refreshMediaFiles()
+                    }
+                }
                 val started = newServer.startSafe()
                 if (started) {
                     server = newServer
@@ -695,6 +707,9 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
                         authorizedFileCount = repository.mediaItems.value.size,
                         lastError = null
                     )
+                    if (_appMode.value == AppMode.PHONE_SENDER) {
+                        LocalCastHostForegroundService.start(getApplication())
+                    }
                 } else {
                     _serverInfo.value = _serverInfo.value.copy(
                         status = ServerStatus.ERROR,
@@ -712,6 +727,9 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
                     pinCode = srv.pairingPin,
                     authorizedFileCount = repository.mediaItems.value.size
                 )
+                if (srv.isRunning && _appMode.value == AppMode.PHONE_SENDER) {
+                    LocalCastHostForegroundService.start(getApplication())
+                }
             }
         } catch (e: Exception) {
             _serverInfo.value = _serverInfo.value.copy(
@@ -722,9 +740,24 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun ensureHostServerAlive() {
+        try {
+            val srv = server
+            if (srv == null || !srv.isRunning) {
+                startSharing()
+            } else {
+                val items = repository.mediaItems.value
+                if (items.isNotEmpty()) {
+                    srv.updateAuthorizedItems(items)
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
     fun stopSharing() {
         server?.stopSafe()
         server = null
+        LocalCastHostForegroundService.stop(getApplication())
         _serverInfo.value = _serverInfo.value.copy(status = ServerStatus.OFFLINE)
     }
 
@@ -907,6 +940,88 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
             .apply()
     }
 
+    suspend fun sendTvKeepAlive(): Boolean {
+        val host = _tvHost.value.trim()
+        val port = _tvPort.value
+        val token = _tvSessionToken.value.trim()
+        if (host.isBlank() || host == "127.0.0.1") return true
+        return client.sendKeepAlive(host, port, token)
+    }
+
+    /**
+     * Silently heals a dropped phone connection during long TV movie playback:
+     * 1. Checks if the current phone IP responds to ping.
+     * 2. If not (e.g., hotspot/Wi-Fi IP changed), probes local subnet to re-discover the phone.
+     * 3. Silently re-handshakes via trusted /api/v1/pair-request (zero popup on phone) if token needs renewal.
+     */
+    suspend fun tryAutoReconnectPhone(): Boolean = withContext(Dispatchers.IO) {
+        val currentHost = _tvHost.value.trim()
+        val currentPort = _tvPort.value.takeIf { it > 0 } ?: 8080
+        val currentToken = _tvSessionToken.value.trim()
+
+        if (currentHost.isBlank() || currentHost == "127.0.0.1") {
+            ensureHostServerAlive()
+            return@withContext true
+        }
+
+        // 1. Check current host first
+        var activeHost = currentHost
+        var activePort = currentPort
+        var reachable = client.sendKeepAlive(activeHost, activePort, currentToken)
+
+        // 2. If unreachable, try discovering phone on LAN/Hotspot (handles DHCP/IP change)
+        if (!reachable) {
+            try {
+                val phones = client.discoverLocalPhones(currentPort)
+                val matched = phones.firstOrNull { it.ip == currentHost }
+                    ?: phones.firstOrNull { it.name.equals(_tvConnectedDeviceName.value, ignoreCase = true) }
+                    ?: phones.firstOrNull()
+                if (matched != null) {
+                    activeHost = matched.ip
+                    activePort = matched.port
+                    reachable = true
+                }
+            } catch (_: Exception) {}
+        }
+
+        if (!reachable) return@withContext false
+
+        // 3. Verify media access with current token; if rejected (e.g., server restarted in background), silently re-auth trusted TV
+        var activeToken = currentToken
+        val mediaCheck = client.fetchMedia(activeHost, activePort, activeToken)
+        if (mediaCheck.isFailure) {
+            try {
+                val tvName = "Android TV (${Build.MODEL})"
+                val reqResult = client.sendPairRequest(activeHost, activePort, tvName)
+                if (reqResult.success && reqResult.requestId.isNotBlank()) {
+                    val status = client.checkPairStatus(activeHost, activePort, reqResult.requestId)
+                    if (status.status == "APPROVED" && status.token.isNotBlank()) {
+                        activeToken = status.token
+                    }
+                }
+            } catch (_: Exception) {}
+        } else {
+            mediaCheck.getOrNull()?.let { freshList ->
+                if (freshList.isNotEmpty()) {
+                    _tvMediaList.value = freshList
+                }
+            }
+        }
+
+        if (activeHost != _tvHost.value || activePort != _tvPort.value || activeToken != _tvSessionToken.value) {
+            _tvHost.value = activeHost
+            _tvPort.value = activePort
+            _tvSessionToken.value = activeToken
+            _tvConnected.value = true
+            prefs.edit()
+                .putString(KEY_TV_HOST, activeHost)
+                .putInt(KEY_TV_PORT, activePort)
+                .putString(KEY_TV_TOKEN, activeToken)
+                .apply()
+        }
+        true
+    }
+
     fun fetchTvMedia() {
         viewModelScope.launch {
             val host = _tvHost.value
@@ -922,6 +1037,13 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
             }.onFailure {
                 if (host == "127.0.0.1" || host == _serverInfo.value.ipAddress) {
                     _tvMediaList.value = repository.mediaItems.value
+                } else {
+                    // Attempt silent reconnect once if token/IP changed on phone
+                    val recovered = tryAutoReconnectPhone()
+                    if (recovered) {
+                        client.fetchMedia(_tvHost.value, _tvPort.value, _tvSessionToken.value)
+                            .onSuccess { fresh -> _tvMediaList.value = fresh }
+                    }
                 }
             }
         }
@@ -1312,6 +1434,8 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         super.onCleared()
+        LocalCastHostForegroundService.onEnsureServerAlive = null
+        LocalCastHostForegroundService.stop(getApplication())
         server?.stopSafe()
         try {
             localTvRemoteServer?.stop()

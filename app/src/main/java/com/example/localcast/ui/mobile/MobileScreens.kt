@@ -163,10 +163,13 @@ import com.example.localcast.model.MediaItem
 import com.example.localcast.model.MediaType
 import com.example.localcast.model.ServerStatus
 import com.example.localcast.model.TransferStatus
+import com.example.localcast.ui.components.NativeFallbackVideoSurface
+import com.example.localcast.ui.components.NativePlayerHandle
 import com.example.localcast.ui.components.QrCodeView
 import com.example.localcast.ui.components.ResumeDeleteCardOverlay
 import com.example.localcast.ui.components.YoutubeSkipEffectOverlay
 import com.example.localcast.ui.tv.TvSeekManager
+import com.example.localcast.util.PlayerFactoryHelper
 import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.localcast.viewmodel.MobileScreen
 import com.example.ui.theme.AmberPending
@@ -1219,22 +1222,29 @@ fun MobileVideoPlayerDialog(
     val serverInfo by viewModel.serverInfo.collectAsState()
     val savedProgress = remember(video) { viewModel.getSavedPlayback(video) }
 
-    val primaryUri = remember(video, serverInfo) {
-        val raw = video.contentUri.orEmpty()
-        if (raw.startsWith("content://") || raw.startsWith("file://") || raw.startsWith("http://") || raw.startsWith("https://")) {
-            raw
+    val resolvedLocalUri = remember(video.id, video.contentUri, video.name) {
+        PlayerFactoryHelper.resolveFreshLocalUri(context, video.contentUri, video.name).orEmpty()
+    }
+
+    val primaryUri = remember(video.id, resolvedLocalUri, serverInfo.port, serverInfo.pinCode) {
+        if (resolvedLocalUri.startsWith("content://") || resolvedLocalUri.startsWith("file://") ||
+            resolvedLocalUri.startsWith("http://") || resolvedLocalUri.startsWith("https://")
+        ) {
+            resolvedLocalUri
         } else {
-            "http://127.0.0.1:${serverInfo.port}/api/v1/stream/${Uri.encode(video.id)}?token=${serverInfo.pinCode}"
+            "http://127.0.0.1:${serverInfo.port}/api/v1/stream/${Uri.encode(video.id)}?token=${Uri.encode(serverInfo.pinCode)}"
         }
     }
 
-    val fallbackUri = remember(video, serverInfo, primaryUri) {
-        val localHttp = "http://127.0.0.1:${serverInfo.port}/api/v1/stream/${Uri.encode(video.id)}?token=${serverInfo.pinCode}"
-        if (primaryUri != localHttp) localHttp else video.contentUri.orEmpty()
+    val fallbackUri = remember(video.id, resolvedLocalUri, serverInfo.port, serverInfo.pinCode, primaryUri) {
+        val localHttp = "http://127.0.0.1:${serverInfo.port}/api/v1/stream/${Uri.encode(video.id)}?token=${Uri.encode(serverInfo.pinCode)}"
+        if (primaryUri != localHttp) localHttp else resolvedLocalUri
     }
 
     var attemptIndex by remember(video.id) { mutableIntStateOf(0) }
     var retryNonce by remember(video.id) { mutableIntStateOf(0) }
+    var useNativeFallback by remember(video.id) { mutableStateOf(false) }
+    val nativeHandle = remember(video.id) { NativePlayerHandle() }
     val activeUri = remember(primaryUri, fallbackUri, attemptIndex) {
         if (attemptIndex == 0) primaryUri else fallbackUri.ifBlank { primaryUri }
     }
@@ -1261,52 +1271,52 @@ fun MobileVideoPlayerDialog(
     val coroutineScope = rememberCoroutineScope()
 
     val exoPlayer = remember(video.id) {
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-            .build()
+        PlayerFactoryHelper.createExoPlayer(context, preferHindiAudio = true)
+    }
 
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                15_000, // minBufferMs
-                60_000, // maxBufferMs (keeps 60s ahead in RAM for instant forward skips)
-                150,    // bufferForPlaybackMs (fast start)
-                200     // bufferForPlaybackAfterRebufferMs (zero-stutter seek resume)
-            )
-            .setBackBuffer(30_000, true) // Retain 30s back-buffer from keyframe for instant backward skips
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
+    fun getActivePositionMs(): Long {
+        return if (useNativeFallback) nativeHandle.currentPosition else exoPlayer.currentPosition.coerceAtLeast(0L)
+    }
 
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
-            .setAllowCrossProtocolRedirects(true)
+    fun getActiveDurationMs(): Long {
+        val d = if (useNativeFallback) nativeHandle.duration else exoPlayer.duration
+        return if (d != C.TIME_UNSET && d > 0L) d else durationMs
+    }
 
-        val extractorsFactory = DefaultExtractorsFactory()
-            .setConstantBitrateSeekingEnabled(true)
+    fun seekActivePlayer(targetMs: Long) {
+        if (useNativeFallback) {
+            nativeHandle.seekTo(targetMs)
+        } else {
+            exoPlayer.seekTo(targetMs)
+        }
+    }
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(context, extractorsFactory)
-            .setDataSourceFactory(DefaultDataSource.Factory(context, httpFactory))
-
-        ExoPlayer.Builder(context)
-            .setLoadControl(loadControl)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .setAudioAttributes(audioAttributes, true)
-            .build()
-            .apply {
-                playWhenReady = true
-                setWakeMode(C.WAKE_MODE_NETWORK)
-                setSeekParameters(SeekParameters.CLOSEST_SYNC)
+    fun toggleActivePlayPause() {
+        if (useNativeFallback) {
+            if (nativeHandle.isPlaying) {
+                nativeHandle.pause()
+                isPlaying = false
+            } else {
+                nativeHandle.play()
+                isPlaying = true
             }
+        } else {
+            if (exoPlayer.isPlaying) {
+                exoPlayer.pause()
+                isPlaying = false
+            } else {
+                exoPlayer.play()
+                isPlaying = true
+            }
+        }
     }
 
     fun triggerPhoneSkip(forward: Boolean, fromHudButton: Boolean = false, tapOffset: Offset? = null) {
-        val rawDur = exoPlayer.duration
-        val effectiveDur = if (rawDur != C.TIME_UNSET && rawDur > 0L) rawDur else durationMs
+        val effectiveDur = getActiveDurationMs()
         val res = TvSeekManager.calculateSeek(
             forward = forward,
             isUiVisible = false, // Always accumulate +10s -> +20s -> +30s -> +40s... smoothly
-            currentPos = exoPlayer.currentPosition,
+            currentPos = getActivePositionMs(),
             duration = effectiveDur
         )
         currentPosMs = res.targetPositionMs
@@ -1325,7 +1335,7 @@ fun MobileVideoPlayerDialog(
         pendingSeekJob?.cancel()
         if (now - seekTimingRef[0] >= 95L) {
             seekTimingRef[0] = now
-            exoPlayer.seekTo(res.targetPositionMs)
+            seekActivePlayer(res.targetPositionMs)
             pendingSeekJob = coroutineScope.launch {
                 delay(180L)
                 isSeekBurstActive = false
@@ -1334,7 +1344,7 @@ fun MobileVideoPlayerDialog(
             pendingSeekJob = coroutineScope.launch {
                 delay(75L)
                 seekTimingRef[0] = System.currentTimeMillis()
-                exoPlayer.seekTo(res.targetPositionMs)
+                seekActivePlayer(res.targetPositionMs)
                 delay(150L)
                 isSeekBurstActive = false
             }
@@ -1342,28 +1352,44 @@ fun MobileVideoPlayerDialog(
     }
 
     // Pause cleanly if app moves to background
-    DisposableEffect(lifecycleOwner, exoPlayer) {
+    DisposableEffect(lifecycleOwner, exoPlayer, useNativeFallback) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && exoPlayer.isPlaying) {
-                exoPlayer.pause()
-                isPlaying = false
+            if (event == Lifecycle.Event.ON_STOP) {
+                if (useNativeFallback && nativeHandle.isPlaying) {
+                    nativeHandle.pause()
+                    isPlaying = false
+                } else if (!useNativeFallback && exoPlayer.isPlaying) {
+                    exoPlayer.pause()
+                    isPlaying = false
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    DisposableEffect(activeUri, retryNonce) {
+    DisposableEffect(activeUri, retryNonce, useNativeFallback) {
+        if (useNativeFallback) {
+            exoPlayer.stop()
+            return@DisposableEffect onDispose {}
+        }
+
         playerError = null
         isBuffering = true
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 if (attemptIndex == 0 && fallbackUri.isNotBlank() && fallbackUri != activeUri) {
                     attemptIndex = 1
+                } else if (PlayerFactoryHelper.shouldTryNativeMediaPlayerFallback(error) && primaryUri.isNotBlank()) {
+                    // Automatically switch to Android OEM MediaPlayer (plays non-standard MP4/MKV/AVI/TS containers)
+                    exoPlayer.stop()
+                    playerError = null
+                    isBuffering = true
+                    useNativeFallback = true
                 } else {
                     isBuffering = false
                     isPlaying = false
-                    playerError = error.localizedMessage ?: "Unable to open this video file."
+                    playerError = PlayerFactoryHelper.formatPlaybackError(error)
                 }
             }
 
@@ -1422,6 +1448,11 @@ fun MobileVideoPlayerDialog(
     // Release player once when dialog closes
     DisposableEffect(video.id) {
         onDispose {
+            val pos = getActivePositionMs()
+            val dur = getActiveDurationMs()
+            if (pos > 1000L) {
+                viewModel.savePlaybackPosition(video, pos, dur)
+            }
             exoPlayer.release()
         }
     }
@@ -1444,13 +1475,13 @@ fun MobileVideoPlayerDialog(
     }
 
     // Update position & auto-save periodically (paused during active seek burst so slider never snaps back)
-    LaunchedEffect(isPlaying) {
+    LaunchedEffect(isPlaying, useNativeFallback) {
         var ticks = 0
         while (true) {
             if (!isSeekBurstActive) {
-                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                val rawDur = exoPlayer.duration
-                if (rawDur != C.TIME_UNSET && rawDur > 0L) {
+                val pos = getActivePositionMs()
+                val rawDur = getActiveDurationMs()
+                if (rawDur > 0L) {
                     durationMs = rawDur
                 }
                 currentPosMs = pos
@@ -1468,7 +1499,7 @@ fun MobileVideoPlayerDialog(
 
     Dialog(
         onDismissRequest = {
-            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val pos = getActivePositionMs()
             if (pos > 1000L) viewModel.savePlaybackPosition(video, pos, durationMs)
             onDismiss()
         },
@@ -1502,24 +1533,51 @@ fun MobileVideoPlayerDialog(
                     )
                 }
         ) {
-            // Full-bleed Video Surface using TextureView inside Compose Dialog (zero resize flicker when UI hides/shows)
-            AndroidView(
-                factory = { ctx ->
-                    val view = LayoutInflater.from(ctx).inflate(R.layout.localcast_texture_player_view, null, false) as PlayerView
-                    view.apply {
-                        player = exoPlayer
-                        useController = false
-                        isFocusable = false
-                        isFocusableInTouchMode = false
-                        keepScreenOn = true
-                        setKeepContentOnPlayerReset(true)
-                    }
-                },
-                update = { pv ->
-                    if (pv.player !== exoPlayer) pv.player = exoPlayer
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+            if (useNativeFallback) {
+                val nativeResumeMs = if (!hasResumedInitially && savedProgress != null && savedProgress.positionMs > 2000L && !savedProgress.isCompleted) {
+                    savedProgress.positionMs
+                } else {
+                    currentPosMs
+                }
+                NativeFallbackVideoSurface(
+                    uri = primaryUri,
+                    startPositionMs = nativeResumeMs,
+                    keepScreenOn = true,
+                    resizeModeIndex = 0,
+                    handle = nativeHandle,
+                    onPrepared = { dur ->
+                        if (dur > 0L) durationMs = dur
+                        hasResumedInitially = true
+                        playerError = null
+                    },
+                    onPlayingChanged = { playing -> isPlaying = playing },
+                    onBufferingChanged = { buf -> isBuffering = buf && !isSeekBurstActive },
+                    onCompleted = { isPlaying = false },
+                    onError = { nativeErr ->
+                        playerError = "$nativeErr. This file uses an unsupported codec — try External Player (MX / VLC)."
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                // Full-bleed Video Surface using TextureView inside Compose Dialog (zero resize flicker when UI hides/shows)
+                AndroidView(
+                    factory = { ctx ->
+                        val view = LayoutInflater.from(ctx).inflate(R.layout.localcast_texture_player_view, null, false) as PlayerView
+                        view.apply {
+                            player = exoPlayer
+                            useController = false
+                            isFocusable = false
+                            isFocusableInTouchMode = false
+                            keepScreenOn = true
+                            setKeepContentOnPlayerReset(true)
+                        }
+                    },
+                    update = { pv ->
+                        if (pv.player !== exoPlayer) pv.player = exoPlayer
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             if (isBuffering && playerError == null) {
                 CircularProgressIndicator(
@@ -1550,16 +1608,34 @@ fun MobileVideoPlayerDialog(
                             textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.bodySmall
                         )
-                        Button(
-                            onClick = {
-                                attemptIndex = 0
-                                retryNonce++
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Retry Video")
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    useNativeFallback = false
+                                    attemptIndex = 0
+                                    retryNonce++
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Retry Video")
+                            }
+                            if (primaryUri.startsWith("content://") || primaryUri.startsWith("http://")) {
+                                OutlinedButton(
+                                    onClick = {
+                                        try {
+                                            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                                setDataAndType(Uri.parse(primaryUri), video.mimeType.ifBlank { "video/*" })
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            context.startActivity(Intent.createChooser(viewIntent, "Play video with"))
+                                        } catch (_: Exception) {}
+                                    }
+                                ) {
+                                    Text("External Player", color = CyanAccent, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                         }
                     }
                 }
@@ -1597,7 +1673,7 @@ fun MobileVideoPlayerDialog(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         IconButton(onClick = {
-                            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                            val pos = getActivePositionMs()
                             if (pos > 1000L) viewModel.savePlaybackPosition(video, pos, durationMs)
                             onDismiss()
                         }) {
@@ -1612,7 +1688,7 @@ fun MobileVideoPlayerDialog(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Auto-saved playback progress",
+                                text = if (useNativeFallback) "Auto-saved • System Compatibility Engine" else "Auto-saved playback progress",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = CyanAccent
                             )
@@ -1624,10 +1700,15 @@ fun MobileVideoPlayerDialog(
                             TvSeekManager.reset()
                             skipBadgeText = null
                             skipTargetPreviewMs = null
-                            exoPlayer.seekTo(0L)
+                            seekActivePlayer(0L)
                             currentPosMs = 0L
-                            exoPlayer.playWhenReady = true
-                            exoPlayer.play()
+                            if (useNativeFallback) {
+                                nativeHandle.play()
+                            } else {
+                                exoPlayer.playWhenReady = true
+                                exoPlayer.play()
+                            }
+                            isPlaying = true
                             hudInteractionSeq++
                             viewModel.savePlaybackPosition(video, 0L, durationMs)
                         },
@@ -1670,14 +1751,14 @@ fun MobileVideoPlayerDialog(
                             pendingSeekJob?.cancel()
                             pendingSeekJob = coroutineScope.launch {
                                 delay(65L)
-                                exoPlayer.seekTo(target)
+                                seekActivePlayer(target)
                                 delay(140L)
                                 isSeekBurstActive = false
                             }
                         },
                         onValueChangeFinished = {
                             pendingSeekJob?.cancel()
-                            exoPlayer.seekTo(currentPosMs)
+                            seekActivePlayer(currentPosMs)
                             pendingSeekJob = coroutineScope.launch {
                                 delay(140L)
                                 isSeekBurstActive = false
@@ -1703,13 +1784,7 @@ fun MobileVideoPlayerDialog(
                         IconButton(
                             onClick = {
                                 hudInteractionSeq++
-                                if (exoPlayer.isPlaying) {
-                                    exoPlayer.pause()
-                                    isPlaying = false
-                                } else {
-                                    exoPlayer.play()
-                                    isPlaying = true
-                                }
+                                toggleActivePlayPause()
                             },
                             modifier = Modifier.testTag("player_play_pause_button")
                         ) {

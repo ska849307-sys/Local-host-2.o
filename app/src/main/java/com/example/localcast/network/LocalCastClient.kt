@@ -156,6 +156,25 @@ class LocalCastClient(private val context: Context) {
         }
     }
 
+    suspend fun sendKeepAlive(host: String, port: Int, token: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val url = if (token.isNotBlank()) {
+                "http://$host:$port/api/v1/keepalive?token=${Uri.encode(token)}"
+            } else {
+                "http://$host:$port/api/v1/diagnostics/ping"
+            }
+            val request = Request.Builder()
+                .url(url)
+                .header("Connection", "close")
+                .build()
+            client.newCall(request).execute().use { response ->
+                response.isSuccessful
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     suspend fun pairWithPin(
         host: String,
         port: Int,
@@ -277,12 +296,15 @@ class LocalCastClient(private val context: Context) {
                         val id = obj.optString("id", java.util.UUID.randomUUID().toString())
                         val typeStr = obj.optString("type", "VIDEO")
                         val type = try { MediaType.valueOf(typeStr) } catch (_: Exception) { MediaType.VIDEO }
+                        val encodedId = Uri.encode(id)
+                        val encodedToken = Uri.encode(token)
                         val rawThumb = obj.optString("thumbnailUri", "")
                         val fullThumbnailUri = when {
                             rawThumb.startsWith("http://") || rawThumb.startsWith("https://") -> rawThumb
-                            rawThumb.startsWith("/") -> "http://$host:$port$rawThumb?token=$token"
-                            rawThumb.isNotEmpty() && !rawThumb.startsWith("content://") -> "http://$host:$port/$rawThumb?token=$token"
-                            else -> "http://$host:$port/api/v1/thumbnail/$id?token=$token"
+                            rawThumb.startsWith("/api/v1/thumbnail/") -> "http://$host:$port/api/v1/thumbnail/$encodedId?token=$encodedToken"
+                            rawThumb.startsWith("/") -> "http://$host:$port$rawThumb?token=$encodedToken"
+                            rawThumb.isNotEmpty() && !rawThumb.startsWith("content://") -> "http://$host:$port/$rawThumb?token=$encodedToken"
+                            else -> "http://$host:$port/api/v1/thumbnail/$encodedId?token=$encodedToken"
                         }
                         items.add(
                             MediaItem(
@@ -295,7 +317,7 @@ class LocalCastClient(private val context: Context) {
                                 mimeType = obj.optString("mimeType", "video/mp4"),
                                 folderName = obj.optString("folderName", "Shared"),
                                 thumbnailUri = fullThumbnailUri,
-                                contentUri = "http://$host:$port/api/v1/stream/$id?token=$token",
+                                contentUri = "http://$host:$port/api/v1/stream/$encodedId?token=$encodedToken",
                                 format = obj.optString("format", ""),
                                 artist = obj.optString("artist", ""),
                                 album = obj.optString("album", "")
@@ -317,7 +339,7 @@ class LocalCastClient(private val context: Context) {
         mediaId: String
     ): Boolean = withContext(Dispatchers.IO) {
         try {
-            val url = "http://$host:$port/api/v1/stream/$mediaId?token=$token"
+            val url = "http://$host:$port/api/v1/stream/${Uri.encode(mediaId)}?token=${Uri.encode(token)}"
             val request = Request.Builder()
                 .url(url)
                 .addHeader("Range", "bytes=0-1023")
@@ -413,7 +435,7 @@ class LocalCastClient(private val context: Context) {
             // 2. Try network HTTP streaming endpoint if connected to phone
             if (!downloadSuccess && host.isNotEmpty() && port > 0) {
                 try {
-                    val url = "http://$host:$port/api/v1/stream/${item.id}?token=$token"
+                    val url = "http://$host:$port/api/v1/stream/${Uri.encode(item.id)}?token=${Uri.encode(token)}"
                     val request = Request.Builder().url(url).build()
 
                     downloadClient.newCall(request).execute().use { response ->

@@ -71,6 +71,11 @@
             android:name="com.example.localcast.remote.LocalCastTvBackgroundService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice|dataSync" />
+
+        <service
+            android:name="com.example.localcast.network.LocalCastHostForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 
 </manifest>

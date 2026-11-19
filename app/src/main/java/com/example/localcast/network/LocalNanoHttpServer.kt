@@ -53,6 +53,30 @@ class LocalNanoHttpServer(
     private val pairedClients = ConcurrentHashMap<String, ConnectedClient>()
     private val activePairRequests = ConcurrentHashMap<String, com.example.localcast.model.IncomingPairRequest>()
     var onIncomingPairRequest: ((com.example.localcast.model.IncomingPairRequest) -> Unit)? = null
+    var onEnsureCatalogLoaded: (() -> Unit)? = null
+
+    private val streamExecutor = java.util.concurrent.Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "LocalCast-HttpWorker").apply { isDaemon = true }
+    }
+
+    init {
+        // Use a daemon cached thread pool so long-running video range requests never stall or leak threads
+        setAsyncRunner(object : AsyncRunner {
+            private val running = java.util.Collections.synchronizedList(ArrayList<ClientHandler>())
+            override fun closeAll() {
+                ArrayList(running).forEach { handler ->
+                    try { handler.close() } catch (_: Exception) {}
+                }
+            }
+            override fun closed(clientHandler: ClientHandler) {
+                running.remove(clientHandler)
+            }
+            override fun exec(code: ClientHandler) {
+                running.add(code)
+                streamExecutor.execute(code)
+            }
+        })
+    }
 
     private val trustedPrefs by lazy {
         context.getSharedPreferences("localcast_trusted_devices", Context.MODE_PRIVATE)
@@ -126,7 +150,8 @@ class LocalNanoHttpServer(
 
     fun startSafe(): Boolean {
         return try {
-            start(SOCKET_READ_TIMEOUT, false)
+            // 60s socket read timeout (instead of NanoHTTPD's 5s default) prevents mid-movie socket drops on Wi-Fi hiccups
+            start(60_000, false)
             true
         } catch (_: Exception) {
             false
@@ -150,7 +175,15 @@ class LocalNanoHttpServer(
         if (token.isNullOrBlank()) return false
         if (token == pairingPin || pairingService.verifyPin(token)) return true
         val valid = pairingService.verifySessionToken(token)
-        if (!valid) {
+        if (valid) {
+            // Extend active session on activity so multi-hour movies never expire mid-stream
+            try {
+                pairingService.tokenProvider.refreshToken(token)
+                pairedClients[token]?.let { client ->
+                    pairedClients[token] = client.copy(lastActiveAt = System.currentTimeMillis())
+                }
+            } catch (_: Exception) {}
+        } else {
             pairedClients.remove(token)?.let { onClientDisconnected(it.id) }
         }
         return valid
@@ -197,15 +230,23 @@ class LocalNanoHttpServer(
             return resp
         }
 
-        // Diagnostics ping
-        if (uri == "/api/v1/diagnostics/ping") {
+        // Diagnostics ping & TV playback keepalive heartbeat
+        if (uri == "/api/v1/diagnostics/ping" || uri == "/api/v1/keepalive") {
+            val pingToken = parms["token"]?.firstOrNull()
+                ?: headers["authorization"]?.removePrefix("Bearer ")?.trim()
+            if (!pingToken.isNullOrBlank()) {
+                isSessionValid(pingToken)
+            }
             val json = JSONObject().apply {
                 put("status", "ok")
                 put("timestamp", System.currentTimeMillis())
                 put("server", "LocalCast NanoHTTPD Engine 2.3")
                 put("rangeSupport", true)
+                put("authorizedFiles", authorizedMediaMap.size)
             }
-            return jsonResponse(Status.OK, json.toString())
+            val resp = jsonResponse(Status.OK, json.toString())
+            resp.setKeepAlive(false)
+            return resp
         }
 
         // Device info
@@ -425,43 +466,63 @@ class LocalNanoHttpServer(
         return jsonResponse(Status.NOT_FOUND, """{"error":"Endpoint not found"}""")
     }
 
+    private fun resolveEffectiveContentUri(item: MediaItem): String? {
+        val raw = item.contentUri
+        if (raw.isNullOrBlank()) return null
+        return com.example.localcast.util.PlayerFactoryHelper.resolveFreshLocalUri(
+            context = context,
+            contentUri = raw,
+            displayName = item.name
+        ) ?: raw
+    }
+
     internal fun resolveMediaLength(item: MediaItem): Long {
-        if (item.sizeBytes > 0L) return item.sizeBytes
-        val contentUri = item.contentUri ?: return -1L
-        try {
-            if (contentUri.startsWith("content://")) {
-                val uri = Uri.parse(contentUri)
-                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                    if (pfd.statSize > 0L) return pfd.statSize
-                }
-                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
-                    if (afd.length > 0L) return afd.length
-                }
-                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
-                        if (idx >= 0) {
-                            val size = cursor.getLong(idx)
-                            if (size > 0L) return size
+        val contentUri = resolveEffectiveContentUri(item)
+        if (!contentUri.isNullOrBlank()) {
+            try {
+                if (contentUri.startsWith("content://")) {
+                    val uri = Uri.parse(contentUri)
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                        if (pfd.statSize > 0L) return pfd.statSize
+                    }
+                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                        if (afd.length > 0L) return afd.length
+                    }
+                    context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                            if (idx >= 0 && !cursor.isNull(idx)) {
+                                val size = cursor.getLong(idx)
+                                if (size > 0L) return size
+                            }
                         }
                     }
+                } else if (contentUri.startsWith("file://") || contentUri.startsWith("/")) {
+                    val path = if (contentUri.startsWith("file://")) Uri.parse(contentUri).path ?: "" else contentUri
+                    val file = java.io.File(path)
+                    if (file.exists() && file.length() > 0L) return file.length()
+                } else if (contentUri.startsWith("asset:///")) {
+                    val assetPath = contentUri.removePrefix("asset:///")
+                    context.assets.openFd(assetPath).use { fd ->
+                        if (fd.length > 0L) return fd.length
+                    }
                 }
-            } else if (contentUri.startsWith("file://") || contentUri.startsWith("/")) {
-                val path = if (contentUri.startsWith("file://")) Uri.parse(contentUri).path ?: "" else contentUri
-                val file = java.io.File(path)
-                if (file.exists() && file.length() > 0L) return file.length()
-            } else if (contentUri.startsWith("asset:///")) {
-                val assetPath = contentUri.removePrefix("asset:///")
-                context.assets.openFd(assetPath).use { fd ->
-                    if (fd.length > 0L) return fd.length
-                }
-            }
-        } catch (_: Exception) {}
+            } catch (_: Exception) {}
+        }
+        // Fallback to cached MediaItem sizeBytes only if live stat was unavailable
+        if (item.sizeBytes > 0L) return item.sizeBytes
         return -1L
     }
 
     private fun handleStreamRequest(session: IHTTPSession, mediaId: String): Response {
-        val mediaItem = authorizedMediaMap[mediaId]
+        var mediaItem = authorizedMediaMap[mediaId]
+        if (mediaItem == null) {
+            // If map was briefly empty after a background restart, reload catalog once before rejecting
+            try {
+                onEnsureCatalogLoaded?.invoke()
+                mediaItem = authorizedMediaMap[mediaId]
+            } catch (_: Exception) {}
+        }
         if (mediaItem == null) {
             val resp = JSONObject().apply {
                 put("error", "Access Denied")
@@ -482,7 +543,7 @@ class LocalNanoHttpServer(
                     ByteArrayInputStream(ByteArray(0))
                 }
                 val resp = newChunkedResponse(Status.OK, mimeType, stream)
-                resp.addHeader("Connection", "keep-alive")
+                resp.setKeepAlive(false)
                 addCorsHeaders(resp)
                 return resp
             }
@@ -510,6 +571,7 @@ class LocalNanoHttpServer(
                 if (start > end || start >= totalLength) {
                     val resp = newFixedLengthResponse(Status.RANGE_NOT_SATISFIABLE, "text/plain", null, 0)
                     resp.addHeader("Content-Range", "bytes */$totalLength")
+                    resp.setKeepAlive(false)
                     addCorsHeaders(resp)
                     return resp
                 }
@@ -525,7 +587,8 @@ class LocalNanoHttpServer(
                 val resp = newFixedLengthResponse(Status.PARTIAL_CONTENT, mimeType, stream, contentLength)
                 resp.addHeader("Content-Range", "bytes $start-$end/$totalLength")
                 resp.addHeader("Accept-Ranges", "bytes")
-                resp.addHeader("Connection", "keep-alive")
+                // Close each range socket cleanly when done so Android HttpURLConnection never reuses a stale keep-alive socket mid-movie
+                resp.setKeepAlive(false)
                 addCorsHeaders(resp)
                 return resp
             } else {
@@ -538,7 +601,7 @@ class LocalNanoHttpServer(
 
                 val resp = newFixedLengthResponse(Status.OK, mimeType, stream, totalLength)
                 resp.addHeader("Accept-Ranges", "bytes")
-                resp.addHeader("Connection", "keep-alive")
+                resp.setKeepAlive(false)
                 addCorsHeaders(resp)
                 return resp
             }
@@ -568,7 +631,7 @@ class LocalNanoHttpServer(
     }
 
     private fun createRangeInputStream(item: MediaItem, offset: Long, length: Long): InputStream {
-        val contentUri = item.contentUri
+        val contentUri = resolveEffectiveContentUri(item)
         // 1. High-Performance direct FileDescriptor streaming for content:// URIs (Lossless original quality)
         if (contentUri != null && contentUri.startsWith("content://")) {
             val uri = Uri.parse(contentUri)
