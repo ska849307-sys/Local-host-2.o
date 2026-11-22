@@ -1,5 +1,7 @@
 package com.example.localcast.model
 
+import java.util.Locale
+
 enum class AppMode {
     PHONE_SENDER,
     TV_RECEIVER
@@ -40,9 +42,9 @@ data class MediaItem(
 ) {
     val formattedSize: String
         get() = when {
-            sizeBytes >= 1024 * 1024 * 1024 -> String.format("%.1f GB", sizeBytes.toDouble() / (1024 * 1024 * 1024))
-            sizeBytes >= 1024 * 1024 -> String.format("%.1f MB", sizeBytes.toDouble() / (1024 * 1024))
-            sizeBytes >= 1024 -> String.format("%.1f KB", sizeBytes.toDouble() / 1024)
+            sizeBytes >= 1024 * 1024 * 1024 -> String.format(Locale.US, "%.1f GB", sizeBytes.toDouble() / (1024 * 1024 * 1024))
+            sizeBytes >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", sizeBytes.toDouble() / (1024 * 1024))
+            sizeBytes >= 1024 -> String.format(Locale.US, "%.1f KB", sizeBytes.toDouble() / 1024)
             else -> "$sizeBytes B"
         }
 
@@ -54,9 +56,9 @@ data class MediaItem(
             val seconds = totalSeconds % 60
             val hours = minutes / 60
             return if (hours > 0) {
-                String.format("%d:%02d:%02d", hours, minutes % 60, seconds)
+                String.format(Locale.US, "%d:%02d:%02d", hours, minutes % 60, seconds)
             } else {
-                String.format("%02d:%02d", minutes, seconds)
+                String.format(Locale.US, "%02d:%02d", minutes, seconds)
             }
         }
 
@@ -140,15 +142,16 @@ data class TransferItem(
     val status: TransferStatus = TransferStatus.ACTIVE,
     val isDownload: Boolean = true,
     val startedAt: Long = System.currentTimeMillis(),
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val destinationLabel: String = "Internal Storage"
 ) {
     val progress: Float
         get() = if (totalBytes > 0) (transferredBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
 
     val formattedSpeed: String
         get() = when {
-            speedBytesPerSec >= 1024 * 1024 -> String.format("%.1f MB/s", speedBytesPerSec.toDouble() / (1024 * 1024))
-            speedBytesPerSec >= 1024 -> String.format("%.0f KB/s", speedBytesPerSec.toDouble() / 1024)
+            speedBytesPerSec >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB/s", speedBytesPerSec.toDouble() / (1024 * 1024))
+            speedBytesPerSec >= 1024 -> String.format(Locale.US, "%.0f KB/s", speedBytesPerSec.toDouble() / 1024)
             else -> "$speedBytesPerSec B/s"
         }
 
@@ -159,7 +162,11 @@ data class TransferItem(
         get() {
             val transMb = transferredBytes.toDouble() / (1024 * 1024)
             val totalMb = totalBytes.toDouble() / (1024 * 1024)
-            return if (totalBytes > 0) String.format("%.1f / %.1f MB", transMb, totalMb) else String.format("%.1f MB", transMb)
+            return if (totalBytes > 0) {
+                String.format(Locale.US, "%.1f / %.1f MB", transMb, totalMb)
+            } else {
+                String.format(Locale.US, "%.1f MB", transMb)
+            }
         }
 }
 
@@ -197,7 +204,11 @@ data class PlaybackProgress(
             val min = totalSec / 60
             val sec = totalSec % 60
             val hr = min / 60
-            return if (hr > 0) String.format("%d:%02d:%02d", hr, min % 60, sec) else String.format("%02d:%02d", min, sec)
+            return if (hr > 0) {
+                String.format(Locale.US, "%d:%02d:%02d", hr, min % 60, sec)
+            } else {
+                String.format(Locale.US, "%02d:%02d", min, sec)
+            }
         }
 
     val formattedDuration: String
@@ -206,7 +217,11 @@ data class PlaybackProgress(
             val min = totalSec / 60
             val sec = totalSec % 60
             val hr = min / 60
-            return if (hr > 0) String.format("%d:%02d:%02d", hr, min % 60, sec) else String.format("%02d:%02d", min, sec)
+            return if (hr > 0) {
+                String.format(Locale.US, "%d:%02d:%02d", hr, min % 60, sec)
+            } else {
+                String.format(Locale.US, "%02d:%02d", min, sec)
+            }
         }
 }
 

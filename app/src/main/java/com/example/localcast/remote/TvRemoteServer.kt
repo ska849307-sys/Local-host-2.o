@@ -171,13 +171,11 @@ class TvRemoteServer(
             }
 
             TvRemoteAction.MUTE -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    audioManager?.adjustStreamVolume(
-                        AudioManager.STREAM_MUSIC,
-                        AudioManager.ADJUST_TOGGLE_MUTE,
-                        AudioManager.FLAG_SHOW_UI
-                    )
-                }
+                audioManager?.adjustStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.ADJUST_TOGGLE_MUTE,
+                    AudioManager.FLAG_SHOW_UI
+                )
                 onCommandReceived?.invoke(cmd)
             }
 
@@ -276,6 +274,16 @@ class TvRemoteServer(
 
             TvRemoteAction.GAME_R1 -> {
                 dispatchSystemKeyEvent(KeyEvent.KEYCODE_BUTTON_R1)
+                onCommandReceived?.invoke(cmd)
+            }
+
+            TvRemoteAction.GAME_L2 -> {
+                dispatchSystemKeyEvent(KeyEvent.KEYCODE_BUTTON_L2)
+                onCommandReceived?.invoke(cmd)
+            }
+
+            TvRemoteAction.GAME_R2 -> {
+                dispatchSystemKeyEvent(KeyEvent.KEYCODE_BUTTON_R2)
                 onCommandReceived?.invoke(cmd)
             }
 

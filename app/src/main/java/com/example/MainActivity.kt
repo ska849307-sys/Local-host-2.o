@@ -6,6 +6,11 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
+import coil.Coil
+import coil.ImageLoader
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -100,6 +105,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        configureOptimizedImageLoader()
 
         val pm = packageManager
         val isTvHardware = pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
@@ -125,6 +131,29 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun configureOptimizedImageLoader() {
+        val appCtx = applicationContext
+        val loader = ImageLoader.Builder(appCtx)
+            .memoryCache {
+                MemoryCache.Builder(appCtx)
+                    .maxSizePercent(0.25)
+                    .strongReferencesEnabled(true)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(File(appCtx.cacheDir, "localcast_img_cache"))
+                    .maxSizeBytes(80L * 1024L * 1024L)
+                    .build()
+            }
+            .allowHardware(true)
+            .allowRgb565(true)
+            .respectCacheHeaders(false)
+            .crossfade(false)
+            .build()
+        Coil.setImageLoader(loader)
+    }
 }
 
 @Composable
@@ -132,24 +161,51 @@ fun LocalCastApp(
     viewModel: LocalCastViewModel,
     isTvHardware: Boolean
 ) {
-    val context = LocalContext.current
-    val activity = context as? ComponentActivity
     val appMode by viewModel.appMode.collectAsState()
     val showSetup by viewModel.isDeviceSetupScreenVisible.collectAsState()
+
+    if (showSetup) {
+        BackHandler(enabled = viewModel.isRoleAlreadySaved()) {
+            viewModel.dismissDeviceSetupScreen()
+        }
+        DeviceSetupScreen(
+            isTvHardware = isTvHardware,
+            onSelectPhone = { viewModel.selectDeviceType(AppMode.PHONE_SENDER) },
+            onSelectTv = { viewModel.selectDeviceType(AppMode.TV_RECEIVER) }
+        )
+        return
+    }
+
+    // Fast-path TV Receiver UI without subscribing to phone-only StateFlows (zero extra recompositions on TV!)
+    if (appMode == AppMode.TV_RECEIVER) {
+        TvMainContainer(
+            viewModel = viewModel,
+            onSwitchToPhone = { viewModel.setAppMode(AppMode.PHONE_SENDER) }
+        )
+        return
+    }
+
+    val context = LocalContext.current
+    val activity = context as? ComponentActivity
     val mobileScreen by viewModel.mobileScreen.collectAsState()
     val serverInfo by viewModel.serverInfo.collectAsState()
     val incomingPairRequest by viewModel.incomingPairRequest.collectAsState()
     val pairNotice by viewModel.pairNotificationMessage.collectAsState()
 
     val requiredPermissions = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            arrayOf(
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_AUDIO,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            )
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
                 Manifest.permission.READ_MEDIA_VIDEO,
                 Manifest.permission.READ_MEDIA_IMAGES,
                 Manifest.permission.READ_MEDIA_AUDIO
             )
-        } else {
-            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
     }
 
@@ -252,26 +308,6 @@ fun LocalCastApp(
                 }
             }
         )
-    }
-
-    if (showSetup) {
-        BackHandler(enabled = viewModel.isRoleAlreadySaved()) {
-            viewModel.dismissDeviceSetupScreen()
-        }
-        DeviceSetupScreen(
-            isTvHardware = isTvHardware,
-            onSelectPhone = { viewModel.selectDeviceType(AppMode.PHONE_SENDER) },
-            onSelectTv = { viewModel.selectDeviceType(AppMode.TV_RECEIVER) }
-        )
-        return
-    }
-
-    if (appMode == AppMode.TV_RECEIVER) {
-        TvMainContainer(
-            viewModel = viewModel,
-            onSwitchToPhone = { viewModel.setAppMode(AppMode.PHONE_SENDER) }
-        )
-        return
     }
 
     val showChrome = mobileScreen !in setOf(

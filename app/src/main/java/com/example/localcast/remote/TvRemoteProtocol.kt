@@ -36,6 +36,8 @@ enum class TvRemoteAction(val code: String) {
     GAME_TRIANGLE("GAME_TRIANGLE"),
     GAME_L1("GAME_L1"),
     GAME_R1("GAME_R1"),
+    GAME_L2("GAME_L2"),
+    GAME_R2("GAME_R2"),
     GAME_SELECT("GAME_SELECT"),
     GAME_START("GAME_START"),
 

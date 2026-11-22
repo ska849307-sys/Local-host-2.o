@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,8 +26,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -159,6 +163,7 @@ fun MobileTvRemoteScreen(
     val latency by viewModel.remoteLatency.collectAsState()
     val tvStatus by viewModel.tvStatusInfo.collectAsState()
     val gamepadCustom by viewModel.gamepadCustomization.collectAsState()
+    val pspHudState by viewModel.pspHudState.collectAsState()
 
     val firstConnectedIp = serverInfo.connectedClients.firstOrNull()?.ipAddress.orEmpty()
     val effectiveIp = remember(targetTvIp, tvHost, firstConnectedIp) {
@@ -167,7 +172,8 @@ fun MobileTvRemoteScreen(
 
     var ipDraft by remember(effectiveIp) { mutableStateOf(if (effectiveIp == "127.0.0.1" && targetTvIp.isBlank()) "" else effectiveIp) }
     var selectedTab by remember { mutableIntStateOf(0) }
-    var showGamepadSettings by remember { mutableStateOf(false) }
+    var isPspFullScreen by remember { mutableStateOf(false) }
+    var startInHudEditMode by remember { mutableStateOf(false) }
 
     LaunchedEffect(effectiveIp) {
         if (effectiveIp.isNotBlank()) {
@@ -199,18 +205,26 @@ fun MobileTvRemoteScreen(
         )
     }
 
-    if (showGamepadSettings) {
-        GamepadSettingsDialog(
-            initialSettings = gamepadCustom,
-            onDismiss = { showGamepadSettings = false },
-            onSave = { updated ->
-                viewModel.saveGamepadCustomization(updated)
-                showGamepadSettings = false
+    if (isPspFullScreen && selectedTab == 1) {
+        val statusSubtitle = when {
+            tvStatus != null -> tvStatus?.deviceName.orEmpty().ifBlank { effectiveIp }
+            latency != null -> "${latency}ms • $effectiveIp"
+            else -> effectiveIp
+        }
+        FullScreenHorizontalPspGamepad(
+            hudState = pspHudState,
+            initialEditMode = startInHudEditMode,
+            statusSubtitle = statusSubtitle,
+            isConnected = latency != null || tvStatus != null,
+            onSelectPreset = { preset -> viewModel.selectPspHudPreset(preset) },
+            onSaveHudState = { updatedState -> viewModel.savePspHudState(updatedState) },
+            onExitFullScreen = {
+                isPspFullScreen = false
+                startInHudEditMode = false
             },
-            onReset = {
-                viewModel.resetGamepadCustomization()
-            }
+            onAction = { act -> send(act) }
         )
+        return
     }
 
     Column(
@@ -258,15 +272,33 @@ fun MobileTvRemoteScreen(
             }
 
             if (selectedTab == 1) {
-                IconButton(
-                    onClick = { showGamepadSettings = true },
-                    modifier = Modifier.testTag("gamepad_customize_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = "Customize Gamepad",
-                        tint = CyanAccent
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            startInHudEditMode = false
+                            isPspFullScreen = true
+                        },
+                        modifier = Modifier.testTag("gamepad_header_fullscreen_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Fullscreen,
+                            contentDescription = "Full Screen Horizontal Gamepad",
+                            tint = CyanAccent
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            startInHudEditMode = true
+                            isPspFullScreen = true
+                        },
+                        modifier = Modifier.testTag("gamepad_customize_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Open Advanced HUD Editor",
+                            tint = AmberPending
+                        )
+                    }
                 }
             } else {
                 IconButton(
@@ -371,7 +403,16 @@ fun MobileTvRemoteScreen(
                 0 -> RemoteDpadTab(onAction = { act -> send(act) })
                 1 -> RemotePspGamepadTab(
                     custom = gamepadCustom,
-                    onOpenCustomize = { showGamepadSettings = true },
+                    activePresetLabel = pspHudState.activePreset.label,
+                    onCyclePreset = { viewModel.selectPspHudPreset(pspHudState.activePreset.next()) },
+                    onOpenHudEditor = {
+                        startInHudEditMode = true
+                        isPspFullScreen = true
+                    },
+                    onEnterFullScreen = {
+                        startInHudEditMode = false
+                        isPspFullScreen = true
+                    },
                     onAction = { act -> send(act) }
                 )
                 else -> RemoteAppsAndTextTab(
@@ -559,66 +600,135 @@ private fun RemoteDpadTab(
 @Composable
 private fun RemotePspGamepadTab(
     custom: GamepadCustomization,
-    onOpenCustomize: () -> Unit,
+    activePresetLabel: String,
+    onCyclePreset: () -> Unit,
+    onOpenHudEditor: () -> Unit,
+    onEnterFullScreen: () -> Unit,
     onAction: (TvRemoteAction) -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .offset(y = custom.verticalOffset.dp)
-            .scale(custom.overallScale),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        // L1 / R1 Shoulder Triggers
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            PspShoulderButton(
-                label = "L1",
-                onClick = { onAction(TvRemoteAction.GAME_L1) },
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(Modifier.width(14.dp))
-            OutlinedButton(
-                onClick = onOpenCustomize,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp), tint = CyanAccent)
-                Spacer(Modifier.width(4.dp))
-                Text("Customize", fontSize = 11.sp, color = CyanAccent)
-            }
-            Spacer(Modifier.width(14.dp))
-            PspShoulderButton(
-                label = "R1",
-                onClick = { onAction(TvRemoteAction.GAME_R1) },
-                modifier = Modifier.weight(1f)
-            )
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isShortViewport = maxHeight < 340.dp
+        val bodyScrollModifier = if (isShortViewport) {
+            Modifier.verticalScroll(rememberScrollState())
+        } else {
+            Modifier
         }
 
-        // Main PSP Console Body
-        Card(
-            colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-            shape = RoundedCornerShape(24.dp),
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(vertical = 8.dp)
-                .border(1.dp, DarkBorder, RoundedCornerShape(24.dp))
+                .fillMaxSize()
+                .then(bodyScrollModifier)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .offset(y = custom.verticalOffset.dp)
+                .scale(custom.overallScale),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(14.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.CenterHorizontally
+            // L1 / Full Screen + HUD Editor / R1 Shoulder Triggers
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                PspShoulderButton(
+                    label = "L1",
+                    onClick = { onAction(TvRemoteAction.GAME_L1) },
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = onEnterFullScreen,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CyanAccent.copy(alpha = 0.2f),
+                        contentColor = CyanAccent
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .border(1.dp, CyanAccent.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                        .testTag("gamepad_fullscreen_button")
                 ) {
+                    Icon(
+                        imageVector = Icons.Default.Fullscreen,
+                        contentDescription = "Full Screen Horizontal",
+                        modifier = Modifier.size(18.dp),
+                        tint = CyanAccent
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Full Screen", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CyanAccent, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onOpenHudEditor,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("gamepad_hud_editor_button")
+                ) {
+                    Icon(Icons.Default.Tune, contentDescription = "HUD Editor", modifier = Modifier.size(16.dp), tint = AmberPending)
+                    Spacer(Modifier.width(4.dp))
+                    Text("HUD", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AmberPending, maxLines = 1)
+                }
+                PspShoulderButton(
+                    label = "R1",
+                    onClick = { onAction(TvRemoteAction.GAME_R1) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            // L2 / Preset Quick Switcher / R2 Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PspShoulderButton(
+                    label = "L2",
+                    onClick = { onAction(TvRemoteAction.GAME_L2) },
+                    modifier = Modifier.weight(1f).height(34.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AmberPending.copy(alpha = 0.14f))
+                        .border(1.dp, AmberPending.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .clickable(onClick = onCyclePreset)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("gamepad_portrait_preset_pill"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "$activePresetLabel ▸",
+                        color = AmberPending,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+                PspShoulderButton(
+                    label = "R2",
+                    onClick = { onAction(TvRemoteAction.GAME_R2) },
+                    modifier = Modifier.weight(1f).height(34.dp)
+                )
+            }
+
+            // Main PSP Console Body
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (isShortViewport) Modifier.height(280.dp) else Modifier.weight(1f))
+                    .padding(vertical = 8.dp)
+                    .border(1.dp, DarkBorder, RoundedCornerShape(24.dp))
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(14.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                     // Left Wing: D-Pad + Analog Stick
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -670,6 +780,7 @@ private fun RemotePspGamepadTab(
                 // Bottom Ribbon: SELECT | HOME | START
                 PspBottomRibbon(onAction = onAction)
             }
+        }
         }
     }
 }

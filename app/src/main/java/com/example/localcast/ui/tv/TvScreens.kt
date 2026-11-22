@@ -1,6 +1,7 @@
 package com.example.localcast.ui.tv
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -10,7 +11,9 @@ import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -40,7 +43,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -61,6 +67,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
@@ -117,6 +125,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -129,10 +138,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -147,10 +159,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.zIndex
 import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -165,14 +179,21 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.localcast.model.MediaItem
 import com.example.localcast.model.MediaType
 import com.example.localcast.network.LocalNetworkManager
 import com.example.localcast.remote.TvRemoteAction
+import com.example.localcast.storage.DownloadStorageOption
+import com.example.localcast.storage.StorageLocationHelper
+import com.example.localcast.ui.components.LiveDownloadSpeedBadge
 import com.example.localcast.ui.components.NativeFallbackVideoSurface
 import com.example.localcast.ui.components.NativePlayerHandle
 import com.example.localcast.ui.components.ResumeDeleteCardOverlay
+import com.example.localcast.ui.components.TvDownloadStorageDialog
 import com.example.localcast.ui.components.YoutubeSkipEffectOverlay
 import com.example.localcast.util.PlayerFactoryHelper
 import com.example.localcast.viewmodel.LocalCastViewModel
@@ -209,6 +230,175 @@ fun Modifier.tvSafePadding(enabled: Boolean = true): Modifier = if (enabled) {
 }
 
 fun Modifier.tvSafePadding(paddingDp: Int): Modifier = tvSafePadding(paddingDp > 0)
+
+// Hoisted TV rendering & focus animation primitives to avoid per-recomposition allocations
+private val TvFocusAnimSpec = tween<Float>(durationMillis = 95, easing = FastOutSlowInEasing)
+private val TvCardShape14 = RoundedCornerShape(14.dp)
+private val TvCardShape16 = RoundedCornerShape(16.dp)
+private val TvCardShape18 = RoundedCornerShape(18.dp)
+private val TvCardPlaceholderBrush = Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF0F172A)))
+private val TvHeroOverlayBrush = Brush.horizontalGradient(
+    colors = listOf(Color.Black.copy(alpha = 0.92f), Color.Black.copy(alpha = 0.2f))
+)
+
+/**
+ * Plain non-snapshot tracker for D-Pad shelf focus indices & scroll axis so every remote keypress
+ * updates instantly with zero Compose snapshot invalidations.
+ */
+private class TvShelfFocusTracker {
+    var focusedContinueIdx: Int = 0
+    var focusedVideoIdx: Int = 0
+    var focusedPhotoIdx: Int = 0
+    var focusedMusicIdx: Int = 0
+    var isHorizontalNav: Boolean = false
+}
+
+/**
+ * Builds a remembered, downsampled, RGB_565, aggressively cached Coil ImageRequest for Android TV
+ * thumbnails so scrolling 60+ videos/photos never stutters or re-downloads over Wi-Fi.
+ */
+@Composable
+private fun rememberTvThumbnailRequest(
+    uri: String?,
+    widthPx: Int,
+    heightPx: Int
+): ImageRequest? {
+    val context = LocalContext.current
+    return remember(uri, widthPx, heightPx) {
+        if (uri.isNullOrBlank()) null
+        else ImageRequest.Builder(context)
+            .data(uri)
+            .size(widthPx, heightPx)
+            .precision(Precision.INEXACT)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .crossfade(false)
+            .build()
+    }
+}
+
+/**
+ * Custom vertical BringIntoViewSpec for TV LazyColumn / LazyVerticalGrid.
+ * Prevents the outer vertical screen from jumping up and down when navigating LEFT/RIGHT
+ * across cards inside a horizontal shelf or grid row, while keeping smooth vertical scrolling
+ * whenever the user presses UP or DOWN.
+ */
+@kotlin.OptIn(ExperimentalFoundationApi::class)
+private class TvStableVerticalBringIntoViewSpec(
+    private val isHorizontalNavProvider: () -> Boolean
+) : BringIntoViewSpec {
+    override fun calculateScrollDistance(
+        offset: Float,
+        size: Float,
+        containerSize: Float
+    ): Float {
+        if (containerSize <= 0f || size <= 0f) return 0f
+        val trailingEdge = offset + size
+        if (isHorizontalNavProvider()) {
+            // While gliding Left/Right inside the currently visible shelf, keep vertical scroll locked.
+            val isVisibleOnScreen = trailingEdge > 0f && offset < containerSize
+            if (isVisibleOnScreen) return 0f
+        }
+        val edgeMargin = (containerSize * 0.08f).coerceAtMost(48f)
+        return when {
+            offset < edgeMargin && trailingEdge <= containerSize - edgeMargin -> offset - edgeMargin
+            trailingEdge > containerSize - edgeMargin && offset >= edgeMargin -> trailingEdge - (containerSize - edgeMargin)
+            offset < 0f -> offset
+            trailingEdge > containerSize -> trailingEdge - containerSize
+            else -> 0f
+        }
+    }
+}
+
+/**
+ * Smooth horizontal BringIntoViewSpec for TV shelves so Left/Right scrolling stays responsive
+ * and completely decoupled from the parent LazyColumn's vertical BringIntoViewSpec.
+ */
+@kotlin.OptIn(ExperimentalFoundationApi::class)
+private object TvHorizontalBringIntoViewSpec : BringIntoViewSpec {
+    override fun calculateScrollDistance(
+        offset: Float,
+        size: Float,
+        containerSize: Float
+    ): Float {
+        if (containerSize <= 0f || size <= 0f) return 0f
+        val trailingEdge = offset + size
+        val margin = (containerSize * 0.06f).coerceAtMost(40f)
+        return when {
+            offset < margin && trailingEdge <= containerSize - margin -> offset - margin
+            trailingEdge > containerSize - margin && offset >= margin -> trailingEdge - (containerSize - margin)
+            offset < 0f -> offset
+            trailingEdge > containerSize -> trailingEdge - containerSize
+            else -> 0f
+        }
+    }
+}
+
+/**
+ * TV horizontal shelf container that isolates horizontal BringIntoView scrolling from the parent
+ * LazyColumn and prevents LEFT/RIGHT D-Pad presses from escaping vertically to neighboring shelves.
+ */
+@kotlin.OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TvHorizontalShelfRow(
+    state: LazyListState,
+    itemCount: Int,
+    focusedIndexProvider: () -> Int,
+    modifier: Modifier = Modifier,
+    horizontalSpacingDp: Int = 16,
+    content: LazyListScope.() -> Unit
+) {
+    val coroutineScope = rememberCoroutineScope()
+    CompositionLocalProvider(LocalBringIntoViewSpec provides TvHorizontalBringIntoViewSpec) {
+        LazyRow(
+            state = state,
+            horizontalArrangement = Arrangement.spacedBy(horizontalSpacingDp.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+            modifier = modifier
+                .fillMaxWidth()
+                .focusGroup()
+                .onPreviewKeyEvent { keyEvent ->
+                    if (keyEvent.type != KeyEventType.KeyDown || itemCount <= 0) return@onPreviewKeyEvent false
+                    val currentIndex = focusedIndexProvider()
+                    when (keyEvent.key) {
+                        Key.DirectionLeft -> {
+                            if (currentIndex <= 0) {
+                                // Stay on first item instead of letting 2D focus jump up/down to another shelf
+                                true
+                            } else {
+                                val target = currentIndex - 1
+                                val isTargetComposed = state.layoutInfo.visibleItemsInfo.any { it.index == target }
+                                if (!isTargetComposed) {
+                                    coroutineScope.launch { state.scrollToItem(target) }
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                        }
+                        Key.DirectionRight -> {
+                            if (currentIndex >= itemCount - 1) {
+                                // Stay on last item instead of jumping up to "View All" or another shelf
+                                true
+                            } else {
+                                val target = currentIndex + 1
+                                val isTargetComposed = state.layoutInfo.visibleItemsInfo.any { it.index == target }
+                                if (!isTargetComposed) {
+                                    coroutineScope.launch { state.scrollToItem(target) }
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                        }
+                        else -> false
+                    }
+                },
+            content = content
+        )
+    }
+}
 
 // -------------------------------------------------------------
 // TV Page 1: TV Splash Screen
@@ -1087,6 +1277,7 @@ fun TvPairingScreen(
 // -------------------------------------------------------------
 // TV Page 5: Main Dashboard
 // -------------------------------------------------------------
+@kotlin.OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun TvDashboardScreen(
     viewModel: LocalCastViewModel,
@@ -1097,28 +1288,65 @@ fun TvDashboardScreen(
     val tvHost by viewModel.tvHost.collectAsState()
     val mediaItems by viewModel.tvMediaList.collectAsState()
     val overscan by viewModel.tvOverscanPadding.collectAsState()
-    val videos = mediaItems.filter { it.type == MediaType.VIDEO }
-    val photos = mediaItems.filter { it.type == MediaType.PHOTO }
-    val music = mediaItems.filter { it.type == MediaType.AUDIO }
+    // Single-pass remembered partition avoids re-filtering lists on every unrelated state change
+    val (videos, photos, music) = remember(mediaItems) {
+        val v = ArrayList<MediaItem>()
+        val p = ArrayList<MediaItem>()
+        val m = ArrayList<MediaItem>()
+        for (item in mediaItems) {
+            when (item.type) {
+                MediaType.VIDEO -> v.add(item)
+                MediaType.PHOTO -> p.add(item)
+                MediaType.AUDIO -> m.add(item)
+                else -> {}
+            }
+        }
+        Triple(v, p, m)
+    }
     val downloads by viewModel.tvDownloads.collectAsState()
     val continueWatching by viewModel.continueWatchingList.collectAsState()
     val playbackHistory by viewModel.playbackHistory.collectAsState()
     val context = LocalContext.current
-    val featuredVideo = videos.firstOrNull()
+    val featuredVideo = remember(videos) { videos.firstOrNull() }
 
     var showRemoteGuide by remember { mutableStateOf(false) }
+
+    // Hoisted scroll states so horizontal rows keep their scroll position reliably
+    val homeListState = rememberLazyListState()
+    val continueShelfState = rememberLazyListState()
+    val videosShelfState = rememberLazyListState()
+    val photosShelfState = rememberLazyListState()
+    val musicShelfState = rememberLazyListState()
+
+    // Non-snapshot focus tracker: zero Compose recomposition overhead on every D-Pad press
+    val focusTracker = remember { TvShelfFocusTracker() }
+    val verticalBringIntoViewSpec = remember {
+        TvStableVerticalBringIntoViewSpec(isHorizontalNavProvider = { focusTracker.isHorizontalNav })
+    }
 
     if (showRemoteGuide) {
         TvRemoteGuideDialog(onDismiss = { showRemoteGuide = false })
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DarkBackground)
-            .tvSafePadding(overscan),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
+    CompositionLocalProvider(LocalBringIntoViewSpec provides verticalBringIntoViewSpec) {
+        LazyColumn(
+            state = homeListState,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(DarkBackground)
+                .tvSafePadding(overscan)
+                .onPreviewKeyEvent { keyEvent ->
+                    if (keyEvent.type == KeyEventType.KeyDown) {
+                        when (keyEvent.key) {
+                            Key.DirectionLeft, Key.DirectionRight -> focusTracker.isHorizontalNav = true
+                            Key.DirectionUp, Key.DirectionDown -> focusTracker.isHorizontalNav = false
+                        }
+                    }
+                    false
+                },
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            contentPadding = PaddingValues(bottom = 28.dp)
+        ) {
         // Top Connected Device Bar with Quick Navigation Actions
         item {
             Row(
@@ -1230,31 +1458,35 @@ fun TvDashboardScreen(
 
         // 2. Videos Detected from Mobile Local Host (Hero Featured Video)
         if (featuredVideo != null) {
-            item {
+            item(key = "hero_featured", contentType = "hero") {
                 val heroInteraction = remember { MutableInteractionSource() }
                 val heroFocused by heroInteraction.collectIsFocusedAsState()
-                val heroScale by animateFloatAsState(if (heroFocused) 1.025f else 1f, label = "heroScale")
+                val heroScale by animateFloatAsState(
+                    targetValue = if (heroFocused) 1.025f else 1f,
+                    animationSpec = TvFocusAnimSpec,
+                    label = "heroScale"
+                )
+                val heroImageRequest = rememberTvThumbnailRequest(featuredVideo.thumbnailUri, 960, 420)
 
                 Card(
                     colors = CardDefaults.cardColors(containerColor = if (heroFocused) TvCardFocused else DarkSurfaceCard),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = TvCardShape18,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(210.dp)
+                        .zIndex(if (heroFocused) 2f else 0f)
+                        .clickable(
+                            interactionSource = heroInteraction,
+                            indication = LocalIndication.current
+                        ) { viewModel.playTvVideo(featuredVideo) }
                         .graphicsLayer { scaleX = heroScale; scaleY = heroScale }
-                        .border(if (heroFocused) 3.5.dp else 1.5.dp, if (heroFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(18.dp))
-                        .focusable(interactionSource = heroInteraction)
-                        .clickable { viewModel.playTvVideo(featuredVideo) }
+                        .border(if (heroFocused) 3.5.dp else 1.5.dp, if (heroFocused) TvFocusBorder else DarkBorder, TvCardShape18)
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(Color(0xFF1E293B), Color(0xFF0F172A))
-                                    )
-                                ),
+                                .background(TvCardPlaceholderBrush),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1264,12 +1496,9 @@ fun TvDashboardScreen(
                                 modifier = Modifier.size(64.dp)
                             )
                         }
-                        if (!featuredVideo.thumbnailUri.isNullOrBlank()) {
+                        if (heroImageRequest != null) {
                             AsyncImage(
-                                model = ImageRequest.Builder(LocalContext.current)
-                                    .data(featuredVideo.thumbnailUri)
-                                    .crossfade(true)
-                                    .build(),
+                                model = heroImageRequest,
                                 contentDescription = featuredVideo.name,
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop
@@ -1278,11 +1507,7 @@ fun TvDashboardScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(Color.Black.copy(alpha = 0.92f), Color.Black.copy(alpha = 0.2f))
-                                    )
-                                )
+                                .background(TvHeroOverlayBrush)
                         )
                         Column(
                             modifier = Modifier
@@ -1309,217 +1534,284 @@ fun TvDashboardScreen(
 
         // 2b. Continue Watching / Resume Playback Shelf (Saved locally, persists across disconnects and reconnections!)
         if (continueWatching.isNotEmpty()) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(CyanAccent)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
+            item(key = "shelf_continue_watching") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(CyanAccent)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Continue Watching • Resume (${continueWatching.size})",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = TextPrimary
+                            )
+                        }
                         Text(
-                            text = "Continue Watching • Resume (${continueWatching.size})",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = TextPrimary
+                            text = "Auto-saved • Click to resume • Hold to delete",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CyanAccent
                         )
                     }
-                    Text(
-                        text = "Auto-saved • Click to resume • Hold to delete",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CyanAccent
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                val continueShelfState = rememberLazyListState()
-                LazyRow(
-                    state = continueShelfState,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                ) {
-                    items(continueWatching, key = { it.videoKey }) { record ->
-                        TvContinueWatchingCard(
-                            record = record,
-                            onClick = {
-                                viewModel.playContinueWatching(
-                                    record = record,
-                                    onNeedConnection = {
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            "Phone disconnected. Please connect phone to resume watching '${record.videoName}'.",
-                                            android.widget.Toast.LENGTH_LONG
-                                        ).show()
-                                        onNavigate(TvScreen.WELCOME)
-                                    }
-                                )
-                            },
-                            onDeleteResume = {
-                                viewModel.deleteContinueWatchingRecord(record)
-                            }
-                        )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TvHorizontalShelfRow(
+                        state = continueShelfState,
+                        itemCount = continueWatching.size,
+                        focusedIndexProvider = { focusTracker.focusedContinueIdx }
+                    ) {
+                        itemsIndexed(
+                            items = continueWatching,
+                            key = { _, record -> record.videoKey },
+                            contentType = { _, _ -> "continue_card" }
+                        ) { index, record ->
+                            TvContinueWatchingCard(
+                                record = record,
+                                modifier = Modifier
+                                    .onFocusChanged { if (it.isFocused) focusTracker.focusedContinueIdx = index }
+                                    .focusProperties {
+                                        if (index == 0) left = FocusRequester.Cancel
+                                        if (index == continueWatching.lastIndex) right = FocusRequester.Cancel
+                                    },
+                                onClick = {
+                                    viewModel.playContinueWatching(
+                                        record = record,
+                                        onNeedConnection = {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "Phone disconnected. Please connect phone to resume watching '${record.videoName}'.",
+                                                android.widget.Toast.LENGTH_LONG
+                                            ).show()
+                                            onNavigate(TvScreen.WELCOME)
+                                        }
+                                    )
+                                },
+                                onDeleteResume = {
+                                    viewModel.deleteContinueWatchingRecord(record)
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
 
         // 3. Detected Videos Shelf (Real Media from Mobile)
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Videos from Mobile Host (${videos.size})", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
-                TvNavPill("View All (${videos.size})", Icons.Default.Movie) { onNavigate(TvScreen.VIDEOS) }
-            }
-            val videosShelfState = rememberLazyListState()
-            if (videos.isNotEmpty()) {
-                LazyRow(
-                    state = videosShelfState,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+        item(key = "shelf_videos", contentType = "shelf") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    itemsIndexed(videos, key = { _, video -> video.id }) { index, video ->
-                        val savedProgress = remember(video, playbackHistory) { viewModel.getSavedPlayback(video) }
-                        TvVideoCard(
-                            item = video,
-                            onClick = { viewModel.playTvVideo(video) },
-                            playbackProgress = savedProgress,
-                            onDeleteResume = { viewModel.clearPlaybackPosition(video) }
-                        )
-                    }
+                    Text("Videos from Mobile Host (${videos.size})", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
+                    TvNavPill("View All (${videos.size})", Icons.Default.Movie) { onNavigate(TvScreen.VIDEOS) }
                 }
-            } else {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                Spacer(modifier = Modifier.height(6.dp))
+                if (videos.isNotEmpty()) {
+                    TvHorizontalShelfRow(
+                        state = videosShelfState,
+                        itemCount = videos.size,
+                        focusedIndexProvider = { focusTracker.focusedVideoIdx }
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.Movie, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(32.dp))
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column {
-                                Text("No Videos Detected on Phone Yet", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
-                                Text("Phone me allow file permission karein taaki phone ke sabhi video yahan dikhein.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                            }
+                        itemsIndexed(
+                            items = videos,
+                            key = { _, video -> video.id },
+                            contentType = { _, _ -> "video_card" }
+                        ) { index, video ->
+                            val savedProgress = remember(video.id, playbackHistory) { viewModel.getSavedPlayback(video) }
+                            TvVideoCard(
+                                item = video,
+                                modifier = Modifier
+                                    .onFocusChanged { if (it.isFocused) focusTracker.focusedVideoIdx = index }
+                                    .focusProperties {
+                                        if (index == 0) left = FocusRequester.Cancel
+                                        if (index == videos.lastIndex) right = FocusRequester.Cancel
+                                    },
+                                onClick = { viewModel.playTvVideo(video) },
+                                playbackProgress = savedProgress,
+                                onDeleteResume = { viewModel.clearPlaybackPosition(video) }
+                            )
                         }
-                        TvButton(text = "Scan Media (Refresh)", onClick = { viewModel.refreshMediaFiles() }, icon = Icons.Default.Refresh, isPrimary = true)
+                    }
+                } else {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
+                        shape = TvCardShape14,
+                        modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, TvCardShape14)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.Movie, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(32.dp))
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column {
+                                    Text("No Videos Detected on Phone Yet", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
+                                    Text("Phone me allow file permission karein taaki phone ke sabhi video yahan dikhein.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                }
+                            }
+                            TvButton(text = "Scan Media (Refresh)", onClick = { viewModel.refreshMediaFiles() }, icon = Icons.Default.Refresh, isPrimary = true)
+                        }
                     }
                 }
             }
         }
 
         // 4. Detected Photos Shelf (Real Media from Mobile)
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Photos from Mobile Host (${photos.size} Photos)", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
-                TvNavPill("View Photos (${photos.size})", Icons.Default.Image) { onNavigate(TvScreen.PHOTOS) }
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            val photosShelfState = rememberLazyListState()
-            if (photos.isNotEmpty()) {
-                LazyRow(
-                    state = photosShelfState,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+        item(key = "shelf_photos", contentType = "shelf") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    itemsIndexed(photos.take(12), key = { _, photo -> photo.id }) { index, photo ->
-                        val photoInteraction = remember { MutableInteractionSource() }
-                        val photoFocused by photoInteraction.collectIsFocusedAsState()
-                        val photoScale by animateFloatAsState(if (photoFocused) 1.05f else 1f, label = "photoScale")
+                    Text("Photos from Mobile Host (${photos.size} Photos)", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
+                    TvNavPill("View Photos (${photos.size})", Icons.Default.Image) { onNavigate(TvScreen.PHOTOS) }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                val displayedPhotos = remember(photos) { photos.take(12) }
+                if (displayedPhotos.isNotEmpty()) {
+                    TvHorizontalShelfRow(
+                        state = photosShelfState,
+                        itemCount = displayedPhotos.size,
+                        focusedIndexProvider = { focusTracker.focusedPhotoIdx },
+                        horizontalSpacingDp = 14
+                    ) {
+                        itemsIndexed(
+                            items = displayedPhotos,
+                            key = { _, photo -> photo.id },
+                            contentType = { _, _ -> "photo_card" }
+                        ) { index, photo ->
+                            val photoInteraction = remember { MutableInteractionSource() }
+                            val photoFocused by photoInteraction.collectIsFocusedAsState()
+                            val photoScale by animateFloatAsState(
+                                targetValue = if (photoFocused) 1.05f else 1f,
+                                animationSpec = TvFocusAnimSpec,
+                                label = "photoScale"
+                            )
+                            val photoThumbRequest = rememberTvThumbnailRequest(
+                                uri = photo.thumbnailUri ?: photo.contentUri,
+                                widthPx = 320,
+                                heightPx = 220
+                            )
 
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = if (photoFocused) TvCardFocused else DarkSurfaceCard),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .size(160.dp, 110.dp)
-                                .graphicsLayer { scaleX = photoScale; scaleY = photoScale }
-                                .border(if (photoFocused) 3.dp else 1.dp, if (photoFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(14.dp))
-                                .focusable(interactionSource = photoInteraction)
-                                .clickable {
-                                    viewModel.selectTvPhoto(photos.indexOf(photo).coerceAtLeast(0))
-                                    onNavigate(TvScreen.PHOTOS)
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = if (photoFocused) TvCardFocused else DarkSurfaceCard),
+                                shape = TvCardShape14,
+                                modifier = Modifier
+                                    .size(160.dp, 110.dp)
+                                    .zIndex(if (photoFocused) 2f else 0f)
+                                    .onFocusChanged { if (it.isFocused) focusTracker.focusedPhotoIdx = index }
+                                    .focusProperties {
+                                        if (index == 0) left = FocusRequester.Cancel
+                                        if (index == displayedPhotos.lastIndex) right = FocusRequester.Cancel
+                                    }
+                                    .clickable(
+                                        interactionSource = photoInteraction,
+                                        indication = LocalIndication.current
+                                    ) {
+                                        viewModel.selectTvPhoto(index)
+                                        onNavigate(TvScreen.PHOTOS)
+                                    }
+                                    .graphicsLayer { scaleX = photoScale; scaleY = photoScale }
+                                    .border(if (photoFocused) 3.dp else 1.dp, if (photoFocused) TvFocusBorder else DarkBorder, TvCardShape14)
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    if (photoThumbRequest != null) {
+                                        AsyncImage(
+                                            model = photoThumbRequest,
+                                            contentDescription = photo.name,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    }
                                 }
-                        ) {
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                AsyncImage(
-                                    model = photo.thumbnailUri ?: photo.contentUri,
-                                    contentDescription = photo.name,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop
-                                )
                             }
                         }
                     }
-                }
-            } else {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                } else {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
+                        shape = TvCardShape14,
+                        modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, TvCardShape14)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.Image, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(32.dp))
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column {
-                                Text("No Photos Detected on Phone Yet", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
-                                Text("Phone me storage permission allow karne ke baad photo yahan aayenge.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Row(
+                            modifier = Modifier.padding(18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.Image, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(32.dp))
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column {
+                                    Text("No Photos Detected on Phone Yet", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
+                                    Text("Phone me storage permission allow karne ke baad photo yahan aayenge.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                }
                             }
+                            TvButton(text = "Scan Media (Refresh)", onClick = { viewModel.refreshMediaFiles() }, icon = Icons.Default.Refresh, isPrimary = true)
                         }
-                        TvButton(text = "Scan Media (Refresh)", onClick = { viewModel.refreshMediaFiles() }, icon = Icons.Default.Refresh, isPrimary = true)
                     }
                 }
             }
         }
 
         // 5. Detected Music Shelf (Dreams)
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Music from Mobile Host", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
-                TvNavPill("Audio Player", Icons.Default.MusicNote) { onNavigate(TvScreen.MUSIC) }
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                items(music) { track ->
-                    TvVideoCard(
-                        item = track,
-                        onClick = {
-                            viewModel.playTrack(track)
-                            onNavigate(TvScreen.MUSIC)
-                        }
-                    )
+        item(key = "shelf_music", contentType = "shelf") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Music from Mobile Host", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
+                    TvNavPill("Audio Player", Icons.Default.MusicNote) { onNavigate(TvScreen.MUSIC) }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                TvHorizontalShelfRow(
+                    state = musicShelfState,
+                    itemCount = music.size,
+                    focusedIndexProvider = { focusTracker.focusedMusicIdx }
+                ) {
+                    itemsIndexed(
+                        items = music,
+                        key = { _, track -> track.id },
+                        contentType = { _, _ -> "music_card" }
+                    ) { index, track ->
+                        TvVideoCard(
+                            item = track,
+                            modifier = Modifier
+                                .onFocusChanged { if (it.isFocused) focusTracker.focusedMusicIdx = index }
+                                .focusProperties {
+                                    if (index == 0) left = FocusRequester.Cancel
+                                    if (index == music.lastIndex) right = FocusRequester.Cancel
+                                },
+                            onClick = {
+                                viewModel.playTrack(track)
+                                onNavigate(TvScreen.MUSIC)
+                            }
+                        )
+                    }
                 }
             }
         }
+    }
     }
 }
 
 // -------------------------------------------------------------
 // TV Page 6: Video Library
 // -------------------------------------------------------------
+@kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TvVideoLibraryScreen(
     viewModel: LocalCastViewModel,
@@ -1529,7 +1821,7 @@ fun TvVideoLibraryScreen(
     val playbackHistory by viewModel.playbackHistory.collectAsState()
     val tvConnected by viewModel.tvConnected.collectAsState()
     val overscan by viewModel.tvOverscanPadding.collectAsState()
-    val videos = items.filter { it.type == MediaType.VIDEO }
+    val videos = remember(items) { items.filter { it.type == MediaType.VIDEO } }
     val activeVideo by viewModel.activeTvVideo.collectAsState()
     val activeIndex = remember(videos, activeVideo) {
         val idx = videos.indexOfFirst { it.id == activeVideo?.id }
@@ -1605,22 +1897,42 @@ fun TvVideoLibraryScreen(
                 }
             }
         } else if (videos.isNotEmpty()) {
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Fixed(4),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                itemsIndexed(videos, key = { _, video -> video.id }) { index, video ->
-                    val savedProgress = remember(video, playbackHistory) { viewModel.getSavedPlayback(video) }
-                    TvVideoCard(
-                        item = video,
-                        onClick = { viewModel.playTvVideo(video) },
-                        modifier = Modifier.fillMaxWidth(),
-                        focusRequester = if (index == activeIndex) focusedVideoRequester else null,
-                        playbackProgress = savedProgress,
-                        onDeleteResume = { viewModel.clearPlaybackPosition(video) }
-                    )
+            val gridFocusTracker = remember { TvShelfFocusTracker() }
+            val gridBringIntoViewSpec = remember {
+                TvStableVerticalBringIntoViewSpec(isHorizontalNavProvider = { gridFocusTracker.isHorizontalNav })
+            }
+            CompositionLocalProvider(LocalBringIntoViewSpec provides gridBringIntoViewSpec) {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Fixed(4),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp),
+                    modifier = Modifier.onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type == KeyEventType.KeyDown) {
+                            when (keyEvent.key) {
+                                Key.DirectionLeft, Key.DirectionRight -> gridFocusTracker.isHorizontalNav = true
+                                Key.DirectionUp, Key.DirectionDown -> gridFocusTracker.isHorizontalNav = false
+                            }
+                        }
+                        false
+                    }
+                ) {
+                    itemsIndexed(
+                        items = videos,
+                        key = { _, video -> video.id },
+                        contentType = { _, _ -> "grid_video_card" }
+                    ) { index, video ->
+                        val savedProgress = remember(video.id, playbackHistory) { viewModel.getSavedPlayback(video) }
+                        TvVideoCard(
+                            item = video,
+                            onClick = { viewModel.playTvVideo(video) },
+                            modifier = Modifier.fillMaxWidth(),
+                            focusRequester = if (index == activeIndex) focusedVideoRequester else null,
+                            playbackProgress = savedProgress,
+                            onDeleteResume = { viewModel.clearPlaybackPosition(video) }
+                        )
+                    }
                 }
             }
         } else {
@@ -1720,6 +2032,7 @@ private fun formatTvAudioTrackName(format: androidx.media3.common.Format, index:
     }
 }
 
+@OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun formatTvAudioDetails(format: androidx.media3.common.Format): String {
     val details = mutableListOf<String>()
     val channels = format.channelCount
@@ -2042,14 +2355,23 @@ fun TvVideoPlayerScreen(
         }
     }
 
-    val isDownloaded = activeVideo != null && tvDownloads.any { dl ->
-        dl.id == activeVideo?.id ||
-        (dl.originalId.isNotEmpty() && dl.originalId == activeVideo?.id) ||
-        dl.name.equals(activeVideo?.name, ignoreCase = true) ||
-        dl.name.substringBeforeLast(".").equals(activeVideo?.name?.substringBeforeLast("."), ignoreCase = true)
+    val downloadedMatch = activeVideo?.let { v ->
+        tvDownloads.find { dl ->
+            dl.id == v.id ||
+                (dl.originalId.isNotEmpty() && dl.originalId == v.id) ||
+                dl.name.equals(v.name, ignoreCase = true) ||
+                dl.name.substringBeforeLast(".").equals(v.name.substringBeforeLast("."), ignoreCase = true)
+        }
     }
+    val isDownloaded = downloadedMatch != null
+    val savedStorageLabel = downloadedMatch?.folderName?.ifBlank { "Internal Storage" } ?: "Internal Storage"
     val activeTransfer = activeVideo?.let { v -> transfers.find { it.mediaId == v.id && it.status == com.example.localcast.model.TransferStatus.ACTIVE } }
     val isDownloading = activeTransfer != null
+
+    // Storage Destination Picker State (asks SD Card vs Internal Storage every time if SD Card is mounted)
+    var showDownloadStoragePicker by remember { mutableStateOf(false) }
+    var pendingDownloadItem by remember { mutableStateOf<MediaItem?>(null) }
+    var availableStorageOptions by remember { mutableStateOf<List<DownloadStorageOption>>(emptyList()) }
 
     // Right Sliding Panel State (Real Audio Tracks & Real Subtitles)
     var showSlidePanel by remember { mutableStateOf(false) }
@@ -2512,18 +2834,31 @@ fun TvVideoPlayerScreen(
         }
     }
 
-    // Auto-update timeline position and auto-save periodically
+    // Sync exact playhead immediately when HUD controls become visible
+    LaunchedEffect(showControls) {
+        if (showControls && !isSeekBurstActive) {
+            val pos = getActivePositionMs()
+            val dur = getActiveDurationMs()
+            if (dur > 0L) durationMs = dur
+            currentPositionMs = pos
+        }
+    }
+
+    // Auto-update timeline position ONLY while HUD is visible (zero UI recompositions during full-screen playback!)
     LaunchedEffect(isPlaying, activeVideo, useNativeFallback) {
         var tick = 0
         while (isPlaying) {
             if (!isSeekBurstActive) {
                 val pos = getActivePositionMs()
                 val dur = getActiveDurationMs()
-                if (dur > 0L) durationMs = dur
-                currentPositionMs = pos
                 if (pos > 0L) lastKnownPositionMs = pos
+                if (showControls || seekNoticeText != null) {
+                    if (dur > 0L && dur != durationMs) durationMs = dur
+                    currentPositionMs = pos
+                }
                 tick++
-                if (tick >= 4 && activeVideo != null && pos > 1000L) {
+                // Persist resume checkpoint every 6 seconds (plus always on pause/exit) to reduce TV flash I/O
+                if (tick >= 12 && activeVideo != null && pos > 1000L) {
                     tick = 0
                     viewModel.savePlaybackPosition(activeVideo!!, pos, dur)
                 }
@@ -2540,10 +2875,10 @@ fun TvVideoPlayerScreen(
         }
     }
 
-    // Notice timeout (matches 2.5s seek accumulation window so hidden-UI badge never prematurely clears!)
-    LaunchedEffect(seekNoticeSeq, seekNoticeText) {
+    // Skip effect disappears after 1 second (850ms hold + 150ms fade-out); other status notices stay 2.4s
+    LaunchedEffect(seekNoticeSeq, seekNoticeText, isSeekNoticeSkip) {
         if (seekNoticeText != null) {
-            delay(2400L)
+            delay(if (isSeekNoticeSkip) 850L else 2400L)
             seekNoticeText = null
             seekTargetPreviewMs = null
         }
@@ -2556,9 +2891,9 @@ fun TvVideoPlayerScreen(
         playerFocusRequester.requestFocus()
     }
 
-    // Re-anchor D-pad focus to the root player container whenever HUD auto-hides or slide panel closes
-    LaunchedEffect(showControls, showSlidePanel) {
-        if (!showControls && !showSlidePanel) {
+    // Re-anchor D-pad focus to the root player container whenever HUD auto-hides or dialogs close
+    LaunchedEffect(showControls, showSlidePanel, showDownloadStoragePicker) {
+        if (!showControls && !showSlidePanel && !showDownloadStoragePicker) {
             delay(50)
             try {
                 playerFocusRequester.requestFocus()
@@ -2569,7 +2904,7 @@ fun TvVideoPlayerScreen(
     // Collect Phone-to-TV Remote skip & playback commands directly so remote skip works smoothly even with UI hidden
     LaunchedEffect(Unit) {
         viewModel.remoteKeyEventFlow.collect { cmd ->
-            if (!showSlidePanel) {
+            if (!showSlidePanel && !showDownloadStoragePicker) {
                 when (cmd.action) {
                     TvRemoteAction.SEEK_FORWARD -> triggerSmoothSkip(forward = true, isUiVisible = showControls)
                     TvRemoteAction.SEEK_BACKWARD -> triggerSmoothSkip(forward = false, isUiVisible = showControls)
@@ -2637,7 +2972,7 @@ fun TvVideoPlayerScreen(
             .focusRequester(playerFocusRequester)
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.type == KeyEventType.KeyDown && !showSlidePanel) {
+                if (keyEvent.type == KeyEventType.KeyDown && !showSlidePanel && !showDownloadStoragePicker) {
                     when (keyEvent.key) {
                         Key.MediaRewind -> {
                             triggerSmoothSkip(forward = false, isUiVisible = showControls)
@@ -2665,7 +3000,9 @@ fun TvVideoPlayerScreen(
             }
             .onKeyEvent { keyEvent ->
                 if (keyEvent.type == KeyEventType.KeyDown) {
-                    if (showSlidePanel) {
+                    if (showDownloadStoragePicker) {
+                        false
+                    } else if (showSlidePanel) {
                         // When right slide bar is open, handle Back / Escape to close panel
                         // Let all other D-pad keys (Up, Down, Left, Right, OK, Enter) flow to the focused items in the slide bar!
                         when (keyEvent.key) {
@@ -2781,7 +3118,11 @@ fun TvVideoPlayerScreen(
             // Media3 ExoPlayer TextureView (prevents black SurfaceView compositing on TV & Android dialogs)
             AndroidView(
                 factory = { ctx ->
-                    val view = LayoutInflater.from(ctx).inflate(R.layout.localcast_texture_player_view, null, false) as PlayerView
+                    val view = LayoutInflater.from(ctx).inflate(
+                        R.layout.localcast_texture_player_view,
+                        FrameLayout(ctx),
+                        false
+                    ) as PlayerView
                     view.apply {
                         player = exoPlayer
                         useController = false
@@ -2914,9 +3255,41 @@ fun TvVideoPlayerScreen(
             }
         }
 
-        // Remote Controls HUD Overlay (Hidden while slide panel is active)
+        fun requestVideoDownload(video: MediaItem) {
+            val options = viewModel.getDownloadStorageOptions()
+            if (StorageLocationHelper.hasRemovableSdCard(options)) {
+                availableStorageOptions = options
+                pendingDownloadItem = video
+                showDownloadStoragePicker = true
+                showSlidePanel = false
+                showControls = false
+            } else {
+                val internalOption = options.firstOrNull()
+                viewModel.downloadTvFile(video, streamUri, internalOption)
+                isSeekNoticeSkip = false
+                seekTargetPreviewMs = null
+                seekNoticeText = "⚡ Fast Download to Internal Storage Started"
+                seekNoticeSeq++
+            }
+        }
+
+        // Compact Real-Time Download Speed Badge while watching with controls hidden
         AnimatedVisibility(
-            visible = showControls && !showSlidePanel,
+            visible = isDownloading && activeTransfer != null && !showControls && !showSlidePanel && !showDownloadStoragePicker,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 24.dp, end = 28.dp)
+        ) {
+            activeTransfer?.let { transfer ->
+                LiveDownloadSpeedBadge(transfer = transfer)
+            }
+        }
+
+        // Remote Controls HUD Overlay (Hidden while slide panel or storage picker is active)
+        AnimatedVisibility(
+            visible = showControls && !showSlidePanel && !showDownloadStoragePicker,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -2975,17 +3348,16 @@ fun TvVideoPlayerScreen(
                             activeVideo?.let { v -> viewModel.savePlaybackPosition(v, 0L, durationMs) }
                         }
                         TvNavPill(
-                            title = if (isDownloaded) "Saved to TV ✓" else if (isDownloading) "Downloading ${activeTransfer?.progressPercent ?: 0}%..." else "Download 💾",
+                            title = when {
+                                isDownloaded -> "Saved ($savedStorageLabel) ✓"
+                                isDownloading && activeTransfer != null -> "⬇ ${activeTransfer.progressPercent}% • ${activeTransfer.formattedSpeed}"
+                                isDownloading -> "Downloading..."
+                                else -> "Download 💾"
+                            },
                             icon = if (isDownloaded) Icons.Default.CheckCircle else Icons.Default.Download
                         ) {
                             if (!isDownloaded && !isDownloading) {
-                                activeVideo?.let { v ->
-                                    viewModel.downloadTvFile(v, streamUri)
-                                    isSeekNoticeSkip = false
-                                    seekTargetPreviewMs = null
-                                    seekNoticeText = "⚡ Fast Download to TV Started"
-                                    seekNoticeSeq++
-                                }
+                                activeVideo?.let { v -> requestVideoDownload(v) }
                             }
                         }
                         // 1-Click Audio Track Selector: Single click switches audio track immediately, zero holding or effects
@@ -3240,13 +3612,13 @@ fun TvVideoPlayerScreen(
 
                             Text(
                                 text = if (isDownloaded) {
-                                    "Saved in TV internal storage. Plays offline anytime."
+                                    "Saved in $savedStorageLabel. Plays offline anytime."
                                 } else if (isDownloading && activeTransfer != null) {
-                                    "Transferring at ${activeTransfer.formattedSpeed} • ${activeTransfer.formattedProgress} • 100% Offline LAN"
+                                    "Saving to ${activeTransfer.destinationLabel} • ${activeTransfer.formattedSpeed} • ${activeTransfer.formattedProgress}"
                                 } else if (isDownloading) {
                                     "Downloading over local Wi-Fi / Hotspot... Zero mobile data used."
                                 } else {
-                                    "Save to TV storage at 14+ MB/s over local Wi-Fi. Zero mobile data used."
+                                    "Save to TV Internal Storage or SD Card at full Wi-Fi speed. Zero mobile data used."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
@@ -3265,7 +3637,7 @@ fun TvVideoPlayerScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Saved to TV Storage", color = NeonEmerald, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                                        Text("Saved to $savedStorageLabel", color = NeonEmerald, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
                             } else if (isDownloading && activeTransfer != null) {
@@ -3282,7 +3654,7 @@ fun TvVideoPlayerScreen(
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Downloading...", color = CyanAccent, style = MaterialTheme.typography.bodySmall)
+                                            Text("Saving (${activeTransfer.destinationLabel})...", color = CyanAccent, style = MaterialTheme.typography.bodySmall)
                                         }
                                         Text(
                                             text = "${activeTransfer.progressPercent}% • ${activeTransfer.formattedSpeed}",
@@ -3323,10 +3695,7 @@ fun TvVideoPlayerScreen(
                                         TvButton(
                                             text = "↻ Retry Fast Download",
                                             onClick = {
-                                                activeVideo?.let { v ->
-                                                    viewModel.downloadTvFile(v, streamUri)
-                                                    seekNoticeText = "⚡ Fast Download to TV Started"
-                                                }
+                                                activeVideo?.let { v -> requestVideoDownload(v) }
                                             },
                                             icon = Icons.Default.Refresh,
                                             isPrimary = true,
@@ -3337,10 +3706,7 @@ fun TvVideoPlayerScreen(
                                     TvButton(
                                         text = "⚡ Download to TV (Offline)",
                                         onClick = {
-                                            activeVideo?.let { v ->
-                                                viewModel.downloadTvFile(v, streamUri)
-                                                seekNoticeText = "⚡ Fast Download to TV Started"
-                                            }
+                                            activeVideo?.let { v -> requestVideoDownload(v) }
                                         },
                                         icon = Icons.Default.Download,
                                         isPrimary = true,
@@ -3526,6 +3892,35 @@ fun TvVideoPlayerScreen(
                 }
             }
         }
+
+        // SD Card vs Internal Storage Picker Dialog (only shown when SD Card / external drive is present)
+        if (showDownloadStoragePicker && pendingDownloadItem != null) {
+            val targetVideo = pendingDownloadItem!!
+            TvDownloadStorageDialog(
+                videoName = targetVideo.name,
+                videoSizeBytes = targetVideo.sizeBytes,
+                storageOptions = availableStorageOptions,
+                onSelect = { chosenStorage ->
+                    showDownloadStoragePicker = false
+                    pendingDownloadItem = null
+                    viewModel.downloadTvFile(targetVideo, streamUri, chosenStorage)
+                    isSeekNoticeSkip = false
+                    seekTargetPreviewMs = null
+                    seekNoticeText = "⚡ Fast Download to ${chosenStorage.shortLabel} Started"
+                    seekNoticeSeq++
+                    try {
+                        playerFocusRequester.requestFocus()
+                    } catch (_: Exception) {}
+                },
+                onDismiss = {
+                    showDownloadStoragePicker = false
+                    pendingDownloadItem = null
+                    try {
+                        playerFocusRequester.requestFocus()
+                    } catch (_: Exception) {}
+                }
+            )
+        }
     }
 }
 
@@ -3540,14 +3935,38 @@ fun TvPhotoViewerScreen(
     val items by viewModel.tvMediaList.collectAsState()
     val tvConnected by viewModel.tvConnected.collectAsState()
     val overscan by viewModel.tvOverscanPadding.collectAsState()
-    val photos = items.filter { it.type == MediaType.PHOTO }
+    val photos = remember(items) { items.filter { it.type == MediaType.PHOTO } }
     val activeIdx by viewModel.activePhotoIndex.collectAsState()
     val isSlideshow by viewModel.isPhotoSlideshowActive.collectAsState()
+    val context = LocalContext.current
 
     val currentPhoto = photos.getOrNull(activeIdx)
     val photoFocusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         photoFocusRequester.requestFocus()
+    }
+
+    // Preload next & previous full-HD TV photos into Coil cache for instant zero-lag flipping
+    LaunchedEffect(activeIdx, photos) {
+        if (photos.size > 1) {
+            val loader = context.imageLoader
+            val neighbors = listOf((activeIdx + 1) % photos.size, (activeIdx - 1 + photos.size) % photos.size)
+            neighbors.distinct().forEach { idx ->
+                val uri = photos.getOrNull(idx)?.let { it.contentUri ?: it.thumbnailUri }
+                if (!uri.isNullOrBlank()) {
+                    loader.enqueue(
+                        ImageRequest.Builder(context)
+                            .data(uri)
+                            .size(1920, 1080)
+                            .precision(Precision.INEXACT)
+                            .bitmapConfig(Bitmap.Config.RGB_565)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .build()
+                    )
+                }
+            }
+        }
     }
 
     Box(
@@ -3581,8 +4000,19 @@ fun TvPhotoViewerScreen(
             }
     ) {
         if (currentPhoto != null) {
+            val fullPhotoRequest = remember(currentPhoto.id, currentPhoto.contentUri, currentPhoto.thumbnailUri) {
+                ImageRequest.Builder(context)
+                    .data(currentPhoto.contentUri ?: currentPhoto.thumbnailUri)
+                    .size(1920, 1080)
+                    .precision(Precision.INEXACT)
+                    .bitmapConfig(Bitmap.Config.RGB_565)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .crossfade(120)
+                    .build()
+            }
             AsyncImage(
-                model = currentPhoto.contentUri ?: currentPhoto.thumbnailUri,
+                model = fullPhotoRequest,
                 contentDescription = currentPhoto.name,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Fit
@@ -3830,9 +4260,7 @@ fun TvFolderBrowserScreen(
         TvHeader(title = "Phone Shared Folders", onBack = onBack)
         Spacer(modifier = Modifier.height(20.dp))
 
-        val allowedFolders = folders.filter { it.isAuthorized }
-
-        if (allowedFolders.isEmpty()) {
+        if (folders.isEmpty()) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
@@ -3863,30 +4291,42 @@ fun TvFolderBrowserScreen(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
             ) {
-                items(allowedFolders) { folder ->
+                items(
+                    items = folders,
+                    key = { it.path.ifBlank { it.name } },
+                    contentType = { "folder_card" }
+                ) { folder ->
                     val interactionSource = remember { MutableInteractionSource() }
                     val isFocused by interactionSource.collectIsFocusedAsState()
-                    val scale by animateFloatAsState(if (isFocused) 1.05f else 1f, label = "folderScale")
+                    val scale by animateFloatAsState(
+                        targetValue = if (isFocused) 1.045f else 1f,
+                        animationSpec = TvFocusAnimSpec,
+                        label = "folderScale"
+                    )
 
                     Card(
                         colors = CardDefaults.cardColors(containerColor = if (isFocused) TvCardFocused else DarkSurfaceCard),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = TvCardShape16,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .zIndex(if (isFocused) 2f else 0f)
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = LocalIndication.current
+                            ) { viewModel.navigateTv(TvScreen.VIDEOS) }
                             .graphicsLayer { scaleX = scale; scaleY = scale }
-                            .focusable(interactionSource = interactionSource)
-                            .clickable { viewModel.navigateTv(TvScreen.VIDEOS) }
-                            .border(if (isFocused) 3.dp else 1.5.dp, if (isFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(16.dp))
+                            .border(if (isFocused) 3.dp else 1.5.dp, if (isFocused) TvFocusBorder else DarkBorder, TvCardShape16)
                     ) {
                         Column(modifier = Modifier.padding(20.dp)) {
                             Icon(Icons.Default.Folder, contentDescription = null, tint = if (isFocused) Color.White else CyanAccent, modifier = Modifier.size(40.dp))
                             Spacer(modifier = Modifier.height(14.dp))
-                            Text(folder.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
-                            Text(folder.path, style = MaterialTheme.typography.bodySmall, color = TextMuted, maxLines = 1)
+                            Text(folder.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(folder.path, style = MaterialTheme.typography.bodySmall, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Spacer(modifier = Modifier.height(10.dp))
-                            Text("${folder.itemCount} Items Shared • Tap OK to open", style = MaterialTheme.typography.labelSmall, color = NeonEmerald)
+                            Text("${folder.itemCount} Items Shared • Tap OK to open", style = MaterialTheme.typography.labelSmall, color = NeonEmerald, maxLines = 1)
                         }
                     }
                 }
@@ -3925,21 +4365,35 @@ fun TvDownloadsScreen(
                 }
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(downloads) { item ->
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(vertical = 8.dp)
+            ) {
+                items(
+                    items = downloads,
+                    key = { it.id },
+                    contentType = { "download_row" }
+                ) { item ->
                     val interactionSource = remember { MutableInteractionSource() }
                     val isFocused by interactionSource.collectIsFocusedAsState()
-                    val scale by animateFloatAsState(if (isFocused) 1.03f else 1f, label = "dlScale")
+                    val scale by animateFloatAsState(
+                        targetValue = if (isFocused) 1.025f else 1f,
+                        animationSpec = TvFocusAnimSpec,
+                        label = "dlScale"
+                    )
 
                     Card(
                         colors = CardDefaults.cardColors(containerColor = if (isFocused) TvCardFocused else DarkSurfaceCard),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = TvCardShape14,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .zIndex(if (isFocused) 2f else 0f)
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = LocalIndication.current
+                            ) { viewModel.playTvVideo(item) }
                             .graphicsLayer { scaleX = scale; scaleY = scale }
-                            .focusable(interactionSource = interactionSource)
-                            .clickable { viewModel.playTvVideo(item) }
-                            .border(if (isFocused) 3.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(14.dp))
+                            .border(if (isFocused) 3.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, TvCardShape14)
                     ) {
                         Row(
                             modifier = Modifier.padding(18.dp),
@@ -3948,8 +4402,9 @@ fun TvDownloadsScreen(
                             Icon(Icons.Default.Movie, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(36.dp))
                             Spacer(modifier = Modifier.width(18.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(item.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
-                                Text("${item.formattedSize} • Stored on Android TV • Ready to Play", style = MaterialTheme.typography.bodySmall, color = NeonEmerald)
+                                Text(item.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val storedWhere = item.folderName.ifBlank { "Internal Storage" }
+                                Text("${item.formattedSize} • Stored on $storedWhere • Ready to Play", style = MaterialTheme.typography.bodySmall, color = NeonEmerald, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             TvButton(
                                 text = "Play",
@@ -4605,22 +5060,18 @@ fun TvIconButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (isFocused) 1.18f else 1f, label = "iconBtnScale")
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.16f else 1f,
+        animationSpec = TvFocusAnimSpec,
+        label = "iconBtnScale"
+    )
 
     Box(
         modifier = modifier
             .size(46.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(CircleShape)
-            .background(if (isFocused) TvFocusBorder else DarkSurfaceCard)
-            .border(
-                if (isFocused) 2.5.dp else 1.dp,
-                if (isFocused) Color.White else DarkBorder,
-                CircleShape
-            )
-            .focusable(interactionSource = interactionSource)
+            .zIndex(if (isFocused) 2f else 0f)
             .onKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && 
+                if (event.type == KeyEventType.KeyDown &&
                     (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.Spacebar)) {
                     if (event.nativeKeyEvent.repeatCount == 0) {
                         onClick()
@@ -4628,7 +5079,19 @@ fun TvIconButton(
                     true
                 } else false
             }
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(CircleShape)
+            .background(if (isFocused) TvFocusBorder else DarkSurfaceCard)
+            .border(
+                if (isFocused) 2.5.dp else 1.dp,
+                if (isFocused) Color.White else DarkBorder,
+                CircleShape
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -4651,7 +5114,11 @@ fun TvButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (isFocused) 1.08f else 1f, label = "btnScale")
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.07f else 1f,
+        animationSpec = TvFocusAnimSpec,
+        label = "btnScale"
+    )
 
     val containerColor = when {
         isFocused -> TvFocusBorder
@@ -4664,17 +5131,17 @@ fun TvButton(
         else -> TextPrimary
     }
 
-    var baseModifier = modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+    var baseModifier = modifier.zIndex(if (isFocused) 2f else 0f)
     if (focusRequester != null) {
         baseModifier = baseModifier.focusRequester(focusRequester)
     }
 
     Button(
         onClick = onClick,
+        interactionSource = interactionSource,
         modifier = baseModifier
-            .focusable(interactionSource = interactionSource)
             .onKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && 
+                if (event.type == KeyEventType.KeyDown &&
                     (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.Spacebar)) {
                     if (event.nativeKeyEvent.repeatCount == 0) {
                         onClick()
@@ -4682,6 +5149,7 @@ fun TvButton(
                     true
                 } else false
             }
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .border(
                 if (isFocused) 3.dp else 1.dp,
                 if (isFocused) TvFocusBorder else DarkBorder,
@@ -4708,25 +5176,33 @@ fun TvActionTile(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (isFocused) 1.04f else 1f, label = "tileScale")
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.035f else 1f,
+        animationSpec = TvFocusAnimSpec,
+        label = "tileScale"
+    )
 
     var baseModifier = Modifier
         .fillMaxWidth()
-        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .zIndex(if (isFocused) 2f else 0f)
     if (focusRequester != null) {
         baseModifier = baseModifier.focusRequester(focusRequester)
     }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = if (isFocused) TvCardFocused else DarkSurfaceCard),
-        shape = RoundedCornerShape(14.dp),
+        shape = TvCardShape14,
         modifier = baseModifier
-            .focusable(interactionSource = interactionSource)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .border(
                 if (isFocused) 3.dp else 1.dp,
                 if (isFocused) TvFocusBorder else DarkBorder,
-                RoundedCornerShape(14.dp)
+                TvCardShape14
             )
     ) {
         Row(
@@ -4778,25 +5254,33 @@ fun TvDeviceRow(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (isFocused) 1.03f else 1f, label = "rowScale")
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.03f else 1f,
+        animationSpec = TvFocusAnimSpec,
+        label = "rowScale"
+    )
 
     var baseModifier = Modifier
         .fillMaxWidth()
-        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .zIndex(if (isFocused) 2f else 0f)
     if (focusRequester != null) {
         baseModifier = baseModifier.focusRequester(focusRequester)
     }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = if (isFocused) TvCardFocused else DarkSurfaceCard),
-        shape = RoundedCornerShape(14.dp),
+        shape = TvCardShape14,
         modifier = baseModifier
-            .focusable(interactionSource = interactionSource)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .border(
                 if (isFocused) 3.dp else 1.dp,
                 if (isFocused) TvFocusBorder else if (isOnline) NeonEmerald.copy(alpha = 0.5f) else DarkBorder,
-                RoundedCornerShape(14.dp)
+                TvCardShape14
             )
     ) {
         Row(
@@ -4842,7 +5326,12 @@ fun TvVideoCard(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (isFocused) 1.07f else 1f, label = "videoScale")
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.07f else 1f,
+        animationSpec = TvFocusAnimSpec,
+        label = "videoScale"
+    )
+    val thumbRequest = rememberTvThumbnailRequest(item.thumbnailUri, 460, 260)
 
     val hasSavedProgress = playbackProgress != null && playbackProgress.positionMs > 2000L && !playbackProgress.isCompleted
     val canDeleteResume = hasSavedProgress && onDeleteResume != null
@@ -4852,12 +5341,13 @@ fun TvVideoCard(
 
     val baseModifier = modifier
         .width(230.dp)
-        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .height(198.dp)
+        .zIndex(if (isFocused) 2f else 0f)
         .focusRequester(cardFocusRequester)
 
     Card(
         colors = CardDefaults.cardColors(containerColor = if (isFocused) TvCardFocused else TvCardUnfocused),
-        shape = RoundedCornerShape(14.dp),
+        shape = TvCardShape14,
         modifier = baseModifier
             .onPreviewKeyEvent { keyEvent ->
                 if (canDeleteResume && !showDeleteOverlay && (keyEvent.key == Key.DirectionCenter || keyEvent.key == Key.Enter)) {
@@ -4871,7 +5361,6 @@ fun TvVideoCard(
                     } else false
                 } else false
             }
-            .focusable(enabled = !showDeleteOverlay, interactionSource = interactionSource)
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
@@ -4881,7 +5370,8 @@ fun TvVideoCard(
                     { showDeleteOverlay = true }
                 } else null
             )
-            .border(if (isFocused) 3.5.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(14.dp))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .border(if (isFocused) 3.5.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, TvCardShape14)
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Column {
@@ -4894,11 +5384,7 @@ fun TvVideoCard(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF1E293B), Color(0xFF0F172A))
-                                )
-                            ),
+                            .background(TvCardPlaceholderBrush),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -4908,12 +5394,9 @@ fun TvVideoCard(
                             modifier = Modifier.size(38.dp)
                         )
                     }
-                    if (!item.thumbnailUri.isNullOrBlank()) {
+                    if (thumbRequest != null) {
                         AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(item.thumbnailUri)
-                                .crossfade(true)
-                                .build(),
+                            model = thumbRequest,
                             contentDescription = item.name,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
@@ -4966,17 +5449,26 @@ fun TvVideoCard(
                         text = item.name,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                         color = if (isFocused) CyanAccent else TextPrimary,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     if (hasSavedProgress) {
                         Text(
                             text = "Watched ${playbackProgress!!.formattedPosition} (${(playbackProgress.progressFraction * 100).toInt()}%)",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = CyanAccent
+                            color = CyanAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     } else {
-                        Text("${item.resolution} • ${item.formattedSize}", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                        Text(
+                            text = "${item.resolution} • ${item.formattedSize}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -5011,7 +5503,12 @@ fun TvContinueWatchingCard(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (isFocused) 1.07f else 1f, label = "cwScale")
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.07f else 1f,
+        animationSpec = TvFocusAnimSpec,
+        label = "cwScale"
+    )
+    val thumbRequest = rememberTvThumbnailRequest(record.thumbnailUri, 520, 260)
 
     var showDeleteOverlay by remember(record.videoKey) { mutableStateOf(false) }
     var suppressNextKeyUp by remember { mutableStateOf(false) }
@@ -5019,10 +5516,11 @@ fun TvContinueWatchingCard(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = if (isFocused) TvCardFocused else DarkSurfaceCard),
-        shape = RoundedCornerShape(14.dp),
+        shape = TvCardShape14,
         modifier = modifier
             .width(260.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .height(202.dp)
+            .zIndex(if (isFocused) 2f else 0f)
             .focusRequester(cardFocusRequester)
             .onPreviewKeyEvent { keyEvent ->
                 if (onDeleteResume != null && !showDeleteOverlay && (keyEvent.key == Key.DirectionCenter || keyEvent.key == Key.Enter)) {
@@ -5036,7 +5534,6 @@ fun TvContinueWatchingCard(
                     } else false
                 } else false
             }
-            .focusable(enabled = !showDeleteOverlay, interactionSource = interactionSource)
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
@@ -5046,7 +5543,8 @@ fun TvContinueWatchingCard(
                     { showDeleteOverlay = true }
                 } else null
             )
-            .border(if (isFocused) 3.5.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(14.dp))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .border(if (isFocused) 3.5.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, TvCardShape14)
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Column {
@@ -5059,11 +5557,7 @@ fun TvContinueWatchingCard(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF1E293B), Color(0xFF0F172A))
-                                )
-                            ),
+                            .background(TvCardPlaceholderBrush),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -5073,12 +5567,9 @@ fun TvContinueWatchingCard(
                             modifier = Modifier.size(38.dp)
                         )
                     }
-                    if (!record.thumbnailUri.isNullOrBlank()) {
+                    if (thumbRequest != null) {
                         AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(record.thumbnailUri)
-                                .crossfade(true)
-                                .build(),
+                            model = thumbRequest,
                             contentDescription = record.videoName,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
@@ -5128,7 +5619,8 @@ fun TvContinueWatchingCard(
                         text = record.videoName,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                         color = if (isFocused) CyanAccent else TextPrimary,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Row(
@@ -5138,12 +5630,15 @@ fun TvContinueWatchingCard(
                         Text(
                             text = "Watched ${record.formattedPosition}",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = CyanAccent
+                            color = CyanAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "${(record.progressFraction * 100).toInt()}%",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted
+                            color = TextMuted,
+                            maxLines = 1
                         )
                     }
                 }
@@ -5180,16 +5675,24 @@ fun TvCategoryCard(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (isFocused) 1.08f else 1f, label = "catScale")
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.07f else 1f,
+        animationSpec = TvFocusAnimSpec,
+        label = "catScale"
+    )
 
     Card(
         colors = CardDefaults.cardColors(containerColor = if (isFocused) TvCardFocused else DarkSurfaceCard),
-        shape = RoundedCornerShape(16.dp),
+        shape = TvCardShape16,
         modifier = modifier
+            .zIndex(if (isFocused) 2f else 0f)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .focusable(interactionSource = interactionSource)
-            .clickable(onClick = onClick)
-            .border(if (isFocused) 3.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(16.dp))
+            .border(if (isFocused) 3.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, TvCardShape16)
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -5205,7 +5708,14 @@ fun TvCategoryCard(
                 Icon(icon, contentDescription = title, tint = color, modifier = Modifier.size(26.dp))
             }
             Spacer(modifier = Modifier.height(10.dp))
-            Text(title, fontWeight = FontWeight.Bold, color = if (isFocused) Color.White else TextPrimary, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                title,
+                fontWeight = FontWeight.Bold,
+                color = if (isFocused) Color.White else TextPrimary,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -5218,23 +5728,31 @@ fun TvNavPill(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (isFocused) 1.08f else 1f, label = "pillScale")
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.07f else 1f,
+        animationSpec = TvFocusAnimSpec,
+        label = "pillScale"
+    )
 
     Row(
         modifier = Modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(RoundedCornerShape(20.dp))
-            .background(if (isFocused) ElectricBlue.copy(alpha = 0.5f) else DarkSurfaceCard)
-            .border(if (isFocused) 2.5.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(20.dp))
-            .focusable(interactionSource = interactionSource)
+            .zIndex(if (isFocused) 2f else 0f)
             .onKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && 
+                if (event.type == KeyEventType.KeyDown &&
                     (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.Spacebar)) {
                     onClick()
                     true
                 } else false
             }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (isFocused) ElectricBlue.copy(alpha = 0.5f) else DarkSurfaceCard)
+            .border(if (isFocused) 2.5.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(20.dp))
             .padding(horizontal = 14.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -5244,7 +5762,8 @@ fun TvNavPill(
             title,
             color = if (isFocused) Color.White else TextPrimary,
             style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Normal
+            fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1
         )
     }
 }
@@ -5257,24 +5776,32 @@ fun TvControlCircle(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (isFocused) 1.22f else 1f, label = "ctrlScale")
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.18f else 1f,
+        animationSpec = TvFocusAnimSpec,
+        label = "ctrlScale"
+    )
 
     Box(
         modifier = Modifier
             .size(size)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(CircleShape)
-            .background(if (isFocused) TvFocusBorder else Color.White.copy(alpha = 0.2f))
-            .border(if (isFocused) 3.dp else 1.5.dp, if (isFocused) Color.White else Color.White.copy(alpha = 0.6f), CircleShape)
-            .focusable(interactionSource = interactionSource)
+            .zIndex(if (isFocused) 2f else 0f)
             .onKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && 
+                if (event.type == KeyEventType.KeyDown &&
                     (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.Spacebar)) {
                     onClick()
                     true
                 } else false
             }
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(CircleShape)
+            .background(if (isFocused) TvFocusBorder else Color.White.copy(alpha = 0.2f))
+            .border(if (isFocused) 3.dp else 1.5.dp, if (isFocused) Color.White else Color.White.copy(alpha = 0.6f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -5296,22 +5823,30 @@ fun TvKeypadButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (isFocused) 1.12f else 1f, label = "keypadScale")
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.1f else 1f,
+        animationSpec = TvFocusAnimSpec,
+        label = "keypadScale"
+    )
 
     var baseModifier = modifier
         .size(72.dp, 54.dp)
-        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .zIndex(if (isFocused) 2f else 0f)
     if (focusRequester != null) {
         baseModifier = baseModifier.focusRequester(focusRequester)
     }
 
     Box(
         modifier = baseModifier
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(12.dp))
             .background(if (isFocused) ElectricBlue else DarkSurfaceCard)
-            .border(if (isFocused) 2.5.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(12.dp))
-            .focusable(interactionSource = interactionSource)
-            .clickable(onClick = onClick),
+            .border(if (isFocused) 2.5.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center
     ) {
         if (icon != null) {

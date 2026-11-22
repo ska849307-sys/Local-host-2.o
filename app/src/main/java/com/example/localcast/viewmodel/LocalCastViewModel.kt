@@ -15,6 +15,10 @@ import com.example.localcast.model.MediaItem
 import com.example.localcast.model.MediaType
 import com.example.localcast.model.NetworkDiagnosticsInfo
 import com.example.localcast.model.PlaybackProgress
+import com.example.localcast.model.PspHudDefaults
+import com.example.localcast.model.PspHudLayout
+import com.example.localcast.model.PspHudPreset
+import com.example.localcast.model.PspHudState
 import com.example.localcast.model.ServerInfo
 import com.example.localcast.model.ServerStatus
 import com.example.localcast.model.TransferItem
@@ -36,7 +40,9 @@ import com.example.localcast.remote.TvRemoteClient
 import com.example.localcast.remote.TvRemoteCommand
 import com.example.localcast.remote.TvRemoteServer
 import com.example.localcast.remote.TvStatusInfo
+import com.example.localcast.storage.DownloadStorageOption
 import com.example.localcast.storage.MediaRepository
+import com.example.localcast.storage.StorageLocationHelper
 import com.example.localcast.storage.db.AppDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -105,6 +111,7 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         private const val KEY_GAMEPAD_DPAD = "gamepad_dpad_scale"
         private const val KEY_GAMEPAD_ACTION = "gamepad_action_scale"
         private const val KEY_GAMEPAD_STICK = "gamepad_stick_scale"
+        private const val KEY_PSP_HUD_STATE = "psp_hud_advanced_state_v1"
         private const val KEY_TV_HOST = "saved_tv_host"
         private const val KEY_TV_PORT = "saved_tv_port"
         private const val KEY_TV_TOKEN = "saved_tv_token"
@@ -310,6 +317,11 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         )
     )
     val gamepadCustomization: StateFlow<GamepadCustomization> = _gamepadCustomization.asStateFlow()
+
+    private val _pspHudState = MutableStateFlow(
+        PspHudState.fromJsonString(prefs.getString(KEY_PSP_HUD_STATE, null))
+    )
+    val pspHudState: StateFlow<PspHudState> = _pspHudState.asStateFlow()
 
     private val _browserUrl = MutableStateFlow("https://www.google.com")
     val browserUrl: StateFlow<String> = _browserUrl.asStateFlow()
@@ -1049,8 +1061,18 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun downloadTvFile(item: MediaItem, streamUrl: String = "") {
+    fun getDownloadStorageOptions(): List<DownloadStorageOption> {
+        return StorageLocationHelper.getAvailableStorageOptions(getApplication())
+    }
+
+    fun downloadTvFile(
+        item: MediaItem,
+        streamUrl: String = "",
+        storageOption: DownloadStorageOption? = null
+    ) {
         viewModelScope.launch {
+            val resolvedStorage = storageOption ?: StorageLocationHelper.getDefaultInternalOption(getApplication())
+            val destLabel = resolvedStorage.shortLabel
             val transferId = "dl_${item.id}_${System.currentTimeMillis()}"
             repository.addTransfer(
                 TransferItem(
@@ -1059,27 +1081,27 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
                     fileName = item.name,
                     totalBytes = item.sizeBytes,
                     transferredBytes = 0L,
+                    speedBytesPerSec = 0L,
                     status = TransferStatus.ACTIVE,
-                    isDownload = true
+                    isDownload = true,
+                    destinationLabel = destLabel
                 )
             )
-            val startTime = System.currentTimeMillis()
             val result = client.downloadMediaFile(
                 host = _tvHost.value.ifBlank { "127.0.0.1" },
                 port = _tvPort.value,
                 token = _tvSessionToken.value.ifBlank { _serverInfo.value.pinCode },
                 item = item,
-                sourceUri = streamUrl.ifBlank { item.contentUri }
-            ) { downloaded, total ->
-                val elapsedSec = ((System.currentTimeMillis() - startTime) / 1000.0).coerceAtLeast(0.1)
-                val speed = (downloaded / elapsedSec).toLong()
-                repository.updateTransferProgress(transferId, downloaded, speed, total)
+                sourceUri = streamUrl.ifBlank { item.contentUri },
+                targetDirectory = resolvedStorage.directory
+            ) { downloaded, total, realBytesPerSec ->
+                repository.updateTransferProgress(transferId, downloaded, realBytesPerSec, total)
             }
 
             result.onSuccess { savedFile ->
                 repository.completeTransfer(transferId, savedFile.length())
-                repository.addTvDownloadedFile(savedFile, item)
-                _downloadNotice.value = "✓ Saved to TV: ${item.name}"
+                repository.addTvDownloadedFile(savedFile, item, destLabel)
+                _downloadNotice.value = "✓ Saved to $destLabel: ${item.name}"
             }.onFailure { err ->
                 repository.failTransfer(transferId, err.message ?: "Download failed")
                 _downloadNotice.value = "Download error: ${err.message}"
@@ -1344,6 +1366,29 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun resetGamepadCustomization() {
         saveGamepadCustomization(GamepadCustomization())
+    }
+
+    fun savePspHudState(newState: PspHudState) {
+        _pspHudState.value = newState
+        prefs.edit()
+            .putString(KEY_PSP_HUD_STATE, newState.toJsonString())
+            .apply()
+    }
+
+    fun selectPspHudPreset(preset: PspHudPreset) {
+        val updated = _pspHudState.value.copy(activePreset = preset)
+        savePspHudState(updated)
+    }
+
+    fun savePspHudLayout(preset: PspHudPreset, layout: PspHudLayout) {
+        val updated = _pspHudState.value
+            .copy(activePreset = preset)
+            .withPresetLayout(preset, layout)
+        savePspHudState(updated)
+    }
+
+    fun resetPspHudPreset(preset: PspHudPreset) {
+        savePspHudLayout(preset, PspHudDefaults.defaultLayout(preset))
     }
 
     fun setBrowserUrl(url: String) {

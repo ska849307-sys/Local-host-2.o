@@ -15,22 +15,18 @@ object TvBackgroundPermissionManager {
      * Check if app is exempted from battery optimizations (can run unrestricted in background).
      */
     fun isBatteryOptimizationIgnored(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            powerManager?.isIgnoringBatteryOptimizations(context.packageName) ?: false
-        } else {
-            true
-        }
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return powerManager?.isIgnoringBatteryOptimizations(context.packageName) ?: false
     }
 
     /**
-     * Launch system dialog or settings to disable battery optimization for LocalCast TV.
+     * Launch system settings so user can optionally disable battery optimization for LocalCast TV.
      */
     fun requestIgnoreBatteryOptimization(context: Context) {
         startTvBackgroundService(context)
         android.widget.Toast.makeText(context, "Opening TV Settings...", android.widget.Toast.LENGTH_SHORT).show()
 
-        // 1. First priority for Android TV & Google TV: App Details Settings (Always works on all TVs)
+        // 1. First priority for Android TV & Google TV: App Details Settings (Play Store compliant, works on all TVs)
         try {
             val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                 data = Uri.parse("package:${context.packageName}")
@@ -40,25 +36,14 @@ object TvBackgroundPermissionManager {
             return
         } catch (_: Exception) {}
 
-        // 2. Battery optimization request dialog
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            try {
-                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                    data = Uri.parse("package:${context.packageName}")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-                return
-            } catch (_: Exception) {}
-
-            try {
-                val fallbackIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(fallbackIntent)
-                return
-            } catch (_: Exception) {}
-        }
+        // 2. Standard Battery Optimization Settings list (requires no restricted permission)
+        try {
+            val fallbackIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(fallbackIntent)
+            return
+        } catch (_: Exception) {}
 
         // 3. General TV Settings fallback
         try {

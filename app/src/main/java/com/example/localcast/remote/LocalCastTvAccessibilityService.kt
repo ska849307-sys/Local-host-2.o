@@ -56,7 +56,6 @@ class LocalCastTvAccessibilityService : AccessibilityService() {
     }
 
     fun dispatchTap(x: Float, y: Float): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
         val path = Path().apply {
             moveTo(x.coerceAtLeast(0f), y.coerceAtLeast(0f))
         }
@@ -66,7 +65,6 @@ class LocalCastTvAccessibilityService : AccessibilityService() {
     }
 
     fun dispatchSwipe(startX: Float, startY: Float, endX: Float, endY: Float, durationMs: Long = 180L): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
         val path = Path().apply {
             moveTo(startX, startY)
             lineTo(endX, endY)

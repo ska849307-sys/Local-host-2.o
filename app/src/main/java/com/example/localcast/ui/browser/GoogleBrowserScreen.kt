@@ -904,10 +904,12 @@ fun GoogleBrowserScreen(
                             }
 
                             // Touch tracking for touchscreen / mouse emulator support
-                            setOnTouchListener { _, motionEvent ->
+                            setOnTouchListener { view, motionEvent ->
                                 if (motionEvent.action == MotionEvent.ACTION_DOWN || motionEvent.action == MotionEvent.ACTION_MOVE) {
                                     cursorX = motionEvent.x + webViewLeftX
                                     cursorY = motionEvent.y + webViewTopY
+                                } else if (motionEvent.action == MotionEvent.ACTION_UP) {
+                                    view.performClick()
                                 }
                                 false
                             }
@@ -2046,12 +2048,12 @@ fun FreeWifiDialog(
                         ) {
                             MetricCard(
                                 label = "Download",
-                                value = String.format("%.1f Mbps", wifiState.downloadSpeedMbps),
+                                value = String.format(java.util.Locale.US, "%.1f Mbps", wifiState.downloadSpeedMbps),
                                 modifier = Modifier.weight(1f)
                             )
                             MetricCard(
                                 label = "Upload",
-                                value = String.format("%.1f Mbps", wifiState.uploadSpeedMbps),
+                                value = String.format(java.util.Locale.US, "%.1f Mbps", wifiState.uploadSpeedMbps),
                                 modifier = Modifier.weight(1f)
                             )
                             MetricCard(

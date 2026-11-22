@@ -102,5 +102,103 @@ class LocalNetworkAndStreamingTest {
         )
         assertTrue(timeoutMsg.contains("Connection to phone interrupted", ignoreCase = true))
     }
+
+    @Test
+    fun downloadSpeedTracker_tracksRealInstantaneousSaveSpeed() {
+        val tracker = com.example.localcast.storage.DownloadSpeedTracker(windowMs = 1_500L)
+        tracker.reset(initialTimestampMs = 1_000L)
+
+        // 10 MB written in 0.5 seconds -> 20 MB/s
+        val speed1 = tracker.record(totalBytesWritten = 10L * 1024L * 1024L, nowMs = 1_500L)
+        assertEquals(20L * 1024L * 1024L, speed1)
+
+        // Next 2 seconds pass with only 2 MB more written -> sliding window drops old fast burst and shows true real speed!
+        tracker.record(totalBytesWritten = 11L * 1024L * 1024L, nowMs = 2_500L)
+        val speed2 = tracker.record(totalBytesWritten = 12L * 1024L * 1024L, nowMs = 3_500L)
+        assertEquals(1L * 1024L * 1024L, speed2)
+    }
+
+    @Test
+    fun storageLocationHelper_detectsSdCardPresenceAndSpaceChecks() {
+        val internalOnly = listOf(
+            com.example.localcast.storage.DownloadStorageOption(
+                id = "internal_primary",
+                type = com.example.localcast.storage.DownloadStorageType.INTERNAL,
+                label = "Internal Storage",
+                subtitle = "TV Built-in Storage",
+                directory = java.io.File("/tmp/internal"),
+                freeBytes = 4L * 1024L * 1024L * 1024L,
+                totalBytes = 16L * 1024L * 1024L * 1024L
+            )
+        )
+        assertFalse(com.example.localcast.storage.StorageLocationHelper.hasRemovableSdCard(internalOnly))
+        assertEquals("4.0 GB", internalOnly[0].formattedFreeSpace)
+        assertTrue(internalOnly[0].hasEnoughSpace(1_000_000_000L))
+        assertFalse(internalOnly[0].hasEnoughSpace(5_000_000_000L))
+
+        val withSdCard = internalOnly + com.example.localcast.storage.DownloadStorageOption(
+            id = "sd_card_1",
+            type = com.example.localcast.storage.DownloadStorageType.SD_CARD,
+            label = "SD Card",
+            subtitle = "External Removable Storage",
+            directory = java.io.File("/tmp/sdcard"),
+            freeBytes = 28L * 1024L * 1024L * 1024L,
+            totalBytes = 64L * 1024L * 1024L * 1024L
+        )
+        assertTrue(com.example.localcast.storage.StorageLocationHelper.hasRemovableSdCard(withSdCard))
+        assertEquals("SD Card", withSdCard[1].shortLabel)
+    }
+
+    @Test
+    fun pspHudState_supportsAll12ButtonsPresetsClampingAndPersistenceRoundTrip() {
+        val initial = com.example.localcast.model.PspHudState()
+        assertEquals(com.example.localcast.model.PspHudPreset.HUD_1, initial.activePreset)
+        assertEquals(12, com.example.localcast.model.PspHudButtonId.entries.size)
+
+        // Customize Cross, L2, and Analog in HUD 2 (including out-of-range clamping check)
+        val editedHud2 = initial.layoutFor(com.example.localcast.model.PspHudPreset.HUD_2)
+            .updateButton(com.example.localcast.model.PspHudButtonId.CROSS) {
+                it.copy(xFraction = 0.79f, yFraction = 0.66f, sizePercent = 250, opacityPercent = -10, visible = false)
+            }
+            .updateButton(com.example.localcast.model.PspHudButtonId.L2) {
+                it.copy(xFraction = 0.22f, yFraction = 0.16f, sizePercent = 145, opacityPercent = 65, visible = true)
+            }
+            .updateButton(com.example.localcast.model.PspHudButtonId.ANALOG) {
+                it.copy(sizePercent = 10, opacityPercent = 120)
+            }
+
+        val updatedState = initial
+            .copy(activePreset = com.example.localcast.model.PspHudPreset.HUD_2)
+            .withPresetLayout(com.example.localcast.model.PspHudPreset.HUD_2, editedHud2)
+
+        // Persist to JSON and restore as on app restart
+        val serialized = updatedState.toJsonString()
+        val restored = com.example.localcast.model.PspHudState.fromJsonString(serialized)
+
+        assertEquals(com.example.localcast.model.PspHudPreset.HUD_2, restored.activePreset)
+        val cross = restored.currentLayout.getButton(com.example.localcast.model.PspHudButtonId.CROSS)
+        assertEquals(0.79f, cross.xFraction, 0.001f)
+        assertEquals(0.66f, cross.yFraction, 0.001f)
+        assertEquals(200, cross.sizePercent) // clamped to 200%
+        assertEquals(0, cross.opacityPercent) // clamped to 0%
+        assertFalse(cross.visible)
+
+        val l2 = restored.currentLayout.getButton(com.example.localcast.model.PspHudButtonId.L2)
+        assertEquals(145, l2.sizePercent)
+        assertEquals(65, l2.opacityPercent)
+        assertTrue(l2.visible)
+
+        val analog = restored.currentLayout.getButton(com.example.localcast.model.PspHudButtonId.ANALOG)
+        assertEquals(20, analog.sizePercent) // clamped to 20%
+        assertEquals(100, analog.opacityPercent) // clamped to 100%
+
+        // Ensure HUD 1 remained independent & untouched
+        val hud1Cross = restored.layoutFor(com.example.localcast.model.PspHudPreset.HUD_1)
+            .getButton(com.example.localcast.model.PspHudButtonId.CROSS)
+        assertTrue(hud1Cross.visible)
+        assertEquals(100, hud1Cross.sizePercent)
+    }
 }
+
+
 

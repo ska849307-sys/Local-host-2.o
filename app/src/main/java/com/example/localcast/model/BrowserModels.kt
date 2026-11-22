@@ -1,5 +1,7 @@
 package com.example.localcast.model
 
+import java.util.Locale
+
 data class VpnServer(
     val id: String,
     val country: String,
@@ -25,9 +27,9 @@ data class VpnState(
         get() {
             val mb = dataEncryptedBytes.toDouble() / (1024 * 1024)
             return if (mb >= 1024) {
-                String.format("%.2f GB", mb / 1024)
+                String.format(Locale.US, "%.2f GB", mb / 1024)
             } else {
-                String.format("%.1f MB", mb)
+                String.format(Locale.US, "%.1f MB", mb)
             }
         }
 
@@ -37,9 +39,9 @@ data class VpnState(
             val secs = connectionDurationSec % 60
             val hours = mins / 60
             return if (hours > 0) {
-                String.format("%02d:%02d:%02d", hours, mins % 60, secs)
+                String.format(Locale.US, "%02d:%02d:%02d", hours, mins % 60, secs)
             } else {
-                String.format("%02d:%02d", mins, secs)
+                String.format(Locale.US, "%02d:%02d", mins, secs)
             }
         }
 }

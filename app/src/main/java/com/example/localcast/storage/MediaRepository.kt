@@ -299,9 +299,9 @@ class MediaRepository(private val context: Context) {
         val target = currentList.find { it.id == folderId } ?: return
         val newAuth = !target.isAuthorized
 
-        // Persist immediately to SharedPreferences with synchronous commit()
+        // Persist asynchronously to SharedPreferences to avoid main-thread disk I/O
         val key = getFolderPrefKey(target.name)
-        prefs.edit().putBoolean(key, newAuth).commit()
+        prefs.edit().putBoolean(key, newAuth).apply()
 
         _authorizedFolders.value = currentList.map {
             if (it.id == folderId) it.copy(isAuthorized = newAuth) else it
@@ -314,14 +314,14 @@ class MediaRepository(private val context: Context) {
         _authorizedFolders.value.forEach { folder ->
             editor.putBoolean(getFolderPrefKey(folder.name), folder.isAuthorized)
         }
-        val success = editor.commit()
+        editor.apply()
         filterAuthorizedMedia()
-        return success
+        return true
     }
 
     fun setFolderAuthorization(folderName: String, isAuthorized: Boolean) {
         val key = getFolderPrefKey(folderName)
-        prefs.edit().putBoolean(key, isAuthorized).commit()
+        prefs.edit().putBoolean(key, isAuthorized).apply()
 
         _authorizedFolders.value = _authorizedFolders.value.map {
             if (it.name.equals(folderName, ignoreCase = true)) it.copy(isAuthorized = isAuthorized) else it
@@ -335,7 +335,7 @@ class MediaRepository(private val context: Context) {
             editor.putBoolean(getFolderPrefKey(it.name), authorize)
             it.copy(isAuthorized = authorize)
         }
-        editor.commit()
+        editor.apply()
         _authorizedFolders.value = updated
         filterAuthorizedMedia()
     }
@@ -482,19 +482,27 @@ class MediaRepository(private val context: Context) {
         }
     }
 
-    fun addTvDownloadedFile(file: File, originalItem: MediaItem) {
+    fun addTvDownloadedFile(
+        file: File,
+        originalItem: MediaItem,
+        storageLabel: String? = null
+    ) {
+        val resolvedStorage = storageLabel?.takeIf { it.isNotBlank() }
+            ?: if (StorageLocationHelper.isFileOnSdCard(context, file)) "SD Card" else "Internal Storage"
         val downloadedItem = originalItem.copy(
-            id = "local_tv_${file.name}",
+            id = "local_tv_${file.absolutePath.hashCode()}_${file.name}",
             originalId = originalItem.id,
             name = file.name,
             contentUri = Uri.fromFile(file).toString(),
             thumbnailUri = Uri.fromFile(file).toString(),
             sizeBytes = file.length(),
-            folderName = "TV Movies Storage",
+            folderName = resolvedStorage,
             format = "Downloaded Video",
             isSample = false
         )
-        _tvDownloads.value = listOf(downloadedItem) + _tvDownloads.value.filter { it.name != file.name }
+        _tvDownloads.value = listOf(downloadedItem) + _tvDownloads.value.filter {
+            it.contentUri != downloadedItem.contentUri && it.name != file.name
+        }
     }
 
     fun deleteTvDownloadedFile(id: String) {
@@ -514,22 +522,30 @@ class MediaRepository(private val context: Context) {
     fun loadTvDownloadedFiles(): List<MediaItem> {
         val list = mutableListOf<MediaItem>()
 
-        // 1. Scan App External Movies directory and its LocalCast subfolder
-        context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)?.let { moviesDir ->
-            scanDirectoryForVideos(moviesDir, list)
-            val sub = File(moviesDir, "LocalCast")
-            if (sub.exists()) scanDirectoryForVideos(sub, list)
+        // 1. Scan ALL external Movies volumes (index 0 = Internal Storage, index >= 1 = SD Card / USB)
+        val externalMovieDirs = try {
+            context.getExternalFilesDirs(Environment.DIRECTORY_MOVIES)
+        } catch (_: Exception) {
+            emptyArray()
+        }
+        externalMovieDirs.forEachIndexed { index, moviesDir ->
+            if (moviesDir != null && moviesDir.exists()) {
+                val storageTag = if (index == 0) "Internal Storage" else "SD Card"
+                scanDirectoryForVideos(moviesDir, list, storageTag)
+                val sub = File(moviesDir, "LocalCast")
+                if (sub.exists()) scanDirectoryForVideos(sub, list, storageTag)
+            }
         }
 
         // 2. Scan App Internal filesDir downloads (legacy and fallback)
         val internalDir = File(context.filesDir, "downloads")
-        scanDirectoryForVideos(internalDir, list)
+        scanDirectoryForVideos(internalDir, list, "Internal Storage")
 
         // 3. Scan Public Movies / LocalCast directory if readable
         try {
             val publicDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "LocalCast")
             if (publicDir.exists()) {
-                scanDirectoryForVideos(publicDir, list)
+                scanDirectoryForVideos(publicDir, list, "Internal Storage")
             }
         } catch (_: Exception) {}
 
@@ -537,26 +553,31 @@ class MediaRepository(private val context: Context) {
         return list
     }
 
-    private fun scanDirectoryForVideos(dir: File, list: MutableList<MediaItem>) {
+    private fun scanDirectoryForVideos(
+        dir: File,
+        list: MutableList<MediaItem>,
+        storageLabel: String = "Internal Storage"
+    ) {
         if (!dir.exists() || !dir.isDirectory) return
         val files = dir.listFiles() ?: return
         for (file in files) {
             if (file.isFile && file.length() > 0 && !file.name.endsWith(".tmp") && !file.name.contains(".part")) {
                 val ext = file.extension.lowercase()
                 if (ext in listOf("mp4", "mkv", "avi", "mov", "webm", "ts", "flv", "3gp", "m4v")) {
-                    if (list.none { it.name == file.name }) {
+                    val fileUri = Uri.fromFile(file).toString()
+                    if (list.none { it.contentUri == fileUri || it.name == file.name }) {
                         list.add(
                             MediaItem(
-                                id = "local_tv_${file.name}",
+                                id = "local_tv_${file.absolutePath.hashCode()}_${file.name}",
                                 name = file.name,
                                 type = MediaType.VIDEO,
                                 sizeBytes = file.length(),
                                 durationMs = 600000L, // Fallback duration
                                 resolution = "TV Local",
                                 mimeType = guessMimeType(file.name),
-                                contentUri = Uri.fromFile(file).toString(),
-                                thumbnailUri = Uri.fromFile(file).toString(),
-                                folderName = "TV Movies Storage",
+                                contentUri = fileUri,
+                                thumbnailUri = fileUri,
+                                folderName = storageLabel,
                                 format = "Downloaded Video",
                                 isSample = false
                             )

@@ -643,7 +643,7 @@ class LocalNanoHttpServer(
                     if (offset > 0L) {
                         fis.channel.position(offset)
                     }
-                    val buffered = java.io.BufferedInputStream(fis, 128 * 1024)
+                    val buffered = java.io.BufferedInputStream(fis, 512 * 1024)
                     return BoundedInputStream(buffered, length, pfd)
                 }
             } catch (_: Exception) {
@@ -653,7 +653,7 @@ class LocalNanoHttpServer(
                     val input = context.contentResolver.openInputStream(uri)
                     if (input != null) {
                         skipFully(input, offset)
-                        return BoundedInputStream(java.io.BufferedInputStream(input, 128 * 1024), length)
+                        return BoundedInputStream(java.io.BufferedInputStream(input, 512 * 1024), length)
                     }
                 } catch (_: Exception) {}
             }
@@ -669,7 +669,7 @@ class LocalNanoHttpServer(
                     if (offset > 0L) {
                         fis.channel.position(offset)
                     }
-                    return BoundedInputStream(java.io.BufferedInputStream(fis, 128 * 1024), length)
+                    return BoundedInputStream(java.io.BufferedInputStream(fis, 512 * 1024), length)
                 }
             } catch (_: Exception) {}
         }

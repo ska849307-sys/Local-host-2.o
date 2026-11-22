@@ -246,6 +246,13 @@ fun NativeFallbackVideoSurface(
         }
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            surfaceRef?.release()
+            surfaceRef = null
+        }
+    }
+
     AndroidView(
         factory = { ctx ->
             TextureView(ctx).apply {
@@ -255,6 +262,7 @@ fun NativeFallbackVideoSurface(
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                         viewWidth = w
                         viewHeight = h
+                        surfaceRef?.release()
                         surfaceRef = Surface(st)
                     }
 

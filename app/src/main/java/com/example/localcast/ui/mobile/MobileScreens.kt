@@ -198,7 +198,11 @@ private fun formatDurationMs(ms: Long): String {
     val sec = totalSec % 60
     val min = (totalSec / 60) % 60
     val hr = totalSec / 3600
-    return if (hr > 0) String.format("%d:%02d:%02d", hr, min, sec) else String.format("%02d:%02d", min, sec)
+    return if (hr > 0) {
+        String.format(java.util.Locale.US, "%d:%02d:%02d", hr, min, sec)
+    } else {
+        String.format(java.util.Locale.US, "%02d:%02d", min, sec)
+    }
 }
 
 private fun persistAndRegisterPickedUri(
@@ -1465,10 +1469,10 @@ fun MobileVideoPlayerDialog(
         }
     }
 
-    // Auto-clear skip badge after 2.4s (aligned with TvSeekManager 2.5s session window)
+    // Auto-clear skip effect after ~1 second (850ms hold + 150ms fade-out)
     LaunchedEffect(skipNoticeSeq, skipBadgeText) {
         if (skipBadgeText != null) {
-            delay(2400L)
+            delay(850L)
             skipBadgeText = null
             skipTargetPreviewMs = null
         }
@@ -1562,7 +1566,11 @@ fun MobileVideoPlayerDialog(
                 // Full-bleed Video Surface using TextureView inside Compose Dialog (zero resize flicker when UI hides/shows)
                 AndroidView(
                     factory = { ctx ->
-                        val view = LayoutInflater.from(ctx).inflate(R.layout.localcast_texture_player_view, null, false) as PlayerView
+                        val view = LayoutInflater.from(ctx).inflate(
+                            R.layout.localcast_texture_player_view,
+                            android.widget.FrameLayout(ctx),
+                            false
+                        ) as PlayerView
                         view.apply {
                             player = exoPlayer
                             useController = false
