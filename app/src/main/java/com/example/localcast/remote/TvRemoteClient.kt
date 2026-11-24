@@ -86,6 +86,7 @@ class TvRemoteClient {
                         isBackgroundActive = true,
                         isAccessibilityEnabled = json.optBoolean("isAccessibilityEnabled", false),
                         isBatteryOptimizationIgnored = json.optBoolean("isBatteryOptimizationIgnored", false),
+                        activeAppOrScreen = json.optString("activeApp", "Android TV"),
                         volumeLevel = json.optInt("volumePercent", 50)
                     )
                     Result.success(status)

@@ -66,6 +66,16 @@ class LocalCastTvBackgroundService : Service() {
         } catch (_: Exception) {}
 
         // Start TV Remote HTTP Server on port 8088
+        ensureRemoteServerRunning()
+    }
+
+    @Synchronized
+    private fun ensureRemoteServerRunning() {
+        val current = remoteServer
+        if (current != null && current.isAlive) return
+        try {
+            current?.stop()
+        } catch (_: Exception) {}
         try {
             remoteServer = TvRemoteServer(
                 context = applicationContext,
@@ -83,6 +93,7 @@ class LocalCastTvBackgroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureRemoteServerRunning()
         return START_STICKY
     }
 

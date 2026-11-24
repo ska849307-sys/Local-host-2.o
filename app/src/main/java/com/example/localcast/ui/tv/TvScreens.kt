@@ -251,6 +251,14 @@ private class TvShelfFocusTracker {
     var focusedPhotoIdx: Int = 0
     var focusedMusicIdx: Int = 0
     var isHorizontalNav: Boolean = false
+    var activeSection: String = ""
+
+    fun onSectionFocused(section: String) {
+        if (activeSection != section) {
+            activeSection = section
+            isHorizontalNav = false
+        }
+    }
 }
 
 /**
@@ -296,17 +304,31 @@ private class TvStableVerticalBringIntoViewSpec(
         if (containerSize <= 0f || size <= 0f) return 0f
         val trailingEdge = offset + size
         if (isHorizontalNavProvider()) {
-            // While gliding Left/Right inside the currently visible shelf, keep vertical scroll locked.
-            val isVisibleOnScreen = trailingEdge > 0f && offset < containerSize
-            if (isVisibleOnScreen) return 0f
+            // While gliding Left/Right inside a shelf, lock vertical scroll ONLY if the focused
+            // item is already completely inside the visible viewport (never if partially clipped).
+            val isFullyVisible = offset >= 0f && trailingEdge <= containerSize
+            if (isFullyVisible) return 0f
         }
-        val edgeMargin = (containerSize * 0.08f).coerceAtMost(48f)
-        return when {
-            offset < edgeMargin && trailingEdge <= containerSize - edgeMargin -> offset - edgeMargin
-            trailingEdge > containerSize - edgeMargin && offset >= edgeMargin -> trailingEdge - (containerSize - edgeMargin)
-            offset < 0f -> offset
-            trailingEdge > containerSize -> trailingEdge - containerSize
-            else -> 0f
+        // Generous top breathing room keeps shelf headers and the top bar fully visible when
+        // scrolling back UP so the screen never stalls half-cut at the top edge.
+        val topMargin = (containerSize * 0.22f).coerceIn(96f, 220f)
+        val bottomMargin = (containerSize * 0.14f).coerceIn(64f, 130f)
+        val availableBand = containerSize - topMargin - bottomMargin
+        return if (size > availableBand) {
+            // Tall card (e.g. Hero banner on smaller TVs): center cleanly inside the viewport.
+            val centeredTarget = ((containerSize - size) / 2f).coerceAtLeast(0f)
+            when {
+                offset < 0f -> offset - centeredTarget
+                trailingEdge > containerSize -> offset - centeredTarget
+                else -> 0f
+            }
+        } else {
+            when {
+                offset < topMargin -> offset - topMargin
+                trailingEdge > containerSize - bottomMargin ->
+                    trailingEdge - (containerSize - bottomMargin)
+                else -> 0f
+            }
         }
     }
 }
@@ -1311,17 +1333,169 @@ fun TvDashboardScreen(
 
     var showRemoteGuide by remember { mutableStateOf(false) }
 
-    // Hoisted scroll states so horizontal rows keep their scroll position reliably
-    val homeListState = rememberLazyListState()
-    val continueShelfState = rememberLazyListState()
-    val videosShelfState = rememberLazyListState()
-    val photosShelfState = rememberLazyListState()
-    val musicShelfState = rememberLazyListState()
+    // Restore saved scroll positions from ViewModel so returning from Video/Photo NEVER jumps to top
+    val savedDashboardPos = remember { viewModel.tvDashboardPositionState }
+    val homeListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = savedDashboardPos.homeScrollIndex,
+        initialFirstVisibleItemScrollOffset = savedDashboardPos.homeScrollOffset
+    )
+    val continueShelfState = rememberLazyListState(
+        initialFirstVisibleItemIndex = savedDashboardPos.continueShelfIndex,
+        initialFirstVisibleItemScrollOffset = savedDashboardPos.continueShelfOffset
+    )
+    val videosShelfState = rememberLazyListState(
+        initialFirstVisibleItemIndex = savedDashboardPos.videosShelfIndex,
+        initialFirstVisibleItemScrollOffset = savedDashboardPos.videosShelfOffset
+    )
+    val photosShelfState = rememberLazyListState(
+        initialFirstVisibleItemIndex = savedDashboardPos.photosShelfIndex,
+        initialFirstVisibleItemScrollOffset = savedDashboardPos.photosShelfOffset
+    )
+    val musicShelfState = rememberLazyListState(
+        initialFirstVisibleItemIndex = savedDashboardPos.musicShelfIndex,
+        initialFirstVisibleItemScrollOffset = savedDashboardPos.musicShelfOffset
+    )
+
+    val returnFocusRequester = remember { FocusRequester() }
+
+    fun persistDashboardScroll() {
+        viewModel.saveTvDashboardScrollPosition(
+            homeScrollIndex = homeListState.firstVisibleItemIndex,
+            homeScrollOffset = homeListState.firstVisibleItemScrollOffset,
+            continueShelfIndex = continueShelfState.firstVisibleItemIndex,
+            continueShelfOffset = continueShelfState.firstVisibleItemScrollOffset,
+            videosShelfIndex = videosShelfState.firstVisibleItemIndex,
+            videosShelfOffset = videosShelfState.firstVisibleItemScrollOffset,
+            photosShelfIndex = photosShelfState.firstVisibleItemIndex,
+            photosShelfOffset = photosShelfState.firstVisibleItemScrollOffset,
+            musicShelfIndex = musicShelfState.firstVisibleItemIndex,
+            musicShelfOffset = musicShelfState.firstVisibleItemScrollOffset,
+            hadContinueWatching = continueWatching.isNotEmpty()
+        )
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            persistDashboardScroll()
+        }
+    }
+
+    // Compute target return indices dynamically so even if Continue Watching just appeared,
+    // we still land right on the exact shelf & card the user played from.
+    val displayedPhotos = remember(photos) { photos.take(12) }
+    val returnTargetSection = savedDashboardPos.returnSection
+    val returnVideoIdx = remember(videos, savedDashboardPos) {
+        if (returnTargetSection == com.example.localcast.viewmodel.TvDashboardReturnSection.VIDEOS_SHELF) {
+            videos.indexOfFirst { it.id == savedDashboardPos.returnItemId }
+                .takeIf { it >= 0 }
+                ?: savedDashboardPos.returnItemIndex.coerceIn(0, (videos.size - 1).coerceAtLeast(0))
+        } else -1
+    }
+    val returnContinueIdx = remember(continueWatching, savedDashboardPos) {
+        if (returnTargetSection == com.example.localcast.viewmodel.TvDashboardReturnSection.CONTINUE_WATCHING) {
+            continueWatching.indexOfFirst { it.videoKey == savedDashboardPos.returnItemId }
+                .takeIf { it >= 0 }
+                ?: savedDashboardPos.returnItemIndex.coerceIn(0, (continueWatching.size - 1).coerceAtLeast(0))
+        } else -1
+    }
+    val returnPhotoIdx = remember(displayedPhotos, savedDashboardPos) {
+        if (returnTargetSection == com.example.localcast.viewmodel.TvDashboardReturnSection.PHOTOS_SHELF) {
+            displayedPhotos.indexOfFirst { it.id == savedDashboardPos.returnItemId }
+                .takeIf { it >= 0 }
+                ?: savedDashboardPos.returnItemIndex.coerceIn(0, (displayedPhotos.size - 1).coerceAtLeast(0))
+        } else -1
+    }
+    val returnMusicIdx = remember(music, savedDashboardPos) {
+        if (returnTargetSection == com.example.localcast.viewmodel.TvDashboardReturnSection.MUSIC_SHELF) {
+            music.indexOfFirst { it.id == savedDashboardPos.returnItemId }
+                .takeIf { it >= 0 }
+                ?: savedDashboardPos.returnItemIndex.coerceIn(0, (music.size - 1).coerceAtLeast(0))
+        } else -1
+    }
 
     // Non-snapshot focus tracker: zero Compose recomposition overhead on every D-Pad press
-    val focusTracker = remember { TvShelfFocusTracker() }
+    val focusTracker = remember {
+        TvShelfFocusTracker().apply {
+            if (returnContinueIdx >= 0) focusedContinueIdx = returnContinueIdx
+            if (returnVideoIdx >= 0) focusedVideoIdx = returnVideoIdx
+            if (returnPhotoIdx >= 0) focusedPhotoIdx = returnPhotoIdx
+            if (returnMusicIdx >= 0) focusedMusicIdx = returnMusicIdx
+        }
+    }
+    val dashboardScope = rememberCoroutineScope()
     val verticalBringIntoViewSpec = remember {
         TvStableVerticalBringIntoViewSpec(isHorizontalNavProvider = { focusTracker.isHorizontalNav })
+    }
+
+    LaunchedEffect(Unit) {
+        if (savedDashboardPos.shouldRestoreFocus &&
+            savedDashboardPos.returnSection != com.example.localcast.viewmodel.TvDashboardReturnSection.NONE
+        ) {
+            var idx = 1 // 0 = Top bar
+            if (!tvConnected) idx++ // Connection card
+            idx++ // Category rail
+            val heroIdx = if (featuredVideo != null) idx++ else -1
+            val continueIdx = if (continueWatching.isNotEmpty()) idx++ else -1
+            val videosSectionIdx = idx++
+            val photosSectionIdx = idx++
+            val musicSectionIdx = idx
+
+            val targetSectionIndex = when (savedDashboardPos.returnSection) {
+                com.example.localcast.viewmodel.TvDashboardReturnSection.HERO -> heroIdx
+                com.example.localcast.viewmodel.TvDashboardReturnSection.CONTINUE_WATCHING -> continueIdx
+                com.example.localcast.viewmodel.TvDashboardReturnSection.VIDEOS_SHELF -> videosSectionIdx
+                com.example.localcast.viewmodel.TvDashboardReturnSection.PHOTOS_SHELF -> photosSectionIdx
+                com.example.localcast.viewmodel.TvDashboardReturnSection.MUSIC_SHELF -> musicSectionIdx
+                com.example.localcast.viewmodel.TvDashboardReturnSection.NONE -> -1
+            }
+
+            if (targetSectionIndex >= 0) {
+                val continueSectionJustChanged = savedDashboardPos.hadContinueWatching != continueWatching.isNotEmpty()
+                val visibleHomeIndices = homeListState.layoutInfo.visibleItemsInfo.map { it.index }
+                if (continueSectionJustChanged || targetSectionIndex !in visibleHomeIndices) {
+                    homeListState.scrollToItem(targetSectionIndex)
+                }
+            }
+
+            when (savedDashboardPos.returnSection) {
+                com.example.localcast.viewmodel.TvDashboardReturnSection.VIDEOS_SHELF -> {
+                    if (returnVideoIdx >= 0 && returnVideoIdx !in videosShelfState.layoutInfo.visibleItemsInfo.map { it.index }) {
+                        videosShelfState.scrollToItem(returnVideoIdx)
+                    }
+                }
+                com.example.localcast.viewmodel.TvDashboardReturnSection.CONTINUE_WATCHING -> {
+                    if (returnContinueIdx >= 0 && returnContinueIdx !in continueShelfState.layoutInfo.visibleItemsInfo.map { it.index }) {
+                        continueShelfState.scrollToItem(returnContinueIdx)
+                    }
+                }
+                com.example.localcast.viewmodel.TvDashboardReturnSection.PHOTOS_SHELF -> {
+                    if (returnPhotoIdx >= 0 && returnPhotoIdx !in photosShelfState.layoutInfo.visibleItemsInfo.map { it.index }) {
+                        photosShelfState.scrollToItem(returnPhotoIdx)
+                    }
+                }
+                com.example.localcast.viewmodel.TvDashboardReturnSection.MUSIC_SHELF -> {
+                    if (returnMusicIdx >= 0 && returnMusicIdx !in musicShelfState.layoutInfo.visibleItemsInfo.map { it.index }) {
+                        musicShelfState.scrollToItem(returnMusicIdx)
+                    }
+                }
+                else -> Unit
+            }
+
+            delay(45)
+            val focusedOk = try {
+                returnFocusRequester.requestFocus()
+                true
+            } catch (_: Exception) {
+                false
+            }
+            if (!focusedOk) {
+                delay(80)
+                try {
+                    returnFocusRequester.requestFocus()
+                } catch (_: Exception) {}
+            }
+            viewModel.clearTvDashboardFocusRestoreFlag()
+        }
     }
 
     if (showRemoteGuide) {
@@ -1350,7 +1524,16 @@ fun TvDashboardScreen(
         // Top Connected Device Bar with Quick Navigation Actions
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focusState ->
+                        if (focusState.hasFocus) {
+                            focusTracker.onSectionFocused("top_bar")
+                            if (homeListState.firstVisibleItemIndex > 0 || homeListState.firstVisibleItemScrollOffset > 0) {
+                                dashboardScope.launch { homeListState.animateScrollToItem(0) }
+                            }
+                        }
+                    },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1390,7 +1573,10 @@ fun TvDashboardScreen(
                 Card(
                     colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
                     shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.5.dp, CyanGlow, RoundedCornerShape(18.dp))
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { if (it.hasFocus) focusTracker.onSectionFocused("connect_prompt") }
+                        .border(1.5.dp, CyanGlow, RoundedCornerShape(18.dp))
                 ) {
                     Row(
                         modifier = Modifier.padding(22.dp),
@@ -1445,7 +1631,16 @@ fun TvDashboardScreen(
         // 1. Top Category Rail (Matching Main Dashboard Tab Pills)
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focusState ->
+                        if (focusState.hasFocus) {
+                            focusTracker.onSectionFocused("categories")
+                            if (tvConnected && homeListState.firstVisibleItemIndex == 0 && homeListState.firstVisibleItemScrollOffset > 0) {
+                                dashboardScope.launch { homeListState.animateScrollToItem(0) }
+                            }
+                        }
+                    },
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 TvCategoryCard("Videos (${videos.size})", Icons.Default.Movie, ElectricBlue, Modifier.weight(1f)) { onNavigate(TvScreen.VIDEOS) }
@@ -1468,6 +1663,10 @@ fun TvDashboardScreen(
                 )
                 val heroImageRequest = rememberTvThumbnailRequest(featuredVideo.thumbnailUri, 960, 420)
 
+                val heroReturnMod = if (returnTargetSection == com.example.localcast.viewmodel.TvDashboardReturnSection.HERO) {
+                    Modifier.focusRequester(returnFocusRequester)
+                } else Modifier
+
                 Card(
                     colors = CardDefaults.cardColors(containerColor = if (heroFocused) TvCardFocused else DarkSurfaceCard),
                     shape = TvCardShape18,
@@ -1475,10 +1674,20 @@ fun TvDashboardScreen(
                         .fillMaxWidth()
                         .height(210.dp)
                         .zIndex(if (heroFocused) 2f else 0f)
+                        .then(heroReturnMod)
+                        .onFocusChanged { if (it.hasFocus) focusTracker.onSectionFocused("hero") }
                         .clickable(
                             interactionSource = heroInteraction,
                             indication = LocalIndication.current
-                        ) { viewModel.playTvVideo(featuredVideo) }
+                        ) {
+                            persistDashboardScroll()
+                            viewModel.markTvDashboardReturnTarget(
+                                section = com.example.localcast.viewmodel.TvDashboardReturnSection.HERO,
+                                itemId = featuredVideo.id,
+                                itemIndex = 0
+                            )
+                            viewModel.playTvVideo(featuredVideo)
+                        }
                         .graphicsLayer { scaleX = heroScale; scaleY = heroScale }
                         .border(if (heroFocused) 3.5.dp else 1.5.dp, if (heroFocused) TvFocusBorder else DarkBorder, TvCardShape18)
                 ) {
@@ -1520,12 +1729,26 @@ fun TvDashboardScreen(
                             Spacer(modifier = Modifier.height(6.dp))
                             Text("${featuredVideo.resolution} • ${featuredVideo.formattedDuration} • HTTP 206 Local Streaming", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                             Spacer(modifier = Modifier.height(16.dp))
-                            TvButton(
-                                text = "Play on TV (OK)",
-                                icon = Icons.Default.PlayArrow,
-                                onClick = { viewModel.playTvVideo(featuredVideo) },
-                                isPrimary = true
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (heroFocused) CyanAccent else ElectricBlue)
+                                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    tint = if (heroFocused) DarkBackground else Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Play on TV (OK)",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = if (heroFocused) DarkBackground else Color.White
+                                )
+                            }
                         }
                     }
                 }
@@ -1535,7 +1758,11 @@ fun TvDashboardScreen(
         // 2b. Continue Watching / Resume Playback Shelf (Saved locally, persists across disconnects and reconnections!)
         if (continueWatching.isNotEmpty()) {
             item(key = "shelf_continue_watching") {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { if (it.hasFocus) focusTracker.onSectionFocused("continue") }
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1580,7 +1807,14 @@ fun TvDashboardScreen(
                                         if (index == 0) left = FocusRequester.Cancel
                                         if (index == continueWatching.lastIndex) right = FocusRequester.Cancel
                                     },
+                                focusRequester = if (index == returnContinueIdx) returnFocusRequester else null,
                                 onClick = {
+                                    persistDashboardScroll()
+                                    viewModel.markTvDashboardReturnTarget(
+                                        section = com.example.localcast.viewmodel.TvDashboardReturnSection.CONTINUE_WATCHING,
+                                        itemId = record.videoKey,
+                                        itemIndex = index
+                                    )
                                     viewModel.playContinueWatching(
                                         record = record,
                                         onNeedConnection = {
@@ -1605,7 +1839,11 @@ fun TvDashboardScreen(
 
         // 3. Detected Videos Shelf (Real Media from Mobile)
         item(key = "shelf_videos", contentType = "shelf") {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { if (it.hasFocus) focusTracker.onSectionFocused("videos") }
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1635,7 +1873,16 @@ fun TvDashboardScreen(
                                         if (index == 0) left = FocusRequester.Cancel
                                         if (index == videos.lastIndex) right = FocusRequester.Cancel
                                     },
-                                onClick = { viewModel.playTvVideo(video) },
+                                focusRequester = if (index == returnVideoIdx) returnFocusRequester else null,
+                                onClick = {
+                                    persistDashboardScroll()
+                                    viewModel.markTvDashboardReturnTarget(
+                                        section = com.example.localcast.viewmodel.TvDashboardReturnSection.VIDEOS_SHELF,
+                                        itemId = video.id,
+                                        itemIndex = index
+                                    )
+                                    viewModel.playTvVideo(video)
+                                },
                                 playbackProgress = savedProgress,
                                 onDeleteResume = { viewModel.clearPlaybackPosition(video) }
                             )
@@ -1669,7 +1916,11 @@ fun TvDashboardScreen(
 
         // 4. Detected Photos Shelf (Real Media from Mobile)
         item(key = "shelf_photos", contentType = "shelf") {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { if (it.hasFocus) focusTracker.onSectionFocused("photos") }
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1679,7 +1930,6 @@ fun TvDashboardScreen(
                     TvNavPill("View Photos (${photos.size})", Icons.Default.Image) { onNavigate(TvScreen.PHOTOS) }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
-                val displayedPhotos = remember(photos) { photos.take(12) }
                 if (displayedPhotos.isNotEmpty()) {
                     TvHorizontalShelfRow(
                         state = photosShelfState,
@@ -1704,6 +1954,9 @@ fun TvDashboardScreen(
                                 widthPx = 320,
                                 heightPx = 220
                             )
+                            val photoReturnMod = if (index == returnPhotoIdx) {
+                                Modifier.focusRequester(returnFocusRequester)
+                            } else Modifier
 
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = if (photoFocused) TvCardFocused else DarkSurfaceCard),
@@ -1711,6 +1964,7 @@ fun TvDashboardScreen(
                                 modifier = Modifier
                                     .size(160.dp, 110.dp)
                                     .zIndex(if (photoFocused) 2f else 0f)
+                                    .then(photoReturnMod)
                                     .onFocusChanged { if (it.isFocused) focusTracker.focusedPhotoIdx = index }
                                     .focusProperties {
                                         if (index == 0) left = FocusRequester.Cancel
@@ -1720,6 +1974,12 @@ fun TvDashboardScreen(
                                         interactionSource = photoInteraction,
                                         indication = LocalIndication.current
                                     ) {
+                                        persistDashboardScroll()
+                                        viewModel.markTvDashboardReturnTarget(
+                                            section = com.example.localcast.viewmodel.TvDashboardReturnSection.PHOTOS_SHELF,
+                                            itemId = photo.id,
+                                            itemIndex = index
+                                        )
                                         viewModel.selectTvPhoto(index)
                                         onNavigate(TvScreen.PHOTOS)
                                     }
@@ -1767,7 +2027,11 @@ fun TvDashboardScreen(
 
         // 5. Detected Music Shelf (Dreams)
         item(key = "shelf_music", contentType = "shelf") {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { if (it.hasFocus) focusTracker.onSectionFocused("music") }
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1795,7 +2059,14 @@ fun TvDashboardScreen(
                                     if (index == 0) left = FocusRequester.Cancel
                                     if (index == music.lastIndex) right = FocusRequester.Cancel
                                 },
+                            focusRequester = if (index == returnMusicIdx) returnFocusRequester else null,
                             onClick = {
+                                persistDashboardScroll()
+                                viewModel.markTvDashboardReturnTarget(
+                                    section = com.example.localcast.viewmodel.TvDashboardReturnSection.MUSIC_SHELF,
+                                    itemId = track.id,
+                                    itemIndex = index
+                                )
                                 viewModel.playTrack(track)
                                 onNavigate(TvScreen.MUSIC)
                             }
@@ -1827,17 +2098,22 @@ fun TvVideoLibraryScreen(
         val idx = videos.indexOfFirst { it.id == activeVideo?.id }
         if (idx >= 0) idx else 0
     }
+    val savedGridIndex = remember { viewModel.tvVideosGridScrollIndex }
+    val savedGridOffset = remember { viewModel.tvVideosGridScrollOffset }
     val gridState = rememberLazyGridState(
-        initialFirstVisibleItemIndex = activeIndex
+        initialFirstVisibleItemIndex = if (savedGridIndex > 0 || savedGridOffset > 0) savedGridIndex else activeIndex,
+        initialFirstVisibleItemScrollOffset = if (savedGridIndex > 0 || savedGridOffset > 0) savedGridOffset else 0
     )
 
-    // Focus on the video that was just played, instead of always jumping back to the top/start (star)
+    // Focus on the exact video that was just played without jumping to the top
     val focusedVideoRequester = remember { FocusRequester() }
     LaunchedEffect(videos.isNotEmpty(), activeVideo) {
         if (videos.isNotEmpty()) {
             try {
-                gridState.scrollToItem(activeIndex)
-                delay(80)
+                if (activeIndex !in gridState.layoutInfo.visibleItemsInfo.map { it.index }) {
+                    gridState.scrollToItem(activeIndex)
+                }
+                delay(60)
                 focusedVideoRequester.requestFocus()
             } catch (_: Exception) {}
         }
@@ -1898,6 +2174,7 @@ fun TvVideoLibraryScreen(
             }
         } else if (videos.isNotEmpty()) {
             val gridFocusTracker = remember { TvShelfFocusTracker() }
+            val gridScope = rememberCoroutineScope()
             val gridBringIntoViewSpec = remember {
                 TvStableVerticalBringIntoViewSpec(isHorizontalNavProvider = { gridFocusTracker.isHorizontalNav })
             }
@@ -1926,8 +2203,23 @@ fun TvVideoLibraryScreen(
                         val savedProgress = remember(video.id, playbackHistory) { viewModel.getSavedPlayback(video) }
                         TvVideoCard(
                             item = video,
-                            onClick = { viewModel.playTvVideo(video) },
-                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                viewModel.saveTvVideosGridPosition(
+                                    index = gridState.firstVisibleItemIndex,
+                                    offset = gridState.firstVisibleItemScrollOffset
+                                )
+                                viewModel.playTvVideo(video)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { focusState ->
+                                    if (focusState.hasFocus) {
+                                        gridFocusTracker.onSectionFocused("row_${index / 4}")
+                                        if (index < 4 && gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset > 0) {
+                                            gridScope.launch { gridState.animateScrollToItem(0) }
+                                        }
+                                    }
+                                },
                             focusRequester = if (index == activeIndex) focusedVideoRequester else null,
                             playbackProgress = savedProgress,
                             onDeleteResume = { viewModel.clearPlaybackPosition(video) }
@@ -4365,7 +4657,29 @@ fun TvDownloadsScreen(
                 }
             }
         } else {
+            val downloadsListState = rememberLazyListState(
+                initialFirstVisibleItemIndex = viewModel.tvDownloadsScrollIndex,
+                initialFirstVisibleItemScrollOffset = viewModel.tvDownloadsScrollOffset
+            )
+            val returnDownloadRequester = remember { FocusRequester() }
+            val returnDownloadId = remember { viewModel.tvDownloadsReturnItemId }
+
+            LaunchedEffect(downloads.isNotEmpty()) {
+                if (downloads.isNotEmpty() && viewModel.shouldRestoreTvDownloadsFocus) {
+                    val targetIdx = downloads.indexOfFirst { it.id == returnDownloadId }.coerceAtLeast(0)
+                    if (targetIdx !in downloadsListState.layoutInfo.visibleItemsInfo.map { it.index }) {
+                        downloadsListState.scrollToItem(targetIdx)
+                    }
+                    delay(60)
+                    try {
+                        returnDownloadRequester.requestFocus()
+                    } catch (_: Exception) {}
+                    viewModel.clearTvDownloadsFocusRestoreFlag()
+                }
+            }
+
             LazyColumn(
+                state = downloadsListState,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
@@ -4381,6 +4695,9 @@ fun TvDownloadsScreen(
                         animationSpec = TvFocusAnimSpec,
                         label = "dlScale"
                     )
+                    val focusMod = if (item.id == returnDownloadId) {
+                        Modifier.focusRequester(returnDownloadRequester)
+                    } else Modifier
 
                     Card(
                         colors = CardDefaults.cardColors(containerColor = if (isFocused) TvCardFocused else DarkSurfaceCard),
@@ -4388,10 +4705,18 @@ fun TvDownloadsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .zIndex(if (isFocused) 2f else 0f)
+                            .then(focusMod)
                             .clickable(
                                 interactionSource = interactionSource,
                                 indication = LocalIndication.current
-                            ) { viewModel.playTvVideo(item) }
+                            ) {
+                                viewModel.saveTvDownloadsReturnTarget(
+                                    scrollIndex = downloadsListState.firstVisibleItemIndex,
+                                    scrollOffset = downloadsListState.firstVisibleItemScrollOffset,
+                                    itemId = item.id
+                                )
+                                viewModel.playTvVideo(item)
+                            }
                             .graphicsLayer { scaleX = scale; scaleY = scale }
                             .border(if (isFocused) 3.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, TvCardShape14)
                     ) {
@@ -4408,7 +4733,14 @@ fun TvDownloadsScreen(
                             }
                             TvButton(
                                 text = "Play",
-                                onClick = { viewModel.playTvVideo(item) },
+                                onClick = {
+                                    viewModel.saveTvDownloadsReturnTarget(
+                                        scrollIndex = downloadsListState.firstVisibleItemIndex,
+                                        scrollOffset = downloadsListState.firstVisibleItemScrollOffset,
+                                        itemId = item.id
+                                    )
+                                    viewModel.playTvVideo(item)
+                                },
                                 isPrimary = true
                             )
                             Spacer(modifier = Modifier.width(12.dp))
@@ -5499,6 +5831,7 @@ fun TvContinueWatchingCard(
     record: com.example.localcast.model.PlaybackProgress,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
     onDeleteResume: (() -> Unit)? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -5512,7 +5845,7 @@ fun TvContinueWatchingCard(
 
     var showDeleteOverlay by remember(record.videoKey) { mutableStateOf(false) }
     var suppressNextKeyUp by remember { mutableStateOf(false) }
-    val cardFocusRequester = remember { FocusRequester() }
+    val cardFocusRequester = focusRequester ?: remember { FocusRequester() }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = if (isFocused) TvCardFocused else DarkSurfaceCard),
@@ -5866,13 +6199,54 @@ fun TvMainContainer(
     viewModel: LocalCastViewModel,
     onSwitchToPhone: () -> Unit
 ) {
+    val context = LocalContext.current
+    val activity = context as? android.app.Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
     val currentTvScreen by viewModel.currentTvScreen.collectAsState()
+    var lastBackPressedAt by remember { mutableLongStateOf(0L) }
+
+    // Keep persistent TV Remote background service active and refresh Accessibility status on resume
+    LaunchedEffect(Unit) {
+        viewModel.startTvBackgroundService(context)
+        viewModel.checkTvBackgroundPermissions(context)
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.checkTvBackgroundPermissions(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     BackHandler {
-        if (currentTvScreen != TvScreen.DASHBOARD) {
-            viewModel.navigateTv(TvScreen.DASHBOARD)
-        } else {
-            onSwitchToPhone()
+        val isRootTvScreen = currentTvScreen == TvScreen.DASHBOARD ||
+            currentTvScreen == TvScreen.WELCOME ||
+            currentTvScreen == TvScreen.SPLASH
+        when {
+            currentTvScreen == TvScreen.PLAYER || currentTvScreen == TvScreen.PHOTOS -> {
+                viewModel.navigateTvBackFromMedia()
+            }
+            !isRootTvScreen -> {
+                viewModel.navigateTv(TvScreen.DASHBOARD)
+            }
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressedAt < 2000L) {
+                    // Move to TV Home while keeping TV Remote background service running (NEVER switch to Mobile view)
+                    activity?.moveTaskToBack(true)
+                } else {
+                    lastBackPressedAt = now
+                    android.widget.Toast.makeText(
+                        context,
+                        "Press BACK again to exit LocalCast TV",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
         }
     }
 
@@ -5890,11 +6264,11 @@ fun TvMainContainer(
             TvScreen.SETTINGS -> TvSettingsScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.DIAGNOSTICS -> TvDiagnosticsScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.VIDEOS -> TvVideoLibraryScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
-            TvScreen.PHOTOS -> TvPhotoViewerScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            TvScreen.PHOTOS -> TvPhotoViewerScreen(viewModel = viewModel, onBack = { viewModel.navigateTvBackFromMedia() })
             TvScreen.MUSIC -> TvMusicPlayerScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.FOLDERS -> TvFolderBrowserScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.DOWNLOADS -> TvDownloadsScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
-            TvScreen.PLAYER -> TvVideoPlayerScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            TvScreen.PLAYER -> TvVideoPlayerScreen(viewModel = viewModel, onBack = { viewModel.navigateTvBackFromMedia() })
             TvScreen.BROWSER -> GoogleBrowserScreen(viewModel = viewModel, isTv = true, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
         }
     }

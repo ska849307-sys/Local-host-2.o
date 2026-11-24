@@ -100,6 +100,33 @@ data class GamepadCustomization(
     val stickScale: Float = 1.0f
 )
 
+enum class TvDashboardReturnSection {
+    NONE,
+    HERO,
+    CONTINUE_WATCHING,
+    VIDEOS_SHELF,
+    PHOTOS_SHELF,
+    MUSIC_SHELF
+}
+
+data class TvDashboardPositionState(
+    val homeScrollIndex: Int = 0,
+    val homeScrollOffset: Int = 0,
+    val continueShelfIndex: Int = 0,
+    val continueShelfOffset: Int = 0,
+    val videosShelfIndex: Int = 0,
+    val videosShelfOffset: Int = 0,
+    val photosShelfIndex: Int = 0,
+    val photosShelfOffset: Int = 0,
+    val musicShelfIndex: Int = 0,
+    val musicShelfOffset: Int = 0,
+    val hadContinueWatching: Boolean = false,
+    val returnSection: TvDashboardReturnSection = TvDashboardReturnSection.NONE,
+    val returnItemId: String = "",
+    val returnItemIndex: Int = 0,
+    val shouldRestoreFocus: Boolean = false
+)
+
 class LocalCastViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
@@ -128,7 +155,6 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     val tvRemoteClient: TvRemoteClient = TvRemoteClient()
 
     private var server: LocalNanoHttpServer? = null
-    private var localTvRemoteServer: TvRemoteServer? = null
     private var musicTimerJob: Job? = null
     private var slideshowJob: Job? = null
     private var vpnJob: Job? = null
@@ -153,6 +179,23 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     private val _tvScreen = MutableStateFlow(TvScreen.WELCOME)
     val tvScreen: StateFlow<TvScreen> = _tvScreen.asStateFlow()
     val currentTvScreen: StateFlow<TvScreen> get() = tvScreen
+
+    // Remembers exact origin screen & scroll/focus position when opening TV videos/photos
+    private var tvMediaReturnScreen: TvScreen = TvScreen.DASHBOARD
+    var tvDashboardPositionState: TvDashboardPositionState = TvDashboardPositionState()
+        private set
+    var tvVideosGridScrollIndex: Int = 0
+        private set
+    var tvVideosGridScrollOffset: Int = 0
+        private set
+    var tvDownloadsScrollIndex: Int = 0
+        private set
+    var tvDownloadsScrollOffset: Int = 0
+        private set
+    var tvDownloadsReturnItemId: String = ""
+        private set
+    var shouldRestoreTvDownloadsFocus: Boolean = false
+        private set
 
     private val initialDeviceName = run {
         val mfr = Build.MANUFACTURER?.trim().orEmpty()
@@ -375,6 +418,9 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         // Initial scan + HTTP server start
         startSharing()
         refreshMediaFiles()
+        if (initialMode == AppMode.TV_RECEIVER) {
+            startTvBackgroundService(application)
+        }
         checkTvBackgroundPermissions(application)
     }
 
@@ -407,6 +453,7 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
             if (_tvMediaList.value.isEmpty() && mediaItems.value.isNotEmpty()) {
                 _tvMediaList.value = mediaItems.value
             }
+            startTvBackgroundService(getApplication())
         } else {
             startSharing()
         }
@@ -425,16 +472,95 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun navigateTv(screen: TvScreen) {
+        if ((screen == TvScreen.PLAYER || screen == TvScreen.PHOTOS) &&
+            _tvScreen.value != TvScreen.PLAYER &&
+            _tvScreen.value != TvScreen.PHOTOS
+        ) {
+            tvMediaReturnScreen = _tvScreen.value
+        }
         _tvScreen.value = screen
     }
 
     fun navigateTvBackFromPlayer() {
-        _tvScreen.value = TvScreen.VIDEOS
+        navigateTvBackFromMedia()
+    }
+
+    fun navigateTvBackFromMedia() {
+        val target = tvMediaReturnScreen
+        _tvScreen.value = if (target == TvScreen.PLAYER || target == TvScreen.PHOTOS || target == TvScreen.SPLASH) {
+            TvScreen.DASHBOARD
+        } else {
+            target
+        }
+    }
+
+    fun saveTvDashboardScrollPosition(
+        homeScrollIndex: Int,
+        homeScrollOffset: Int,
+        continueShelfIndex: Int,
+        continueShelfOffset: Int,
+        videosShelfIndex: Int,
+        videosShelfOffset: Int,
+        photosShelfIndex: Int,
+        photosShelfOffset: Int,
+        musicShelfIndex: Int,
+        musicShelfOffset: Int,
+        hadContinueWatching: Boolean
+    ) {
+        tvDashboardPositionState = tvDashboardPositionState.copy(
+            homeScrollIndex = homeScrollIndex,
+            homeScrollOffset = homeScrollOffset,
+            continueShelfIndex = continueShelfIndex,
+            continueShelfOffset = continueShelfOffset,
+            videosShelfIndex = videosShelfIndex,
+            videosShelfOffset = videosShelfOffset,
+            photosShelfIndex = photosShelfIndex,
+            photosShelfOffset = photosShelfOffset,
+            musicShelfIndex = musicShelfIndex,
+            musicShelfOffset = musicShelfOffset,
+            hadContinueWatching = hadContinueWatching
+        )
+    }
+
+    fun markTvDashboardReturnTarget(
+        section: TvDashboardReturnSection,
+        itemId: String,
+        itemIndex: Int
+    ) {
+        tvDashboardPositionState = tvDashboardPositionState.copy(
+            returnSection = section,
+            returnItemId = itemId,
+            returnItemIndex = itemIndex,
+            shouldRestoreFocus = true
+        )
+    }
+
+    fun clearTvDashboardFocusRestoreFlag() {
+        tvDashboardPositionState = tvDashboardPositionState.copy(shouldRestoreFocus = false)
+    }
+
+    fun saveTvVideosGridPosition(index: Int, offset: Int) {
+        tvVideosGridScrollIndex = index
+        tvVideosGridScrollOffset = offset
+    }
+
+    fun saveTvDownloadsReturnTarget(scrollIndex: Int, scrollOffset: Int, itemId: String) {
+        tvDownloadsScrollIndex = scrollIndex
+        tvDownloadsScrollOffset = scrollOffset
+        tvDownloadsReturnItemId = itemId
+        shouldRestoreTvDownloadsFocus = true
+    }
+
+    fun clearTvDownloadsFocusRestoreFlag() {
+        shouldRestoreTvDownloadsFocus = false
     }
 
     fun playTvVideo(item: MediaItem) {
         val resolved = resolveFreshMediaItem(item)
         _activeTvVideo.value = resolved
+        if (_tvScreen.value != TvScreen.PLAYER) {
+            tvMediaReturnScreen = _tvScreen.value
+        }
         // Ensure server knows about this item if played over loopback HTTP
         server?.let { srv ->
             val current = repository.mediaItems.value.toMutableList()
@@ -1281,8 +1407,12 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun pingConnectedTv() {
-        val cleanIp = _targetTvIp.value.ifBlank { _tvHost.value }
+    fun pingConnectedTv(ipOverride: String = "") {
+        val firstClientIp = _serverInfo.value.connectedClients.firstOrNull()?.ipAddress.orEmpty()
+        val cleanIp = ipOverride.trim()
+            .ifBlank { _targetTvIp.value }
+            .ifBlank { firstClientIp }
+            .ifBlank { _tvHost.value }
         if (cleanIp.isBlank()) return
         viewModelScope.launch {
             tvRemoteClient.pingTv(cleanIp, 8088).onSuccess { ms ->
@@ -1291,8 +1421,12 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun checkTvStatus() {
-        val cleanIp = _targetTvIp.value.ifBlank { _tvHost.value }
+    fun checkTvStatus(ipOverride: String = "") {
+        val firstClientIp = _serverInfo.value.connectedClients.firstOrNull()?.ipAddress.orEmpty()
+        val cleanIp = ipOverride.trim()
+            .ifBlank { _targetTvIp.value }
+            .ifBlank { firstClientIp }
+            .ifBlank { _tvHost.value }
         if (cleanIp.isBlank()) return
         viewModelScope.launch {
             tvRemoteClient.getTvStatus(cleanIp, 8088).onSuccess { status ->
@@ -1319,7 +1453,7 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         _isTvAccessibilityEnabled.value =
             LocalCastTvAccessibilityService.isRunning || TvBackgroundPermissionManager.isAccessibilityServiceEnabled(context)
         _isTvBatteryOptIgnored.value = TvBackgroundPermissionManager.isBatteryOptimizationIgnored(context)
-        _isTvBackgroundServiceRunning.value = LocalCastTvBackgroundService.instance != null || localTvRemoteServer != null
+        _isTvBackgroundServiceRunning.value = LocalCastTvBackgroundService.instance != null
     }
 
     fun openTvAccessibilitySettings(context: Context) {
@@ -1331,25 +1465,17 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun startTvBackgroundService(context: Context) {
+        // LocalCastTvBackgroundService is the single persistent owner of port 8088 so the remote
+        // continues working seamlessly on Android TV Home and across all other installed TV apps.
         TvBackgroundPermissionManager.startTvBackgroundService(context)
-        if (localTvRemoteServer == null) {
-            try {
-                localTvRemoteServer = TvRemoteServer(
-                    context = context.applicationContext,
-                    port = 8088,
-                    onCommandReceived = { onTvRemoteCommand(it) }
-                ).apply { start() }
-            } catch (_: Exception) {}
+        viewModelScope.launch {
+            delay(350L)
+            checkTvBackgroundPermissions(context)
         }
-        checkTvBackgroundPermissions(context)
     }
 
     fun stopTvBackgroundService(context: Context) {
         TvBackgroundPermissionManager.stopTvBackgroundService(context)
-        try {
-            localTvRemoteServer?.stop()
-        } catch (_: Exception) {}
-        localTvRemoteServer = null
         checkTvBackgroundPermissions(context)
     }
 
@@ -1482,9 +1608,6 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         LocalCastHostForegroundService.onEnsureServerAlive = null
         LocalCastHostForegroundService.stop(getApplication())
         server?.stopSafe()
-        try {
-            localTvRemoteServer?.stop()
-        } catch (_: Exception) {}
         LocalCastTvBackgroundService.onCommandListener = null
     }
 }

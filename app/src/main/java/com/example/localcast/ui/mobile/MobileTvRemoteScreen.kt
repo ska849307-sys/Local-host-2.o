@@ -176,8 +176,8 @@ fun MobileTvRemoteScreen(
     var startInHudEditMode by remember { mutableStateOf(false) }
 
     LaunchedEffect(effectiveIp) {
-        if (effectiveIp.isNotBlank()) {
-            viewModel.checkTvStatus()
+        if (effectiveIp.isNotBlank() && effectiveIp != "127.0.0.1") {
+            viewModel.checkTvStatus(effectiveIp)
         }
     }
 
@@ -259,14 +259,21 @@ fun MobileTvRemoteScreen(
                         color = TextPrimary
                     )
                     val statusSubtitle = when {
-                        tvStatus != null -> "${tvStatus?.deviceName} • ${tvStatus?.activeAppOrScreen}"
+                        tvStatus != null -> {
+                            val modeTag = if (tvStatus?.isAccessibilityEnabled == true) "All Apps ✓" else "LocalCast Only"
+                            "${tvStatus?.deviceName} • ${tvStatus?.activeAppOrScreen} • $modeTag"
+                        }
                         latency != null -> "Connected (${latency}ms) • $effectiveIp"
                         else -> "Target: $effectiveIp:8088"
                     }
                     Text(
                         text = statusSubtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (latency != null || tvStatus != null) NeonEmerald else TextSecondary
+                        color = if (tvStatus?.isAccessibilityEnabled == true) NeonEmerald
+                        else if (latency != null || tvStatus != null) AmberPending
+                        else TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -351,9 +358,10 @@ fun MobileTvRemoteScreen(
                 )
                 Button(
                     onClick = {
-                        viewModel.setTargetTvIp(ipDraft)
-                        viewModel.pingConnectedTv()
-                        viewModel.checkTvStatus()
+                        val dest = ipDraft.trim().ifBlank { effectiveIp }
+                        viewModel.setTargetTvIp(dest)
+                        viewModel.pingConnectedTv(dest)
+                        viewModel.checkTvStatus(dest)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -362,6 +370,51 @@ fun MobileTvRemoteScreen(
                     Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(if (latency != null) "${latency}ms" else "Ping", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // 1-Tap Universal All-App TV Remote Helper (shown when TV Accessibility Service is OFF)
+        if (tvStatus != null && tvStatus?.isAccessibilityEnabled == false) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AmberPending.copy(alpha = 0.14f)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .border(1.dp, AmberPending.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "TV All-App Remote OFF",
+                            color = AmberPending,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Enable LocalCast in TV Accessibility Settings to control TV Home, YouTube & all apps.",
+                            color = TextSecondary,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            send(TvRemoteAction.LAUNCH_APP, param = "accessibility", strong = true)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = AmberPending),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("remote_enable_all_app_tv_button")
+                    ) {
+                        Text("Enable on TV", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
