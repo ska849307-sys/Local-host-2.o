@@ -8,21 +8,27 @@ android {
     compileSdk = 36
 
     defaultConfig {
+        val baseVersionName = "1.0.27"
+        val baseVersionCode = 10027
         val propVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull()
         val propVersionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() }
-        val resolvedVersionName = propVersionName ?: "1.0.25"
-        val semanticVersionCode = resolvedVersionName.split(".").let { parts ->
+        val propSemanticCode = propVersionName?.split(".")?.let { parts ->
             val major = parts.getOrNull(0)?.toIntOrNull() ?: 1
             val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
-            val patch = parts.getOrNull(2)?.toIntOrNull() ?: 25
+            val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
             major * 10000 + minor * 100 + patch
+        } ?: baseVersionCode
+        val resolvedVersionName = if (propVersionName != null && propSemanticCode >= baseVersionCode) {
+            propVersionName
+        } else {
+            baseVersionName
         }
-        val normalizedPropCode = propVersionCode?.let { if (it < 10000) 10000 + it else it } ?: 10025
+        val normalizedPropCode = propVersionCode?.let { if (it < 10000) 10000 + it else it } ?: baseVersionCode
 
         applicationId = "com.aistudio.localcast.stream"
         minSdk = 24
         targetSdk = 36
-        versionCode = maxOf(10025, semanticVersionCode, normalizedPropCode)
+        versionCode = maxOf(baseVersionCode, propSemanticCode, normalizedPropCode)
         versionName = resolvedVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
