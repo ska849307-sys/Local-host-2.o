@@ -103,6 +103,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SettingsRemote
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Bolt
@@ -1326,6 +1327,7 @@ fun TvDashboardScreen(
         Triple(v, p, m)
     }
     val downloads by viewModel.tvDownloads.collectAsState()
+    val receivedFiles by viewModel.tvReceivedFiles.collectAsState()
     val continueWatching by viewModel.continueWatchingList.collectAsState()
     val playbackHistory by viewModel.playbackHistory.collectAsState()
     val context = LocalContext.current
@@ -1646,7 +1648,8 @@ fun TvDashboardScreen(
                 TvCategoryCard("Videos (${videos.size})", Icons.Default.Movie, ElectricBlue, Modifier.weight(1f)) { onNavigate(TvScreen.VIDEOS) }
                 TvCategoryCard("Photos (${photos.size})", Icons.Default.Image, CyanAccent, Modifier.weight(1f)) { onNavigate(TvScreen.PHOTOS) }
                 TvCategoryCard("Music (${music.size})", Icons.Default.MusicNote, ElectricBlueLight, Modifier.weight(1f)) { onNavigate(TvScreen.MUSIC) }
-                TvCategoryCard("Folders", Icons.Default.Folder, NeonEmerald, Modifier.weight(1f)) { onNavigate(TvScreen.FOLDERS) }
+                TvCategoryCard("Share Files (${receivedFiles.size})", Icons.Default.Share, NeonEmerald, Modifier.weight(1f)) { onNavigate(TvScreen.RECEIVED_FILES) }
+                TvCategoryCard("Folders", Icons.Default.Folder, CyanAccent, Modifier.weight(1f)) { onNavigate(TvScreen.FOLDERS) }
                 TvCategoryCard("Downloads (${downloads.size})", Icons.Default.Download, AmberPending, Modifier.weight(1f)) { onNavigate(TvScreen.DOWNLOADS) }
             }
         }
@@ -4227,10 +4230,19 @@ fun TvPhotoViewerScreen(
     val items by viewModel.tvMediaList.collectAsState()
     val tvConnected by viewModel.tvConnected.collectAsState()
     val overscan by viewModel.tvOverscanPadding.collectAsState()
-    val photos = remember(items) { items.filter { it.type == MediaType.PHOTO } }
+    val localPhoto by viewModel.activeTvLocalPhoto.collectAsState()
+    val photos = remember(items, localPhoto) {
+        val remotePhotos = items.filter { it.type == MediaType.PHOTO }
+        if (localPhoto != null) listOf(localPhoto!!) + remotePhotos.filter { it.id != localPhoto!!.id }
+        else remotePhotos
+    }
     val activeIdx by viewModel.activePhotoIndex.collectAsState()
     val isSlideshow by viewModel.isPhotoSlideshowActive.collectAsState()
     val context = LocalContext.current
+
+    DisposableEffect(Unit) {
+        onDispose { viewModel.clearActiveTvLocalPhoto() }
+    }
 
     val currentPhoto = photos.getOrNull(activeIdx)
     val photoFocusRequester = remember { FocusRequester() }
@@ -6203,17 +6215,20 @@ fun TvMainContainer(
     val activity = context as? android.app.Activity
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentTvScreen by viewModel.currentTvScreen.collectAsState()
+    val incomingTransfer by viewModel.tvIncomingTransfer.collectAsState()
     var lastBackPressedAt by remember { mutableLongStateOf(0L) }
 
-    // Keep persistent TV Remote background service active and refresh Accessibility status on resume
+    // Keep persistent TV Remote background service active, load received files, and refresh Accessibility status on resume
     LaunchedEffect(Unit) {
         viewModel.startTvBackgroundService(context)
         viewModel.checkTvBackgroundPermissions(context)
+        viewModel.refreshTvReceivedFiles()
     }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.checkTvBackgroundPermissions(context)
+                viewModel.refreshTvReceivedFiles()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -6268,9 +6283,20 @@ fun TvMainContainer(
             TvScreen.MUSIC -> TvMusicPlayerScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.FOLDERS -> TvFolderBrowserScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.DOWNLOADS -> TvDownloadsScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            TvScreen.RECEIVED_FILES -> TvReceivedFilesScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.PLAYER -> TvVideoPlayerScreen(viewModel = viewModel, onBack = { viewModel.navigateTvBackFromMedia() })
             TvScreen.BROWSER -> GoogleBrowserScreen(viewModel = viewModel, isTv = true, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
         }
+
+        // Live incoming file notification & progress overlay across all TV screens
+        TvIncomingTransferBanner(
+            transfer = incomingTransfer,
+            onOpenReceivedFiles = { viewModel.navigateTv(TvScreen.RECEIVED_FILES) },
+            onDismiss = { viewModel.dismissTvIncomingBanner() },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(24.dp)
+        )
     }
 }
 

@@ -1,9 +1,12 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.view.WindowManager
 import android.widget.Toast
 import coil.Coil
@@ -67,8 +70,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.localcast.model.AppMode
+import com.example.localcast.transfer.QueuedSendFile
+import com.example.localcast.transfer.SharedFileCategory
 import com.example.localcast.ui.browser.GoogleBrowserScreen
 import com.example.localcast.ui.common.DeviceSetupScreen
 import com.example.localcast.ui.components.LocalCastHeader
@@ -82,6 +89,7 @@ import com.example.localcast.ui.mobile.MobileMusicScreen
 import com.example.localcast.ui.mobile.MobileOnboardingScreen
 import com.example.localcast.ui.mobile.MobilePhotosScreen
 import com.example.localcast.ui.mobile.MobileSettingsScreen
+import com.example.localcast.ui.mobile.MobileShareFileScreen
 import com.example.localcast.ui.mobile.MobileSplashScreen
 import com.example.localcast.ui.mobile.MobileTransferScreen
 import com.example.localcast.ui.mobile.MobileTvRemoteScreen
@@ -111,6 +119,9 @@ class MainActivity : ComponentActivity() {
         val isTvHardware = pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
             pm.hasSystemFeature("android.hardware.type.television")
 
+        val sharedVm = ViewModelProvider(this)[LocalCastViewModel::class.java]
+        handleIncomingShareIntent(intent, sharedVm)
+
         setContent {
             val vm: LocalCastViewModel = viewModel()
             val serverInfo by vm.serverInfo.collectAsState()
@@ -130,6 +141,110 @@ class MainActivity : ComponentActivity() {
                 LocalCastApp(viewModel = vm, isTvHardware = isTvHardware)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val sharedVm = ViewModelProvider(this)[LocalCastViewModel::class.java]
+        handleIncomingShareIntent(intent, sharedVm)
+    }
+
+    private fun handleIncomingShareIntent(intent: Intent?, vm: LocalCastViewModel) {
+        if (intent == null) return
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+
+        val action = intent.action
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+
+        val uris = linkedSetOf<Uri>()
+        if (action == Intent.ACTION_SEND) {
+            IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris.add(it) }
+        } else {
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.forEach {
+                if (it != null) uris.add(it)
+            }
+        }
+        // Fallback to ClipData (used by many Android launchers & file managers when sharing APKs/files)
+        val clip = intent.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        }
+
+        if (uris.isEmpty()) return
+
+        val fallbackMime = intent.type?.takeIf { it.isNotBlank() && it != "*/*" } ?: "application/octet-stream"
+        val extraTitle = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+            ?: intent.getStringExtra(Intent.EXTRA_TITLE)
+
+        val queuedFiles = uris.mapIndexed { index, uri ->
+            extractSharedUriMetadata(uri, fallbackMime, if (uris.size == 1) extraTitle else null, index)
+        }
+
+        // Prevent re-processing the same share intent on configuration change
+        intent.action = Intent.ACTION_MAIN
+        intent.removeExtra(Intent.EXTRA_STREAM)
+        intent.clipData = null
+
+        vm.handleIncomingExternalShare(queuedFiles)
+    }
+
+    private fun extractSharedUriMetadata(
+        uri: Uri,
+        fallbackMime: String,
+        titleHint: String?,
+        index: Int
+    ): QueuedSendFile {
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Exception) {}
+
+        var name = ""
+        var sizeBytes = 0L
+        try {
+            contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nIdx >= 0) cursor.getString(nIdx)?.takeIf { it.isNotBlank() }?.let { name = it }
+                    if (sIdx >= 0 && !cursor.isNull(sIdx)) sizeBytes = cursor.getLong(sIdx)
+                }
+            }
+        } catch (_: Exception) {}
+
+        if (sizeBytes <= 0L) {
+            try {
+                contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                    if (afd.length > 0L) sizeBytes = afd.length
+                }
+            } catch (_: Exception) {}
+        }
+
+        val resolvedMime = contentResolver.getType(uri)?.takeIf { it.isNotBlank() && it != "*/*" } ?: fallbackMime
+        if (name.isBlank()) {
+            name = titleHint?.takeIf { it.isNotBlank() }
+                ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                ?: "SharedFile_${index + 1}"
+        }
+        if (resolvedMime == "application/vnd.android.package-archive" && !name.endsWith(".apk", ignoreCase = true)) {
+            name = "$name.apk"
+        }
+
+        return QueuedSendFile(
+            uri = uri,
+            name = name,
+            sizeBytes = sizeBytes,
+            mimeType = resolvedMime,
+            category = SharedFileCategory.detect(name, resolvedMime)
+        )
     }
 
     private fun configureOptimizedImageLoader() {
@@ -239,7 +354,9 @@ fun LocalCastApp(
     // Double back to exit on root mobile dashboard
     var lastBackPressedAt by remember { mutableLongStateOf(0L) }
     BackHandler(enabled = !showSetup && appMode == AppMode.PHONE_SENDER) {
-        if (mobileScreen != MobileScreen.DASHBOARD) {
+        if (mobileScreen == MobileScreen.TRANSFER) {
+            viewModel.navigateMobile(MobileScreen.SETTINGS)
+        } else if (mobileScreen != MobileScreen.DASHBOARD) {
             viewModel.navigateMobile(MobileScreen.DASHBOARD)
         } else {
             val now = System.currentTimeMillis()
@@ -348,10 +465,13 @@ fun LocalCastApp(
                     val isConnect = mobileScreen in setOf(
                         MobileScreen.CONNECT_TV,
                         MobileScreen.CONNECTIONS,
-                        MobileScreen.TRANSFER,
+                        MobileScreen.SHARE_FILE,
                         MobileScreen.DIAGNOSTICS
                     )
-                    val isSettings = mobileScreen == MobileScreen.SETTINGS
+                    val isSettings = mobileScreen in setOf(
+                        MobileScreen.SETTINGS,
+                        MobileScreen.TRANSFER
+                    )
 
                     NavigationBarItem(
                         selected = isHome,
@@ -457,7 +577,7 @@ fun LocalCastApp(
                 )
                 MobileScreen.TRANSFER -> MobileTransferScreen(
                     viewModel = viewModel,
-                    onBack = { viewModel.navigateMobile(MobileScreen.DASHBOARD) }
+                    onBack = { viewModel.navigateMobile(MobileScreen.SETTINGS) }
                 )
                 MobileScreen.SETTINGS -> MobileSettingsScreen(
                     viewModel = viewModel,
@@ -473,6 +593,10 @@ fun LocalCastApp(
                     onBack = { viewModel.navigateMobile(MobileScreen.DASHBOARD) }
                 )
                 MobileScreen.TV_REMOTE -> MobileTvRemoteScreen(
+                    viewModel = viewModel,
+                    onBack = { viewModel.navigateMobile(MobileScreen.DASHBOARD) }
+                )
+                MobileScreen.SHARE_FILE -> MobileShareFileScreen(
                     viewModel = viewModel,
                     onBack = { viewModel.navigateMobile(MobileScreen.DASHBOARD) }
                 )

@@ -44,6 +44,14 @@ import com.example.localcast.storage.DownloadStorageOption
 import com.example.localcast.storage.MediaRepository
 import com.example.localcast.storage.StorageLocationHelper
 import com.example.localcast.storage.db.AppDatabase
+import com.example.localcast.transfer.DiscoveredTvReceiver
+import com.example.localcast.transfer.FileShareTransferTask
+import com.example.localcast.transfer.MobileFileShareClient
+import com.example.localcast.transfer.QueuedSendFile
+import com.example.localcast.transfer.SharedFileCategory
+import com.example.localcast.transfer.TvFileTransferHub
+import com.example.localcast.transfer.TvIncomingTransferProgress
+import com.example.localcast.transfer.TvReceivedFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -72,7 +80,8 @@ enum class MobileScreen {
     SETTINGS,
     DIAGNOSTICS,
     BROWSER,
-    TV_REMOTE
+    TV_REMOTE,
+    SHARE_FILE
 }
 
 enum class TvScreen {
@@ -86,6 +95,7 @@ enum class TvScreen {
     MUSIC,
     FOLDERS,
     DOWNLOADS,
+    RECEIVED_FILES,
     PLAYER,
     BROWSER,
     SETTINGS,
@@ -241,11 +251,36 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     private val _activePhotoIndex = MutableStateFlow(0)
     val activePhotoIndex: StateFlow<Int> = _activePhotoIndex.asStateFlow()
 
+    private val _activeTvLocalPhoto = MutableStateFlow<MediaItem?>(null)
+    val activeTvLocalPhoto: StateFlow<MediaItem?> = _activeTvLocalPhoto.asStateFlow()
+
     private val _isPhotoSlideshowActive = MutableStateFlow(false)
     val isPhotoSlideshowActive: StateFlow<Boolean> = _isPhotoSlideshowActive.asStateFlow()
 
     private val _downloadNotice = MutableStateFlow<String?>(null)
     val downloadNotice: StateFlow<String?> = _downloadNotice.asStateFlow()
+
+    private val fileShareClient = MobileFileShareClient()
+    private val _shareTransfers = MutableStateFlow<List<FileShareTransferTask>>(emptyList())
+    val shareTransfers: StateFlow<List<FileShareTransferTask>> = _shareTransfers.asStateFlow()
+
+    private val _discoveredTvReceivers = MutableStateFlow<List<DiscoveredTvReceiver>>(emptyList())
+    val discoveredTvReceivers: StateFlow<List<DiscoveredTvReceiver>> = _discoveredTvReceivers.asStateFlow()
+
+    private val _isScanningTvs = MutableStateFlow(false)
+    val isScanningTvs: StateFlow<Boolean> = _isScanningTvs.asStateFlow()
+
+    private val _pendingExternalShareFiles = MutableStateFlow<List<QueuedSendFile>>(emptyList())
+    val pendingExternalShareFiles: StateFlow<List<QueuedSendFile>> = _pendingExternalShareFiles.asStateFlow()
+
+    private val _externalShareStatusBanner = MutableStateFlow<String?>(null)
+    val externalShareStatusBanner: StateFlow<String?> = _externalShareStatusBanner.asStateFlow()
+
+    val tvReceivedFiles: StateFlow<List<TvReceivedFile>> = TvFileTransferHub.receivedFiles
+    val tvIncomingTransfer: StateFlow<TvIncomingTransferProgress?> = TvFileTransferHub.incomingTransfer
+    private var shareQueueJob: Job? = null
+    private var scanTvJob: Job? = null
+    private var externalShareAutoJob: Job? = null
 
     private val savedHost = prefs.getString(KEY_TV_HOST, "") ?: ""
     private val savedPort = prefs.getInt(KEY_TV_PORT, 8080)
@@ -1603,8 +1638,293 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
+    fun scanForTvReceivers() {
+        scanTvJob?.cancel()
+        scanTvJob = viewModelScope.launch {
+            _isScanningTvs.value = true
+            try {
+                val localIp = LocalNetworkManager.getPrimaryIpAddress()
+                val knownIps = buildList {
+                    if (_targetTvIp.value.isNotBlank()) add(_targetTvIp.value)
+                    _serverInfo.value.connectedClients.forEach { if (it.ipAddress.isNotBlank()) add(it.ipAddress) }
+                }
+                val found = fileShareClient.scanForTvReceivers(localIp = localIp, knownIps = knownIps, port = 8088)
+                _discoveredTvReceivers.value = found
+                if (found.isNotEmpty() && _targetTvIp.value.isBlank()) {
+                    setTargetTvIp(found.first().ipAddress)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "TV scan error: ${e.message}")
+            } finally {
+                _isScanningTvs.value = false
+            }
+        }
+    }
+
+    fun sendMediaItemToTv(tvIp: String, item: MediaItem) {
+        val uriStr = item.contentUri ?: return
+        val queued = QueuedSendFile(
+            uri = Uri.parse(uriStr),
+            name = item.name,
+            sizeBytes = item.sizeBytes,
+            mimeType = item.mimeType.ifBlank { "application/octet-stream" },
+            category = SharedFileCategory.detect(item.name, item.mimeType)
+        )
+        sendFilesToTv(tvIp, listOf(queued))
+    }
+
+    fun sendFilesToTv(tvIp: String, files: List<QueuedSendFile>) {
+        val cleanIp = tvIp.trim()
+        if (cleanIp.isBlank() || files.isEmpty()) return
+
+        val newTasks = files.map { file ->
+            FileShareTransferTask(
+                id = "tx_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}",
+                fileName = file.name,
+                totalBytes = file.sizeBytes,
+                sentBytes = 0L,
+                speedBytesPerSec = 0L,
+                category = file.category,
+                targetTvIp = cleanIp,
+                status = TransferStatus.PENDING,
+                sourceUri = file.uri.toString(),
+                mimeType = file.mimeType
+            )
+        }
+        _shareTransfers.value = newTasks + _shareTransfers.value
+
+        val existingJob = shareQueueJob
+        shareQueueJob = viewModelScope.launch {
+            existingJob?.join()
+            for (i in files.indices) {
+                val file = files[i]
+                val task = newTasks[i]
+                // Skip if user cancelled while pending
+                val currentTask = _shareTransfers.value.find { it.id == task.id }
+                if (currentTask == null || currentTask.status == TransferStatus.FAILED) continue
+
+                updateShareTask(task.id) { it.copy(status = TransferStatus.ACTIVE, errorMessage = null) }
+
+                val result = fileShareClient.uploadFileToTv(
+                    context = getApplication(),
+                    taskId = task.id,
+                    tvIp = cleanIp,
+                    port = 8088,
+                    fileUri = file.uri,
+                    fileName = file.name,
+                    fileSizeBytes = file.sizeBytes,
+                    mimeType = file.mimeType,
+                    onProgress = { sent, speed ->
+                        updateShareTask(task.id) { t ->
+                            val resolvedTotal = if (t.totalBytes > 0L) t.totalBytes else sent
+                            t.copy(
+                                sentBytes = sent,
+                                totalBytes = resolvedTotal,
+                                speedBytesPerSec = speed,
+                                status = TransferStatus.ACTIVE
+                            )
+                        }
+                    }
+                )
+
+                result.fold(
+                    onSuccess = { savedPath ->
+                        updateShareTask(task.id) { t ->
+                            val finalBytes = maxOf(t.totalBytes, t.sentBytes)
+                            t.copy(
+                                sentBytes = finalBytes,
+                                totalBytes = finalBytes,
+                                speedBytesPerSec = 0L,
+                                status = TransferStatus.COMPLETED,
+                                savedPathOnTv = savedPath
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        val msg = err.message?.takeIf { it.isNotBlank() } ?: "Could not reach TV at $cleanIp"
+                        updateShareTask(task.id) { t ->
+                            t.copy(
+                                speedBytesPerSec = 0L,
+                                status = TransferStatus.FAILED,
+                                errorMessage = msg
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    fun cancelShareTransfer(taskId: String) {
+        fileShareClient.cancelUpload(taskId)
+        updateShareTask(taskId) {
+            it.copy(
+                status = TransferStatus.FAILED,
+                speedBytesPerSec = 0L,
+                errorMessage = "Cancelled"
+            )
+        }
+    }
+
+    fun clearCompletedShareTransfers() {
+        _shareTransfers.value = _shareTransfers.value.filter {
+            it.status == TransferStatus.ACTIVE || it.status == TransferStatus.PENDING
+        }
+    }
+
+    private fun updateShareTask(taskId: String, transform: (FileShareTransferTask) -> FileShareTransferTask) {
+        _shareTransfers.value = _shareTransfers.value.map { task ->
+            if (task.id == taskId) transform(task) else task
+        }
+    }
+
+    fun refreshTvReceivedFiles() {
+        viewModelScope.launch(Dispatchers.IO) {
+            TvFileTransferHub.loadReceivedFiles(getApplication())
+        }
+    }
+
+    fun deleteTvReceivedFile(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            TvFileTransferHub.deleteReceivedFile(getApplication(), id)
+        }
+    }
+
+    fun dismissTvIncomingBanner() {
+        TvFileTransferHub.dismissIncomingBanner()
+    }
+
+    fun openTvReceivedMedia(file: TvReceivedFile) {
+        val mediaType = when (file.category) {
+            SharedFileCategory.VIDEO -> MediaType.VIDEO
+            SharedFileCategory.PHOTO -> MediaType.PHOTO
+            SharedFileCategory.AUDIO -> MediaType.AUDIO
+            else -> MediaType.DOCUMENT
+        }
+        val mediaItem = MediaItem(
+            id = "local_tv_rx_${file.id}",
+            name = file.name,
+            type = mediaType,
+            sizeBytes = file.sizeBytes,
+            mimeType = file.mimeType,
+            contentUri = file.contentUri,
+            thumbnailUri = file.contentUri,
+            folderName = file.savedLocationLabel,
+            resolution = "TV Received",
+            format = file.category.label(),
+            isSample = false
+        )
+        when (file.category) {
+            SharedFileCategory.VIDEO -> playTvVideo(mediaItem)
+            SharedFileCategory.AUDIO -> {
+                playTrack(mediaItem)
+                _tvScreen.value = TvScreen.MUSIC
+            }
+            SharedFileCategory.PHOTO -> {
+                _activeTvLocalPhoto.value = mediaItem
+                tvMediaReturnScreen = _tvScreen.value
+                _activePhotoIndex.value = 0
+                _tvScreen.value = TvScreen.PHOTOS
+            }
+            else -> Unit
+        }
+    }
+
+    fun clearActiveTvLocalPhoto() {
+        _activeTvLocalPhoto.value = null
+    }
+
+    fun handleIncomingExternalShare(files: List<QueuedSendFile>) {
+        if (files.isEmpty()) return
+
+        // Open straight into Phone -> Share File to TV screen (bypassing splash/setup)
+        _isDeviceSetupScreenVisible.value = false
+        _appMode.value = AppMode.PHONE_SENDER
+        _mobileScreen.value = MobileScreen.SHARE_FILE
+
+        val merged = (_pendingExternalShareFiles.value + files).distinctBy { "${it.uri}_${it.name}" }
+        _pendingExternalShareFiles.value = merged
+        _externalShareStatusBanner.value = "Finding Android TV to send ${files.first().name}..."
+
+        externalShareAutoJob?.cancel()
+        externalShareAutoJob = viewModelScope.launch {
+            val knownIp = _targetTvIp.value.trim()
+                .ifBlank { _serverInfo.value.connectedClients.firstOrNull()?.ipAddress.orEmpty().trim() }
+
+            var resolvedTvIp = ""
+            var resolvedTvName = "Android TV"
+
+            // 1. Fast-path: check already-saved or paired TV first (< 1s)
+            if (knownIp.isNotBlank() && knownIp != "127.0.0.1") {
+                val statusRes = tvRemoteClient.getTvStatus(knownIp, 8088)
+                if (statusRes.isSuccess) {
+                    val info = statusRes.getOrNull()
+                    if (info != null) {
+                        _tvStatusInfo.value = info
+                        resolvedTvName = info.deviceName.ifBlank { "Android TV" }
+                    }
+                    resolvedTvIp = knownIp
+                }
+            }
+
+            // 2. If saved TV didn't respond or wasn't set yet, auto-scan Wi-Fi/Hotspot for LocalCast TV
+            if (resolvedTvIp.isBlank()) {
+                _isScanningTvs.value = true
+                try {
+                    val localIp = LocalNetworkManager.getPrimaryIpAddress()
+                    val knownList = buildList {
+                        if (knownIp.isNotBlank()) add(knownIp)
+                        _serverInfo.value.connectedClients.forEach { if (it.ipAddress.isNotBlank()) add(it.ipAddress) }
+                    }
+                    val found = fileShareClient.scanForTvReceivers(localIp = localIp, knownIps = knownList, port = 8088)
+                    _discoveredTvReceivers.value = found
+                    if (found.isNotEmpty()) {
+                        val fastest = found.first()
+                        resolvedTvIp = fastest.ipAddress
+                        resolvedTvName = fastest.deviceName
+                        setTargetTvIp(fastest.ipAddress)
+                        checkTvStatus(fastest.ipAddress)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Auto-scan during external share failed: ${e.message}")
+                } finally {
+                    _isScanningTvs.value = false
+                }
+            }
+
+            val pendingNow = _pendingExternalShareFiles.value
+            if (resolvedTvIp.isNotBlank() && pendingNow.isNotEmpty()) {
+                setTargetTvIp(resolvedTvIp)
+                _pendingExternalShareFiles.value = emptyList()
+                _externalShareStatusBanner.value = "Sending ${pendingNow.size} file(s) to $resolvedTvName ($resolvedTvIp)..."
+                sendFilesToTv(resolvedTvIp, pendingNow)
+            } else if (pendingNow.isNotEmpty()) {
+                _externalShareStatusBanner.value = "File ready! Open LocalCast on your TV and tap 'Scan TV' or 'Send' below."
+            }
+        }
+    }
+
+    fun removePendingExternalShareFile(id: String) {
+        _pendingExternalShareFiles.value = _pendingExternalShareFiles.value.filter { it.id != id }
+        if (_pendingExternalShareFiles.value.isEmpty()) {
+            _externalShareStatusBanner.value = null
+        }
+    }
+
+    fun clearPendingExternalShareFiles() {
+        _pendingExternalShareFiles.value = emptyList()
+        _externalShareStatusBanner.value = null
+    }
+
+    fun dismissExternalShareStatusBanner() {
+        _externalShareStatusBanner.value = null
+    }
+
     override fun onCleared() {
         super.onCleared()
+        shareQueueJob?.cancel()
+        scanTvJob?.cancel()
+        externalShareAutoJob?.cancel()
         LocalCastHostForegroundService.onEnsureServerAlive = null
         LocalCastHostForegroundService.stop(getApplication())
         server?.stopSafe()

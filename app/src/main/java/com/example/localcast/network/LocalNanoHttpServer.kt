@@ -254,7 +254,7 @@ class LocalNanoHttpServer(
             val realDeviceName = "${android.os.Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${android.os.Build.MODEL}".trim().ifEmpty { "Mobile Device" }
             val json = JSONObject().apply {
                 put("deviceName", realDeviceName)
-                put("version", "1.0.27")
+                put("version", "1.0.28")
                 put("status", "SHARING")
                 put("authorizedFiles", authorizedMediaMap.size)
                 put("rangeSupport", true)

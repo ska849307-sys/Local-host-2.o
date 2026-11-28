@@ -607,12 +607,12 @@ fun MobileDashboardScreen(
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     DashboardActionCard(
-                        title = "Transfers",
-                        subtitle = "Offline Speed",
-                        icon = Icons.Default.SwapVert,
-                        accent = ElectricBlue,
-                        onClick = { onNavigate(MobileScreen.TRANSFER) },
-                        modifier = Modifier.weight(1f).testTag("card_transfers")
+                        title = "Share File",
+                        subtitle = "APK, Video & Files",
+                        icon = Icons.Default.Share,
+                        accent = NeonEmerald,
+                        onClick = { onNavigate(MobileScreen.SHARE_FILE) },
+                        modifier = Modifier.weight(1f).testTag("card_share_file")
                     )
                     DashboardActionCard(
                         title = "Diagnostics",
@@ -2269,8 +2269,16 @@ fun MobileSettingsScreen(
     viewModel: LocalCastViewModel,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     val serverInfo by viewModel.serverInfo.collectAsState()
     var portInput by remember(serverInfo.port) { mutableStateOf(serverInfo.port.toString()) }
+    val appVersionName = remember(context) {
+        try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.28"
+        } catch (_: Exception) {
+            "1.0.28"
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(DarkBackground)) {
         ScreenHeader(title = "Settings", onBack = onBack)
@@ -2351,6 +2359,14 @@ fun MobileSettingsScreen(
                             Text("Switch Phone / TV Device Role", color = CyanAccent)
                         }
                         OutlinedButton(
+                            onClick = { viewModel.navigateMobile(MobileScreen.TRANSFER) },
+                            modifier = Modifier.fillMaxWidth().testTag("settings_transfers_button")
+                        ) {
+                            Icon(Icons.Default.SwapVert, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Offline Transfers", color = TextPrimary)
+                        }
+                        OutlinedButton(
                             onClick = { viewModel.navigateMobile(MobileScreen.DIAGNOSTICS) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -2368,6 +2384,16 @@ fun MobileSettingsScreen(
                         }
                     }
                 }
+            }
+
+            item {
+                Text(
+                    text = "LocalCast v$appVersionName",
+                    color = TextMuted,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                )
             }
         }
     }

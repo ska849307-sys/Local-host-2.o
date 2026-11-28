@@ -8,8 +8,8 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        val baseVersionName = "1.0.27"
-        val baseVersionCode = 10027
+        val baseVersionName = "1.0.28"
+        val baseVersionCode = 10028
         val propVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull()
         val propVersionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() }
         val propSemanticCode = propVersionName?.split(".")?.let { parts ->

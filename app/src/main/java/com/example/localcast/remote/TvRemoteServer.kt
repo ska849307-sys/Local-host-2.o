@@ -12,7 +12,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import com.example.localcast.transfer.TvFileTransferHub
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLDecoder
 
 import android.view.KeyEvent
 
@@ -111,12 +114,87 @@ class TvRemoteServer(
                 }
             }
 
+            uri == "/api/v1/tv/receive-file" && method == Method.POST -> {
+                handleReceiveSharedFile(session)
+            }
+
+            uri == "/api/v1/tv/received-files" && method == Method.GET -> {
+                val files = TvFileTransferHub.loadReceivedFiles(context)
+                val arr = JSONArray()
+                files.forEach { f ->
+                    arr.put(JSONObject().apply {
+                        put("id", f.id)
+                        put("name", f.name)
+                        put("sizeBytes", f.sizeBytes)
+                        put("category", f.category.name)
+                        put("savedLocation", f.savedLocationLabel)
+                        put("receivedAt", f.receivedAt)
+                    })
+                }
+                val resp = newFixedLengthResponse(Response.Status.OK, "application/json", arr.toString())
+                addCors(resp)
+                resp
+            }
+
             else -> {
                 val resp = newFixedLengthResponse(Response.Status.NOT_FOUND, "application/json", """{"error":"Not Found"}""")
                 addCors(resp)
                 resp
             }
         }
+    }
+
+    private fun handleReceiveSharedFile(session: IHTTPSession): Response {
+        val headers = session.headers
+        val rawName = headers["x-file-name"] ?: session.parms["name"] ?: "SharedFile_${System.currentTimeMillis()}"
+        val decodedName = try {
+            URLDecoder.decode(rawName, "UTF-8")
+        } catch (_: Exception) {
+            rawName
+        }
+        val rawSender = headers["x-sender-name"] ?: "Mobile Phone"
+        val decodedSender = try {
+            URLDecoder.decode(rawSender, "UTF-8")
+        } catch (_: Exception) {
+            rawSender
+        }
+        val mimeType = headers["x-file-mime"] ?: headers["content-type"] ?: "application/octet-stream"
+        val expectedSize = headers["content-length"]?.toLongOrNull()
+            ?: headers["x-file-size"]?.toLongOrNull()
+            ?: -1L
+
+        val result = TvFileTransferHub.receiveIncomingStream(
+            context = context,
+            inputStream = session.inputStream,
+            rawFileName = decodedName,
+            expectedSizeBytes = expectedSize,
+            mimeType = mimeType,
+            senderName = decodedSender
+        )
+
+        val resp = result.fold(
+            onSuccess = { saved ->
+                val json = JSONObject().apply {
+                    put("success", true)
+                    put("id", saved.id)
+                    put("fileName", saved.name)
+                    put("sizeBytes", saved.sizeBytes)
+                    put("category", saved.category.name)
+                    put("savedLocation", "${saved.savedLocationLabel}/${saved.name}")
+                }
+                newFixedLengthResponse(Response.Status.OK, "application/json", json.toString())
+            },
+            onFailure = { err ->
+                val json = JSONObject().apply {
+                    put("success", false)
+                    put("error", err.message ?: "Failed to save file on TV")
+                }
+                newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "application/json", json.toString())
+            }
+        )
+        resp.setKeepAlive(false)
+        addCors(resp)
+        return resp
     }
 
     private fun executeCommand(cmd: TvRemoteCommand) {
@@ -434,7 +512,7 @@ class TvRemoteServer(
     private fun addCors(response: Response) {
         response.addHeader("Access-Control-Allow-Origin", "*")
         response.addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        response.addHeader("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        response.addHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-File-Name, X-File-Size, X-File-Mime, X-Sender-Name")
     }
 
     companion object {
