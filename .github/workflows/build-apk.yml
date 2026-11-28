@@ -30,25 +30,71 @@ jobs:
           distribution: 'zulu'
           java-version: '21'
 
-      - name: Configure Keystore from Secrets
+      - name: Configure Permanent Signing Keystore
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KEYSTORE_SECRET: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          if [ -f "debug.keystore.base64" ]; then
-            echo "Decoding permanent repository keystore from debug.keystore.base64..."
-            base64 -d debug.keystore.base64 > debug.keystore
-            cp debug.keystore app/debug.keystore 2>/dev/null || true
-          elif [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+          set -e
+          KEYSTORE_SOURCE=""
+
+          if [ -n "$KEYSTORE_SECRET" ]; then
             echo "Decoding permanent keystore from KEYSTORE_BASE64 secret..."
-            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > debug.keystore
-            cp debug.keystore app/debug.keystore 2>/dev/null || true
-          elif [ -f "debug.keystore" ]; then
-            echo "Using repository permanent debug.keystore"
-            cp debug.keystore app/debug.keystore 2>/dev/null || true
+            printf '%s' "$KEYSTORE_SECRET" | tr -d '\r\n ' | base64 --decode > debug.keystore
+            KEYSTORE_SOURCE="GitHub Secret (KEYSTORE_BASE64)"
+          elif [ -f "debug.keystore.base64" ] && [ -s "debug.keystore.base64" ]; then
+            echo "Decoding permanent repository keystore from debug.keystore.base64..."
+            tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
+            KEYSTORE_SOURCE="Repository file (debug.keystore.base64)"
+          elif [ -f "debug.keystore" ] && [ -s "debug.keystore" ]; then
+            echo "Using repository permanent debug.keystore..."
+            KEYSTORE_SOURCE="Repository file (debug.keystore)"
           else
-            echo "Creating standard build keystore..."
-            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=LocalCast,O=Android,C=US"
-            cp debug.keystore app/debug.keystore 2>/dev/null || true
+            AUTH_URL="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            echo "Checking persistent ci-signing-key branch for permanent keystore..."
+            if git fetch "$AUTH_URL" ci-signing-key:refs/remotes/origin/ci-signing-key 2>/dev/null; then
+              if git show origin/ci-signing-key:debug.keystore.base64 > /tmp/ci_ks.b64 2>/dev/null && [ -s /tmp/ci_ks.b64 ]; then
+                tr -d '\r\n ' < /tmp/ci_ks.b64 | base64 --decode > debug.keystore
+                rm -f /tmp/ci_ks.b64
+                KEYSTORE_SOURCE="Persistent branch (ci-signing-key)"
+                echo "Restored permanent signing keystore from ci-signing-key branch."
+              fi
+            fi
+
+            if [ ! -f "debug.keystore" ] || [ ! -s "debug.keystore" ]; then
+              echo "No existing permanent keystore found. Creating permanent keystore once and saving to ci-signing-key branch..."
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+
+              TMP_KS_DIR=$(mktemp -d)
+              base64 -w 0 debug.keystore > "$TMP_KS_DIR/debug.keystore.base64"
+              (
+                cd "$TMP_KS_DIR"
+                git init -q
+                git checkout -q --orphan ci-signing-key
+                git config user.name "github-actions[bot]"
+                git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                git add debug.keystore.base64
+                git commit -q -m "Store permanent LocalCast APK signing keystore for seamless updates"
+                git push -q "$AUTH_URL" HEAD:refs/heads/ci-signing-key
+              )
+              rm -rf "$TMP_KS_DIR"
+              KEYSTORE_SOURCE="Newly created & saved permanently to ci-signing-key branch"
+            fi
           fi
-          echo "KEYSTORE_FILE=${GITHUB_WORKSPACE}/debug.keystore" >> $GITHUB_ENV
+
+          cp debug.keystore app/debug.keystore 2>/dev/null || true
+          echo "KEYSTORE_FILE=${GITHUB_WORKSPACE}/debug.keystore" >> "$GITHUB_ENV"
+          echo "KEYSTORE_SOURCE=${KEYSTORE_SOURCE}" >> "$GITHUB_ENV"
+          echo "Active signing keystore source: ${KEYSTORE_SOURCE}"
+          keytool -list -v -keystore debug.keystore -storepass android | grep -E "Alias name:|SHA256:" || true
 
       - name: Build Signed APK with Gradle
         env:
@@ -79,13 +125,27 @@ jobs:
 
       - name: Validate APK Compatibility (AAPT, Zipalign & Apksigner)
         run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -n "$SDK_ROOT" ] && [ -d "$SDK_ROOT/build-tools" ]; then
+            BT_DIR=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
+            export PATH="$BT_DIR:$PATH"
+          fi
+
+          echo "### LocalCast APK Build Verification" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Keystore Source:** ${KEYSTORE_SOURCE}" >> "$GITHUB_STEP_SUMMARY"
+
           for APK in "release/LocalCast-app-release.apk" "release/LocalCast-app-debug.apk"; do
             echo "================ APK PACKAGE BADGING ($APK) ================"
-            aapt2 dump badging "$APK" | grep -E "package:|application:|sdkVersion:|targetSdkVersion:" || aapt dump badging "$APK" | grep -E "package:|application:|sdkVersion:|targetSdkVersion:" || true
+            BADGING=$(aapt2 dump badging "$APK" | grep -E "^package:|sdkVersion:|targetSdkVersion:" || true)
+            echo "$BADGING"
             echo "================ ZIPALIGN VERIFICATION ($APK) ==============="
             zipalign -c -v 4 "$APK" | tail -n 5 || true
             echo "================ SIGNING CERTIFICATE ($APK) ================"
-            apksigner verify --print-certs "$APK" || true
+            CERTS=$(apksigner verify --print-certs "$APK" || true)
+            echo "$CERTS"
+            SHA256=$(echo "$CERTS" | grep "SHA-256" | head -n 1 || true)
+            PKG_LINE=$(echo "$BADGING" | head -n 1 || true)
+            echo "- **\`$APK\`**: \`$PKG_LINE\` | \`$SHA256\`" >> "$GITHUB_STEP_SUMMARY"
           done
 
       - name: Upload APK Artifacts
