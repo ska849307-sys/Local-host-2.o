@@ -109,8 +109,10 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -4920,6 +4922,57 @@ fun TvSettingsScreen(
             }
         }
 
+        // TV App Hide (Private Hidden Apps Vault)
+        item {
+            val ctx = LocalContext.current
+            val hiddenCount = remember { com.example.localcast.admin.TvAppHiderManager.loadHiddenApps(ctx).size }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.5.dp, NeonEmerald.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            ) {
+                Row(
+                    modifier = Modifier.padding(22.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("App Hide", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = NeonEmerald)
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(NeonEmerald.copy(alpha = 0.2f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = if (hiddenCount > 0) "$hiddenCount HIDDEN" else "PRIVATE VAULT",
+                                    color = NeonEmerald,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Text(
+                            "Hide selected Android TV apps from the TV Home UI and launch them privately only inside LocalCast.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(16.dp))
+                    TvButton(
+                        text = "App Hide",
+                        icon = Icons.Default.VisibilityOff,
+                        onClick = { onNavigate(TvScreen.APP_HIDE) },
+                        isPrimary = true,
+                        modifier = Modifier.testTag("tv_settings_app_hide_btn")
+                    )
+                }
+            }
+        }
+
         // TV Display & Audio Optimizations
         item {
             Card(
@@ -6275,6 +6328,8 @@ fun TvMainContainer(
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.checkTvBackgroundPermissions(context)
                 viewModel.refreshTvReceivedFiles()
+                viewModel.checkAndRefreshTvMediaIfChanged()
+                com.example.localcast.admin.TvAppHiderManager.rehideTemporaryAppIfNeeded(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -6290,6 +6345,9 @@ fun TvMainContainer(
         when {
             currentTvScreen == TvScreen.PLAYER || currentTvScreen == TvScreen.PHOTOS -> {
                 viewModel.navigateTvBackFromMedia()
+            }
+            currentTvScreen == TvScreen.APP_HIDE -> {
+                viewModel.navigateTv(TvScreen.SETTINGS)
             }
             !isRootTvScreen -> {
                 viewModel.navigateTv(TvScreen.DASHBOARD)
@@ -6323,6 +6381,7 @@ fun TvMainContainer(
             TvScreen.DISCOVERY -> TvDiscoveryScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.PAIRING -> TvPairingScreen(viewModel = viewModel, onPairedSuccess = { viewModel.navigateTv(TvScreen.DASHBOARD) }, onNavigateSettings = { viewModel.navigateTv(TvScreen.SETTINGS) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.SETTINGS -> TvSettingsScreen(viewModel = viewModel, onNavigate = { viewModel.navigateTv(it) }, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
+            TvScreen.APP_HIDE -> TvAppHideScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.SETTINGS) })
             TvScreen.DIAGNOSTICS -> TvDiagnosticsScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.VIDEOS -> TvVideoLibraryScreen(viewModel = viewModel, onBack = { viewModel.navigateTv(TvScreen.DASHBOARD) })
             TvScreen.PHOTOS -> TvPhotoViewerScreen(viewModel = viewModel, onBack = { viewModel.navigateTvBackFromMedia() })

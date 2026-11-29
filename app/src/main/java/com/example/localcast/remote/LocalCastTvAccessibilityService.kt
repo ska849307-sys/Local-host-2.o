@@ -61,6 +61,10 @@ class LocalCastTvAccessibilityService : AccessibilityService() {
                 if (pkg != currentForegroundPackage) {
                     currentForegroundPackage = pkg
                     lastFocusedBounds = null
+                    com.example.localcast.admin.TvAppHiderManager.onForegroundPackageChanged(
+                        applicationContext,
+                        pkg
+                    )
                 }
             }
         }

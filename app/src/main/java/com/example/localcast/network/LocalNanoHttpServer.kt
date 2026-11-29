@@ -124,6 +124,22 @@ class LocalNanoHttpServer(
         com.example.localcast.storage.db.AppDatabase.getInstance(context).videoDao()
 
     // Catalog is dynamically populated with real device files when permissions are granted
+    private val catalogVersion = java.util.concurrent.atomic.AtomicLong(1L)
+
+    @Volatile
+    private var lastCatalogFingerprint: Int = 0
+
+    private fun bumpCatalogVersionIfChanged() {
+        var fp = authorizedMediaMap.size
+        for (item in authorizedMediaMap.values) {
+            fp = 31 * fp + item.id.hashCode()
+            fp = 31 * fp + (item.sizeBytes xor (item.sizeBytes ushr 32)).toInt()
+        }
+        if (fp != lastCatalogFingerprint) {
+            lastCatalogFingerprint = fp
+            catalogVersion.incrementAndGet()
+        }
+    }
 
     suspend fun syncWithDatabase() {
         try {
@@ -132,12 +148,14 @@ class LocalNanoHttpServer(
                 val item = entity.toMediaItem()
                 authorizedMediaMap[item.id] = item
             }
+            bumpCatalogVersionIfChanged()
         } catch (_: Exception) {}
     }
 
     fun updateAuthorizedItems(items: List<MediaItem>) {
         authorizedMediaMap.clear()
         items.forEach { authorizedMediaMap[it.id] = it }
+        bumpCatalogVersionIfChanged()
     }
 
     fun getConnectedClients(): List<ConnectedClient> = pairedClients.values.toList()
@@ -243,6 +261,7 @@ class LocalNanoHttpServer(
                 put("server", "LocalCast NanoHTTPD Engine 2.3")
                 put("rangeSupport", true)
                 put("authorizedFiles", authorizedMediaMap.size)
+                put("catalogVersion", catalogVersion.get())
             }
             val resp = jsonResponse(Status.OK, json.toString())
             resp.setKeepAlive(false)
@@ -257,6 +276,7 @@ class LocalNanoHttpServer(
                 put("version", "1.0.28")
                 put("status", "SHARING")
                 put("authorizedFiles", authorizedMediaMap.size)
+                put("catalogVersion", catalogVersion.get())
                 put("rangeSupport", true)
                 put("port", listeningPort)
             }
@@ -421,6 +441,7 @@ class LocalNanoHttpServer(
             }
             val resp = JSONObject().apply {
                 put("count", items.size)
+                put("catalogVersion", catalogVersion.get())
                 put("media", array)
             }
             return jsonResponse(Status.OK, resp.toString())

@@ -101,6 +101,7 @@ enum class TvScreen {
     PLAYER,
     BROWSER,
     SETTINGS,
+    APP_HIDE,
     DIAGNOSTICS
 }
 
@@ -464,6 +465,10 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         refreshMediaFiles()
         if (initialMode == AppMode.TV_RECEIVER) {
             startTvBackgroundService(application)
+            if (_tvConnected.value) {
+                fetchTvMedia()
+                startTvLiveCatalogSync()
+            }
         }
         checkTvBackgroundPermissions(application)
     }
@@ -480,9 +485,12 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
                 _tvScreen.value = TvScreen.WELCOME
             } else {
                 _tvScreen.value = TvScreen.DASHBOARD
+                fetchTvMedia()
+                startTvLiveCatalogSync()
             }
             startTvBackgroundService(getApplication())
         } else {
+            stopTvLiveCatalogSync()
             _mobileScreen.value = MobileScreen.DASHBOARD
             startSharing()
         }
@@ -498,7 +506,12 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
                 _tvMediaList.value = mediaItems.value
             }
             startTvBackgroundService(getApplication())
+            if (_tvConnected.value) {
+                startTvLiveCatalogSync()
+                checkAndRefreshTvMediaIfChanged()
+            }
         } else {
+            stopTvLiveCatalogSync()
             startSharing()
         }
     }
@@ -523,6 +536,13 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
             tvMediaReturnScreen = _tvScreen.value
         }
         _tvScreen.value = screen
+        if (_tvConnected.value &&
+            (screen == TvScreen.DASHBOARD || screen == TvScreen.VIDEOS ||
+                screen == TvScreen.PHOTOS || screen == TvScreen.MUSIC ||
+                screen == TvScreen.FOLDERS)
+        ) {
+            checkAndRefreshTvMediaIfChanged()
+        }
     }
 
     fun navigateTvBackFromPlayer() {
@@ -822,10 +842,14 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addSafFolder(uri: Uri, folderName: String) {
-        repository.addSafAuthorizedFolder(uri, folderName)
-        val updated = repository.mediaItems.value
-        server?.updateAuthorizedItems(updated)
-        _serverInfo.value = _serverInfo.value.copy(authorizedFileCount = updated.size)
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                repository.addSafAuthorizedFolder(uri, folderName)
+            }
+            val updated = repository.mediaItems.value
+            server?.updateAuthorizedItems(updated)
+            _serverInfo.value = _serverInfo.value.copy(authorizedFileCount = updated.size)
+        }
     }
 
     fun toggleFolderAuthorization(folderId: String) {
@@ -1023,6 +1047,7 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
                         .putString(KEY_TV_DEVICE_NAME, devName)
                         .apply()
                     fetchTvMedia()
+                    startTvLiveCatalogSync()
                     onSuccess()
                 }.onFailure { err ->
                     val msg = err.message ?: "Could not reach phone. Make sure Phone and TV are on the same Wi-Fi / Hotspot and LocalCast is running on Phone."
@@ -1081,6 +1106,7 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
                                 .putString(KEY_TV_DEVICE_NAME, _tvConnectedDeviceName.value)
                                 .apply()
                             fetchTvMedia()
+                            startTvLiveCatalogSync()
                             onConnected()
                             return@launch
                         }
@@ -1113,9 +1139,12 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun disconnectTv() {
+        stopTvLiveCatalogSync()
         _tvConnected.value = false
         _tvSessionToken.value = ""
         _tvMediaList.value = emptyList()
+        lastSyncedCatalogVersion = -1L
+        lastSyncedAuthorizedCount = -1
         prefs.edit()
             .remove(KEY_TV_HOST)
             .remove(KEY_TV_TOKEN)
@@ -1204,6 +1233,80 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         true
     }
 
+    private var tvCatalogSyncJob: kotlinx.coroutines.Job? = null
+    @Volatile
+    private var lastSyncedCatalogVersion: Long = -1L
+    @Volatile
+    private var lastSyncedAuthorizedCount: Int = -1
+
+    /**
+     * Keeps the connected Android TV automatically synced with Phone File Access changes
+     * (folder toggles, Allow All / Hide All, Add Folder, Pick File) every 2 seconds
+     * via the tiny ~120-byte /api/v1/keepalive catalogVersion stamp — zero reconnect required.
+     */
+    fun startTvLiveCatalogSync() {
+        if (tvCatalogSyncJob?.isActive == true) return
+        tvCatalogSyncJob = viewModelScope.launch {
+            while (true) {
+                delay(2000L)
+                if (_appMode.value != AppMode.TV_RECEIVER || !_tvConnected.value) {
+                    continue
+                }
+                checkAndRefreshTvMediaIfChangedInternal()
+            }
+        }
+    }
+
+    fun stopTvLiveCatalogSync() {
+        tvCatalogSyncJob?.cancel()
+        tvCatalogSyncJob = null
+    }
+
+    fun checkAndRefreshTvMediaIfChanged() {
+        if (!_tvConnected.value) return
+        viewModelScope.launch {
+            checkAndRefreshTvMediaIfChangedInternal()
+        }
+    }
+
+    private suspend fun checkAndRefreshTvMediaIfChangedInternal() {
+        val host = _tvHost.value.trim()
+        val port = _tvPort.value
+        val token = _tvSessionToken.value.trim()
+        if (host.isBlank() || host == "127.0.0.1") {
+            val localItems = repository.mediaItems.value
+            if (_tvMediaList.value != localItems) {
+                _tvMediaList.value = localItems
+            }
+            return
+        }
+        val status = client.fetchKeepAliveStatus(host, port, token)
+        if (!status.isAlive) return
+
+        val versionChanged = status.catalogVersion > 0L && status.catalogVersion != lastSyncedCatalogVersion
+        val countChanged = status.authorizedFiles >= 0 && status.authorizedFiles != lastSyncedAuthorizedCount
+        val initialEmptySync = lastSyncedCatalogVersion < 0L && lastSyncedAuthorizedCount < 0
+
+        if (versionChanged || countChanged || initialEmptySync) {
+            val result = client.fetchMedia(host, port, token)
+            result.onSuccess { list ->
+                _tvMediaList.value = list
+                lastSyncedCatalogVersion = status.catalogVersion
+                lastSyncedAuthorizedCount = if (status.authorizedFiles >= 0) status.authorizedFiles else list.size
+            }.onFailure {
+                val recovered = tryAutoReconnectPhone()
+                if (recovered) {
+                    client.fetchMedia(_tvHost.value, _tvPort.value, _tvSessionToken.value)
+                        .onSuccess { fresh ->
+                            _tvMediaList.value = fresh
+                            lastSyncedCatalogVersion = status.catalogVersion
+                            lastSyncedAuthorizedCount = fresh.size
+                        }
+                }
+            }
+        }
+    }
+
     fun fetchTvMedia() {
         viewModelScope.launch {
             val host = _tvHost.value
@@ -1213,9 +1316,16 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
                 _tvMediaList.value = repository.mediaItems.value
                 return@launch
             }
+            val status = client.fetchKeepAliveStatus(host, port, token)
             val result = client.fetchMedia(host, port, token)
             result.onSuccess { list ->
                 _tvMediaList.value = list
+                if (status.isAlive) {
+                    lastSyncedCatalogVersion = status.catalogVersion
+                    lastSyncedAuthorizedCount = if (status.authorizedFiles >= 0) status.authorizedFiles else list.size
+                } else {
+                    lastSyncedAuthorizedCount = list.size
+                }
             }.onFailure {
                 if (host == "127.0.0.1" || host == _serverInfo.value.ipAddress) {
                     _tvMediaList.value = repository.mediaItems.value
@@ -1224,7 +1334,10 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
                     val recovered = tryAutoReconnectPhone()
                     if (recovered) {
                         client.fetchMedia(_tvHost.value, _tvPort.value, _tvSessionToken.value)
-                            .onSuccess { fresh -> _tvMediaList.value = fresh }
+                            .onSuccess { fresh ->
+                                _tvMediaList.value = fresh
+                                lastSyncedAuthorizedCount = fresh.size
+                            }
                     }
                 }
             }

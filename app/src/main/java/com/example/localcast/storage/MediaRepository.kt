@@ -424,18 +424,114 @@ class MediaRepository(private val context: Context) {
     }
 
     fun addSafAuthorizedFolder(uri: Uri, folderName: String) {
-        val key = getFolderPrefKey(folderName)
+        val cleanFolderName = folderName.trim().ifBlank { "Shared Folder" }
+        val key = getFolderPrefKey(cleanFolderName)
         prefs.edit().putBoolean(key, true).apply()
 
-        val newFolder = MediaFolder(
-            id = "saf_${System.currentTimeMillis()}",
-            name = folderName,
-            path = uri.toString(),
-            itemCount = 0,
-            isAuthorized = true
-        )
-        _authorizedFolders.value = _authorizedFolders.value + newFolder
+        val scannedFromTree = mutableListOf<MediaItem>()
+        try {
+            val rootDocId = android.provider.DocumentsContract.getTreeDocumentId(uri)
+            scanSafTreeDocuments(
+                treeUri = uri,
+                parentDocumentId = rootDocId,
+                folderName = cleanFolderName,
+                depth = 0,
+                outItems = scannedFromTree
+            )
+        } catch (_: Exception) {}
+
+        if (scannedFromTree.isNotEmpty()) {
+            synchronized(_allScannedMediaItems) {
+                val existingUris = scannedFromTree.map { it.contentUri }.toHashSet()
+                _allScannedMediaItems.removeAll { it.contentUri in existingUris }
+                _allScannedMediaItems.addAll(0, scannedFromTree)
+            }
+        }
+
+        val existing = _authorizedFolders.value.find { it.name.equals(cleanFolderName, ignoreCase = true) }
+        if (existing != null) {
+            _authorizedFolders.value = _authorizedFolders.value.map {
+                if (it.id == existing.id) {
+                    it.copy(
+                        path = uri.toString(),
+                        itemCount = maxOf(it.itemCount, scannedFromTree.size),
+                        isAuthorized = true
+                    )
+                } else it
+            }
+        } else {
+            val newFolder = MediaFolder(
+                id = "saf_${cleanFolderName.hashCode()}_${System.currentTimeMillis()}",
+                name = cleanFolderName,
+                path = uri.toString(),
+                itemCount = scannedFromTree.size,
+                isAuthorized = true
+            )
+            _authorizedFolders.value = _authorizedFolders.value + newFolder
+        }
         filterAuthorizedMedia()
+    }
+
+    private fun scanSafTreeDocuments(
+        treeUri: Uri,
+        parentDocumentId: String,
+        folderName: String,
+        depth: Int,
+        outItems: MutableList<MediaItem>
+    ) {
+        if (depth > 2 || outItems.size >= 500) return
+        val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocumentId)
+        val projection = arrayOf(
+            android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+            android.provider.DocumentsContract.Document.COLUMN_SIZE
+        )
+        try {
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idCol = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val sizeCol = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_SIZE)
+
+                while (cursor.moveToNext() && outItems.size < 500) {
+                    val docId = if (idCol >= 0) cursor.getString(idCol).orEmpty() else continue
+                    val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else continue
+                    val mime = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
+                    val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+
+                    if (mime == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) {
+                        scanSafTreeDocuments(treeUri, docId, folderName, depth + 1, outItems)
+                        continue
+                    }
+
+                    val type = when {
+                        mime.startsWith("video/") -> MediaType.VIDEO
+                        mime.startsWith("image/") -> MediaType.PHOTO
+                        mime.startsWith("audio/") -> MediaType.AUDIO
+                        else -> continue
+                    }
+
+                    val docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                    outItems.add(
+                        MediaItem(
+                            id = "saf_${docUri.toString().hashCode()}_${name.hashCode()}",
+                            name = name,
+                            type = type,
+                            sizeBytes = size.coerceAtLeast(0L),
+                            durationMs = 0L,
+                            resolution = if (type == MediaType.VIDEO || type == MediaType.PHOTO) "HD" else "",
+                            mimeType = mime,
+                            folderName = folderName,
+                            contentUri = docUri.toString(),
+                            thumbnailUri = docUri.toString(),
+                            format = mime.substringAfterLast("/", name.substringAfterLast('.', "")),
+                            isSample = false
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {}
     }
 
     fun addTransfer(item: TransferItem) {

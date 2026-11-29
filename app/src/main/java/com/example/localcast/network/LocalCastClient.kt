@@ -172,7 +172,13 @@ class LocalCastClient(private val context: Context) {
         }
     }
 
-    suspend fun sendKeepAlive(host: String, port: Int, token: String): Boolean = withContext(Dispatchers.IO) {
+    data class KeepAliveStatus(
+        val isAlive: Boolean,
+        val catalogVersion: Long = -1L,
+        val authorizedFiles: Int = -1
+    )
+
+    suspend fun fetchKeepAliveStatus(host: String, port: Int, token: String): KeepAliveStatus = withContext(Dispatchers.IO) {
         try {
             val url = if (token.isNotBlank()) {
                 "http://$host:$port/api/v1/keepalive?token=${Uri.encode(token)}"
@@ -184,11 +190,24 @@ class LocalCastClient(private val context: Context) {
                 .header("Connection", "close")
                 .build()
             client.newCall(request).execute().use { response ->
-                response.isSuccessful
+                if (!response.isSuccessful) {
+                    return@withContext KeepAliveStatus(isAlive = false)
+                }
+                val bodyStr = response.body?.string().orEmpty()
+                val json = try { JSONObject(bodyStr) } catch (_: Exception) { null }
+                KeepAliveStatus(
+                    isAlive = true,
+                    catalogVersion = json?.optLong("catalogVersion", -1L) ?: -1L,
+                    authorizedFiles = json?.optInt("authorizedFiles", -1) ?: -1
+                )
             }
         } catch (_: Exception) {
-            false
+            KeepAliveStatus(isAlive = false)
         }
+    }
+
+    suspend fun sendKeepAlive(host: String, port: Int, token: String): Boolean {
+        return fetchKeepAliveStatus(host, port, token).isAlive
     }
 
     suspend fun pairWithPin(
