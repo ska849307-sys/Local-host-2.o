@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -32,7 +33,8 @@ object TvFileTransferHub {
     private const val PREFS_NAME = "localcast_tv_received_files"
     private const val KEY_FILES_JSON = "received_files_json"
     private const val FOLDER_SUBDIR = "LocalCast"
-    private const val BUFFER_SIZE = 64 * 1024
+    private const val BUFFER_SIZE = 512 * 1024
+    private const val DISK_WRITE_BUFFER_SIZE = 1024 * 1024
 
     private val _receivedFiles = MutableStateFlow<List<TvReceivedFile>>(emptyList())
     val receivedFiles: StateFlow<List<TvReceivedFile>> = _receivedFiles.asStateFlow()
@@ -227,7 +229,7 @@ object TvFileTransferHub {
             var lastUiEmit = 0L
             val buffer = ByteArray(BUFFER_SIZE)
 
-            outputStream.use { out ->
+            BufferedOutputStream(outputStream, DISK_WRITE_BUFFER_SIZE).use { out ->
                 if (expectedSizeBytes > 0L) {
                     var remaining = expectedSizeBytes
                     while (remaining > 0L) {
@@ -239,7 +241,7 @@ object TvFileTransferHub {
                         remaining -= read
 
                         val now = System.currentTimeMillis()
-                        if (now - lastUiEmit >= 120L) {
+                        if (now - lastUiEmit >= 160L) {
                             lastUiEmit = now
                             val elapsedSec = ((now - startTime).coerceAtLeast(1L)) / 1000.0
                             val speed = (totalRead / elapsedSec).toLong()

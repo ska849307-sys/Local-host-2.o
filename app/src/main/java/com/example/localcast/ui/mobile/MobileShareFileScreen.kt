@@ -172,6 +172,8 @@ fun MobileShareFileScreen(
     val mediaItems by viewModel.mediaItems.collectAsState()
     val pendingExternalFiles by viewModel.pendingExternalShareFiles.collectAsState()
     val externalShareBanner by viewModel.externalShareStatusBanner.collectAsState()
+    val installedApps by viewModel.installedApps.collectAsState()
+    val isLoadingInstalledApps by viewModel.isLoadingInstalledApps.collectAsState()
 
     val firstPairedClientIp = serverInfo.connectedClients.firstOrNull()?.ipAddress.orEmpty()
     val initialIp = remember(targetTvIp, firstPairedClientIp) {
@@ -181,6 +183,10 @@ fun MobileShareFileScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var mediaFilter by remember { mutableStateOf("VIDEOS") }
     var mediaQuery by remember { mutableStateOf("") }
+    var showInstalledAppsPicker by remember { mutableStateOf(false) }
+    var pendingSendPayload by remember { mutableStateOf<List<QueuedSendFile>?>(null) }
+    var clearMainQueueAfterSend by remember { mutableStateOf(false) }
+    var switchToHistoryAfterSend by remember { mutableStateOf(false) }
     val selectedQueue = remember { mutableStateListOf<QueuedSendFile>() }
 
     // Keep combined queue (manually picked + shared from Android Share Sheet)
@@ -188,14 +194,9 @@ fun MobileShareFileScreen(
         (pendingExternalFiles + selectedQueue).distinctBy { "${it.uri}_${it.name}" }
     }
 
-    // Probe connected TV or auto-scan on first open (skip duplicate scan if external share is already scanning)
+    // Pre-warm installed apps cache in background so tapping Apps & APK is instant
     LaunchedEffect(Unit) {
-        if (tvIpInput.isNotBlank()) {
-            viewModel.checkTvStatus(tvIpInput)
-            viewModel.pingConnectedTv(tvIpInput)
-        } else if (!isScanningTvs && pendingExternalFiles.isEmpty()) {
-            viewModel.scanForTvReceivers()
-        }
+        viewModel.loadInstalledApps()
     }
 
     // Auto-select first discovered TV if input is empty
@@ -244,23 +245,95 @@ fun MobileShareFileScreen(
         shareTransfers.filter { it.status == TransferStatus.ACTIVE || it.status == TransferStatus.PENDING }
     }
 
-    fun startSendingQueue() {
-        val cleanIp = tvIpInput.trim()
-        if (cleanIp.isBlank()) {
-            Toast.makeText(context, "Pehle TV scan karein ya TV IP address dalein", Toast.LENGTH_SHORT).show()
-            viewModel.scanForTvReceivers()
-            return
-        }
-        val toSend = combinedQueue
-        if (toSend.isEmpty()) {
+    fun openTvPickerForSend(
+        files: List<QueuedSendFile>,
+        clearQueueOnConfirm: Boolean,
+        goToHistoryOnConfirm: Boolean = false
+    ) {
+        if (files.isEmpty()) {
             Toast.makeText(context, "Koi file, video ya APK select karein", Toast.LENGTH_SHORT).show()
             return
         }
-        viewModel.setTargetTvIp(cleanIp)
-        viewModel.sendFilesToTv(cleanIp, toSend)
-        selectedQueue.clear()
-        viewModel.clearPendingExternalShareFiles()
-        Toast.makeText(context, "TV par file bhejna start ho gaya!", Toast.LENGTH_SHORT).show()
+        clearMainQueueAfterSend = clearQueueOnConfirm
+        switchToHistoryAfterSend = goToHistoryOnConfirm
+        pendingSendPayload = files
+    }
+
+    fun startSendingQueue() {
+        openTvPickerForSend(
+            files = combinedQueue,
+            clearQueueOnConfirm = true,
+            goToHistoryOnConfirm = false
+        )
+    }
+
+    pendingSendPayload?.let { payload ->
+        SelectTvToSendDialog(
+            filesToSend = payload,
+            tvIpInput = tvIpInput,
+            onTvIpInputChange = { tvIpInput = it },
+            tvStatus = tvStatus,
+            latencyMs = latency,
+            discoveredTvs = discoveredTvs,
+            pairedClients = serverInfo.connectedClients,
+            isScanningTvs = isScanningTvs,
+            onScanTv = { viewModel.scanForTvReceivers() },
+            onCheckTv = { ip ->
+                viewModel.checkTvStatus(ip)
+                viewModel.pingConnectedTv(ip)
+            },
+            onConfirmSendToIp = { chosenIp ->
+                val cleanIp = chosenIp.trim()
+                if (cleanIp.isNotBlank()) {
+                    tvIpInput = cleanIp
+                    viewModel.setTargetTvIp(cleanIp)
+                    viewModel.sendFilesToTv(cleanIp, payload)
+                    if (clearMainQueueAfterSend) {
+                        selectedQueue.clear()
+                        viewModel.clearPendingExternalShareFiles()
+                    }
+                    if (switchToHistoryAfterSend) {
+                        selectedTab = 2
+                    }
+                    pendingSendPayload = null
+                    Toast.makeText(context, "TV par file bhejna start ho gaya!", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { pendingSendPayload = null }
+        )
+    }
+
+    if (showInstalledAppsPicker) {
+        InstalledAppsPickerDialog(
+            apps = installedApps,
+            isLoading = isLoadingInstalledApps,
+            onRefresh = { viewModel.loadInstalledApps(forceRefresh = true) },
+            onPickApkFromStorage = {
+                apkFilePicker.launch(arrayOf("application/vnd.android.package-archive", "*/*"))
+            },
+            onAddToQueue = { pickedApps ->
+                var added = 0
+                pickedApps.forEach { app ->
+                    val q = app.toQueuedSendFile()
+                    if (selectedQueue.none { it.uri == q.uri && it.name == q.name }) {
+                        selectedQueue.add(q)
+                        added++
+                    }
+                }
+                if (added > 0) {
+                    Toast.makeText(context, "$added app(s) added to send queue", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onSendNow = { pickedApps ->
+                val queuedApps = pickedApps.map { it.toQueuedSendFile() }
+                openTvPickerForSend(
+                    files = queuedApps,
+                    clearQueueOnConfirm = false,
+                    goToHistoryOnConfirm = false
+                )
+            },
+            onDismiss = { showInstalledAppsPicker = false }
+        )
     }
 
     Column(
@@ -289,164 +362,6 @@ fun MobileShareFileScreen(
                 }
             }
         )
-
-        // Target Android TV Connection Bar
-        Card(
-            colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp)
-                .border(
-                    1.dp,
-                    if (tvStatus != null && tvStatus?.ipAddress == tvIpInput.trim()) NeonEmerald.copy(alpha = 0.55f) else DarkBorder,
-                    RoundedCornerShape(18.dp)
-                )
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (tvStatus != null && tvStatus?.ipAddress == tvIpInput.trim()) NeonEmerald else AmberPending
-                                )
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        val statusLabel = if (tvStatus != null && tvStatus?.ipAddress == tvIpInput.trim()) {
-                            val pingTxt = latency?.let { " • ${it}ms" } ?: ""
-                            "${tvStatus?.deviceName ?: "Android TV"} Ready$pingTxt"
-                        } else {
-                            "Select or Scan Android TV"
-                        }
-                        Text(
-                            text = statusLabel,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = { viewModel.scanForTvReceivers() },
-                        enabled = !isScanningTvs,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("share_scan_tv_btn")
-                    ) {
-                        if (isScanningTvs) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = CyanAccent
-                            )
-                        } else {
-                            Icon(
-                                Icons.Default.WifiFind,
-                                contentDescription = "Scan TV",
-                                tint = CyanAccent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (isScanningTvs) "Scanning..." else "Scan TV",
-                            color = CyanAccent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = tvIpInput,
-                        onValueChange = { tvIpInput = it },
-                        placeholder = { Text("TV IP (e.g. 192.168.1.12)", color = TextMuted, fontSize = 13.sp) },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("share_tv_ip_input"),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = CyanAccent,
-                            unfocusedBorderColor = DarkBorder,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        )
-                    )
-                    Button(
-                        onClick = {
-                            val clean = tvIpInput.trim()
-                            if (clean.isNotBlank()) {
-                                viewModel.setTargetTvIp(clean)
-                                viewModel.checkTvStatus(clean)
-                                viewModel.pingConnectedTv(clean)
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-                        modifier = Modifier.testTag("share_verify_tv_btn")
-                    ) {
-                        Text("Connect", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    }
-                }
-
-                // Discovered TV chips + already paired TV clients
-                val quickTvList = remember(discoveredTvs, serverInfo.connectedClients) {
-                    val map = linkedMapOf<String, String>()
-                    discoveredTvs.forEach { map[it.ipAddress] = "${it.deviceName} (${it.ipAddress})" }
-                    serverInfo.connectedClients.forEach { client ->
-                        if (client.ipAddress.isNotBlank() && !map.containsKey(client.ipAddress)) {
-                            map[client.ipAddress] = "${client.name} (${client.ipAddress})"
-                        }
-                    }
-                    map.entries.toList()
-                }
-
-                AnimatedVisibility(visible = quickTvList.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(quickTvList, key = { it.key }) { (ip, label) ->
-                            val isSelected = tvIpInput.trim() == ip
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    tvIpInput = ip
-                                    viewModel.setTargetTvIp(ip)
-                                    viewModel.checkTvStatus(ip)
-                                    viewModel.pingConnectedTv(ip)
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Default.Tv,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text(label, fontSize = 12.sp) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = NeonEmerald.copy(alpha = 0.22f),
-                                    selectedLabelColor = NeonEmerald,
-                                    selectedLeadingIconColor = NeonEmerald,
-                                    containerColor = DarkSurface,
-                                    labelColor = TextSecondary
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        }
 
         // Tabs: Send Files | Phone Media | Transfers
         TabRow(
@@ -564,14 +479,13 @@ fun MobileShareFileScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 ShareQuickPickTile(
-                                    title = "APK File",
-                                    subtitle = "Installable .apk apps",
+                                    title = "Apps & APK",
+                                    subtitle = "All phone apps & .apk",
                                     icon = Icons.Default.Android,
                                     accent = NeonEmerald,
                                     onClick = {
-                                        apkFilePicker.launch(
-                                            arrayOf("application/vnd.android.package-archive", "*/*")
-                                        )
+                                        viewModel.loadInstalledApps()
+                                        showInstalledAppsPicker = true
                                     },
                                     modifier = Modifier
                                         .weight(1f)
@@ -720,43 +634,6 @@ fun MobileShareFileScreen(
                                 )
                             }
                         }
-                    } else {
-                        item {
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(1.dp, CyanAccent.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "How to Send Files to TV",
-                                        color = CyanAccent,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
-                                    )
-                                    Text(
-                                        text = "1. Open LocalCast on your Android TV (same Wi-Fi or Hotspot).",
-                                        color = TextSecondary,
-                                        fontSize = 13.sp
-                                    )
-                                    Text(
-                                        text = "2. Tap 'Scan TV' above or enter your TV IP address.",
-                                        color = TextSecondary,
-                                        fontSize = 13.sp
-                                    )
-                                    Text(
-                                        text = "3. Choose any APK, Video, Photo, ZIP, or Document — it saves straight into TV Downloads/LocalCast and shows up in TV Share Files!",
-                                        color = TextSecondary,
-                                        fontSize = 13.sp
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -842,15 +719,20 @@ fun MobileShareFileScreen(
                                 PhoneMediaSendRow(
                                     item = item,
                                     onSend = {
-                                        val cleanIp = tvIpInput.trim()
-                                        if (cleanIp.isBlank()) {
-                                            Toast.makeText(context, "Pehle TV scan karein ya TV IP dalein", Toast.LENGTH_SHORT).show()
-                                            viewModel.scanForTvReceivers()
-                                        } else {
-                                            viewModel.setTargetTvIp(cleanIp)
-                                            viewModel.sendMediaItemToTv(cleanIp, item)
-                                            Toast.makeText(context, "Sending '${item.name}' to TV...", Toast.LENGTH_SHORT).show()
-                                            selectedTab = 2
+                                        val uriStr = item.contentUri
+                                        if (!uriStr.isNullOrBlank()) {
+                                            val queued = QueuedSendFile(
+                                                uri = Uri.parse(uriStr),
+                                                name = item.name,
+                                                sizeBytes = item.sizeBytes,
+                                                mimeType = item.mimeType.ifBlank { "application/octet-stream" },
+                                                category = SharedFileCategory.detect(item.name, item.mimeType)
+                                            )
+                                            openTvPickerForSend(
+                                                files = listOf(queued),
+                                                clearQueueOnConfirm = false,
+                                                goToHistoryOnConfirm = true
+                                            )
                                         }
                                     }
                                 )

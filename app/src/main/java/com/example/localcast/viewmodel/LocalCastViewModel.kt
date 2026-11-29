@@ -46,6 +46,8 @@ import com.example.localcast.storage.StorageLocationHelper
 import com.example.localcast.storage.db.AppDatabase
 import com.example.localcast.transfer.DiscoveredTvReceiver
 import com.example.localcast.transfer.FileShareTransferTask
+import com.example.localcast.transfer.InstalledAppItem
+import com.example.localcast.transfer.InstalledAppsRepository
 import com.example.localcast.transfer.MobileFileShareClient
 import com.example.localcast.transfer.QueuedSendFile
 import com.example.localcast.transfer.SharedFileCategory
@@ -276,11 +278,18 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     private val _externalShareStatusBanner = MutableStateFlow<String?>(null)
     val externalShareStatusBanner: StateFlow<String?> = _externalShareStatusBanner.asStateFlow()
 
+    private val _installedApps = MutableStateFlow<List<InstalledAppItem>>(emptyList())
+    val installedApps: StateFlow<List<InstalledAppItem>> = _installedApps.asStateFlow()
+
+    private val _isLoadingInstalledApps = MutableStateFlow(false)
+    val isLoadingInstalledApps: StateFlow<Boolean> = _isLoadingInstalledApps.asStateFlow()
+
     val tvReceivedFiles: StateFlow<List<TvReceivedFile>> = TvFileTransferHub.receivedFiles
     val tvIncomingTransfer: StateFlow<TvIncomingTransferProgress?> = TvFileTransferHub.incomingTransfer
     private var shareQueueJob: Job? = null
     private var scanTvJob: Job? = null
     private var externalShareAutoJob: Job? = null
+    private var loadAppsJob: Job? = null
 
     private val savedHost = prefs.getString(KEY_TV_HOST, "") ?: ""
     private val savedPort = prefs.getInt(KEY_TV_PORT, 8080)
@@ -1775,6 +1784,19 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     private fun updateShareTask(taskId: String, transform: (FileShareTransferTask) -> FileShareTransferTask) {
         _shareTransfers.value = _shareTransfers.value.map { task ->
             if (task.id == taskId) transform(task) else task
+        }
+    }
+
+    fun loadInstalledApps(forceRefresh: Boolean = false) {
+        if (!forceRefresh && _installedApps.value.isNotEmpty()) return
+        if (loadAppsJob?.isActive == true) return
+        loadAppsJob = viewModelScope.launch {
+            _isLoadingInstalledApps.value = true
+            try {
+                _installedApps.value = InstalledAppsRepository.loadInstalledApps(getApplication())
+            } finally {
+                _isLoadingInstalledApps.value = false
+            }
         }
     }
 

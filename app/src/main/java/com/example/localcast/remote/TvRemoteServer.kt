@@ -28,6 +28,17 @@ class TvRemoteServer(
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val serverScope = CoroutineScope(Dispatchers.Default)
 
+    init {
+        setServerSocketFactory {
+            java.net.ServerSocket().apply {
+                try {
+                    reuseAddress = true
+                    receiveBufferSize = 1024 * 1024
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
     private fun dispatchSystemKeyEvent(keyCode: Int) {
         serverScope.launch(Dispatchers.IO) {
             try {
@@ -192,7 +203,7 @@ class TvRemoteServer(
                 newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "application/json", json.toString())
             }
         )
-        resp.setKeepAlive(false)
+        resp.setKeepAlive(result.isSuccess && expectedSize > 0L)
         addCors(resp)
         return resp
     }
