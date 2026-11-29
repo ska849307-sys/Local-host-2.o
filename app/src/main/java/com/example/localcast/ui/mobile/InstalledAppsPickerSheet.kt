@@ -1,12 +1,17 @@
 package com.example.localcast.ui.mobile
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,12 +20,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,7 +56,6 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,10 +67,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -132,7 +140,7 @@ fun InstalledAppsPickerDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(DarkSurface)
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -154,16 +162,20 @@ fun InstalledAppsPickerDialog(
                         Text(
                             text = "Installed Apps",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                            color = TextPrimary
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = if (selectedList.isNotEmpty()) {
                                 "${selectedList.size} selected • ${formatFileSizeBytes(totalSelectedBytes)}"
                             } else {
-                                "${filteredApps.size} apps • Tap to select multiple"
+                                "${filteredApps.size} apps • Tap to select"
                             },
                             color = if (selectedList.isNotEmpty()) NeonEmerald else TextSecondary,
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -202,7 +214,15 @@ fun InstalledAppsPickerDialog(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search apps (WhatsApp, Instagram, Games...)", color = TextMuted, fontSize = 13.sp) },
+                placeholder = {
+                    Text(
+                        text = "Search apps...",
+                        color = TextMuted,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = CyanAccent) },
                 trailingIcon = {
                     if (searchQuery.isNotBlank()) {
@@ -215,7 +235,7 @@ fun InstalledAppsPickerDialog(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
                     .testTag("apps_picker_search_input"),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = CyanAccent,
@@ -229,7 +249,7 @@ fun InstalledAppsPickerDialog(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -259,16 +279,29 @@ fun InstalledAppsPickerDialog(
                 }
 
                 if (selectedPackages.isNotEmpty()) {
-                    TextButton(onClick = { selectedPackages.clear() }) {
+                    TextButton(
+                        onClick = { selectedPackages.clear() },
+                        modifier = Modifier.testTag("apps_picker_clear_selection_btn")
+                    ) {
                         Text("Clear (${selectedPackages.size})", color = CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
 
-            // Installed apps list
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            // Installed apps vertical grid (4 columns on phone, adaptive on larger screens)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                val columnCount = when {
+                    maxWidth >= 840.dp -> 8
+                    maxWidth >= 600.dp -> 6
+                    else -> 4
+                }
+
                 when {
                     isLoading && apps.isEmpty() -> {
                         Column(
@@ -303,20 +336,25 @@ fun InstalledAppsPickerDialog(
                             Text(
                                 text = "Try switching to 'All Apps' or tap '.apk File' above to browse Downloads.",
                                 color = TextSecondary,
-                                fontSize = 13.sp
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
 
                     else -> {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columnCount),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("installed_apps_grid"),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(filteredApps, key = { it.packageName }) { app ->
                                 val isSelected = selectedPackages.containsKey(app.packageName)
-                                InstalledAppRowCard(
+                                InstalledAppGridTile(
                                     app = app,
                                     isSelected = isSelected,
                                     onToggle = {
@@ -419,7 +457,7 @@ fun InstalledAppsPickerDialog(
 }
 
 @Composable
-private fun InstalledAppRowCard(
+private fun InstalledAppGridTile(
     app: InstalledAppItem,
     isSelected: Boolean,
     onToggle: () -> Unit
@@ -431,34 +469,48 @@ private fun InstalledAppRowCard(
             value = InstalledAppsRepository.loadAppIcon(context, app.packageName)
         }
     }
+    val tileScale by animateFloatAsState(
+        targetValue = if (isSelected) 0.96f else 1f,
+        animationSpec = spring(stiffness = 500f),
+        label = "appGridTileScale"
+    )
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) NeonEmerald.copy(alpha = 0.14f) else DarkSurfaceCard
-        ),
-        shape = RoundedCornerShape(14.dp),
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = tileScale
+                scaleY = tileScale
+            }
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (isSelected) NeonEmerald.copy(alpha = 0.14f) else Color.Transparent
+            )
             .border(
-                width = if (isSelected) 1.5.dp else 1.dp,
-                color = if (isSelected) NeonEmerald else DarkBorder,
+                width = if (isSelected) 1.5.dp else 0.dp,
+                color = if (isSelected) NeonEmerald else Color.Transparent,
                 shape = RoundedCornerShape(14.dp)
             )
             .clickable(onClick = onToggle)
-            .testTag("installed_app_row_${app.packageName}")
+            .padding(horizontal = 4.dp, vertical = 8.dp)
+            .testTag("installed_app_tile_${app.packageName}"),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // App Icon + Selection Check Badge
+        Box(
+            modifier = Modifier.size(60.dp),
+            contentAlignment = Alignment.Center
         ) {
-            // App icon
             Box(
                 modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(DarkSurface),
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(DarkSurfaceCard)
+                    .border(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = if (isSelected) NeonEmerald.copy(alpha = 0.8f) else DarkBorder.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(14.dp)
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 val bmp = iconBitmap
@@ -467,63 +519,75 @@ private fun InstalledAppRowCard(
                         bitmap = bmp,
                         contentDescription = app.appName,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().padding(3.dp)
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(3.dp)
+                            .clip(RoundedCornerShape(11.dp))
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Default.Android,
                         contentDescription = app.appName,
                         tint = NeonEmerald,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(30.dp)
                     )
                 }
             }
 
-            Spacer(Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = app.appName,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val verText = if (app.versionName.isNotBlank()) "v${app.versionName} • " else ""
-                Text(
-                    text = "${verText}${app.formattedSize}",
-                    color = if (isSelected) NeonEmerald else TextSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Spacer(Modifier.width(10.dp))
-
-            // Multi-select check indicator
-            Box(
+            // Corner checkmark badge when selected
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isSelected,
+                enter = scaleIn(animationSpec = spring(stiffness = 600f)),
+                exit = scaleOut(animationSpec = spring(stiffness = 600f)),
                 modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(if (isSelected) NeonEmerald else Color.Transparent)
-                    .border(
-                        width = 2.dp,
-                        color = if (isSelected) NeonEmerald else TextMuted,
-                        shape = CircleShape
-                    ),
-                contentAlignment = Alignment.Center
+                    .align(Alignment.TopEnd)
+                    .offset(x = 3.dp, y = (-3).dp)
             ) {
-                if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(NeonEmerald)
+                        .border(2.dp, DarkBackground, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         imageVector = Icons.Default.Check,
                         contentDescription = "Selected",
                         tint = Color.Black,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(13.dp)
                     )
                 }
             }
         }
+
+        Spacer(Modifier.height(6.dp))
+
+        // App name (centered single line)
+        Text(
+            text = app.appName,
+            color = if (isSelected) Color.White else TextPrimary,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp)
+        )
+
+        Spacer(Modifier.height(2.dp))
+
+        // APK size (centered below name)
+        Text(
+            text = app.formattedSize,
+            color = if (isSelected) NeonEmerald else TextSecondary,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
