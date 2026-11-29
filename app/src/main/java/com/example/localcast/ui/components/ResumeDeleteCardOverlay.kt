@@ -1,5 +1,6 @@
 package com.example.localcast.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -8,7 +9,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -33,7 +33,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,14 +75,12 @@ fun ResumeDeleteCardOverlay(
 ) {
     val deleteFocus = remember { FocusRequester() }
     val cancelFocus = remember { FocusRequester() }
+    // Ensure TV remote users must release the long-pressed OK key and press again
+    // before Delete or Cancel can activate via D-Pad/Enter keys.
+    var freshKeyDownStarted by remember(visible) { mutableStateOf(false) }
 
-    LaunchedEffect(visible) {
-        if (visible) {
-            delay(80L)
-            try {
-                deleteFocus.requestFocus()
-            } catch (_: Exception) {}
-        }
+    BackHandler(enabled = visible) {
+        onCancel()
     }
 
     AnimatedVisibility(
@@ -89,6 +89,15 @@ fun ResumeDeleteCardOverlay(
         exit = fadeOut(),
         modifier = modifier
     ) {
+        LaunchedEffect(Unit) {
+            try {
+                deleteFocus.requestFocus()
+            } catch (_: Exception) {
+                delay(32L)
+                runCatching { deleteFocus.requestFocus() }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -96,10 +105,36 @@ fun ResumeDeleteCardOverlay(
                 .background(DarkSurfaceCard.copy(alpha = 0.95f))
                 .border(1.5.dp, CyanAccent.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
                 .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Back || ev.key == Key.Escape)) {
-                        onCancel()
-                        true
-                    } else false
+                    val isSelectKey = ev.key == Key.DirectionCenter ||
+                        ev.key == Key.Enter ||
+                        ev.key == Key.NumPadEnter ||
+                        ev.key == Key.Spacebar
+                    when {
+                        ev.type == KeyEventType.KeyDown && (ev.key == Key.Back || ev.key == Key.Escape) -> {
+                            onCancel()
+                            true
+                        }
+                        isSelectKey && ev.type == KeyEventType.KeyDown -> {
+                            if (ev.nativeKeyEvent.repeatCount > 0 || ev.nativeKeyEvent.isLongPress) {
+                                // Swallow held-down key repeats so holding OK never auto-clicks Delete
+                                true
+                            } else {
+                                // Genuine fresh key press after the user released the hold
+                                freshKeyDownStarted = true
+                                false
+                            }
+                        }
+                        isSelectKey && ev.type == KeyEventType.KeyUp -> {
+                            if (!freshKeyDownStarted) {
+                                // Swallow the KeyUp from releasing the long-press hold that opened this overlay
+                                true
+                            } else {
+                                freshKeyDownStarted = false
+                                false
+                            }
+                        }
+                        else -> false
+                    }
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -259,7 +294,6 @@ private fun ThemedResumeActionButton(
                 shape = RoundedCornerShape(10.dp)
             )
             .focusRequester(focusRequester)
-            .focusable(interactionSource = interaction)
             .clickable(
                 interactionSource = interaction,
                 indication = androidx.compose.foundation.LocalIndication.current,

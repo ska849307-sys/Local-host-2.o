@@ -5680,7 +5680,7 @@ fun TvVideoCard(
     val hasSavedProgress = playbackProgress != null && playbackProgress.positionMs > 2000L && !playbackProgress.isCompleted
     val canDeleteResume = hasSavedProgress && onDeleteResume != null
     var showDeleteOverlay by remember(item.id, hasSavedProgress) { mutableStateOf(false) }
-    var suppressNextKeyUp by remember { mutableStateOf(false) }
+    var awaitingHoldRelease by remember { mutableStateOf(false) }
     val cardFocusRequester = focusRequester ?: remember { FocusRequester() }
 
     val baseModifier = modifier
@@ -5694,24 +5694,47 @@ fun TvVideoCard(
         shape = TvCardShape14,
         modifier = baseModifier
             .onPreviewKeyEvent { keyEvent ->
-                if (canDeleteResume && !showDeleteOverlay && (keyEvent.key == Key.DirectionCenter || keyEvent.key == Key.Enter)) {
-                    if (keyEvent.type == KeyEventType.KeyDown && (keyEvent.nativeKeyEvent.isLongPress || keyEvent.nativeKeyEvent.repeatCount >= 4)) {
-                        suppressNextKeyUp = true
+                val isSelectKey = keyEvent.key == Key.DirectionCenter ||
+                    keyEvent.key == Key.Enter ||
+                    keyEvent.key == Key.NumPadEnter
+                if (!isSelectKey) return@onPreviewKeyEvent false
+
+                if (awaitingHoldRelease) {
+                    if (keyEvent.type == KeyEventType.KeyUp) {
+                        awaitingHoldRelease = false
+                        return@onPreviewKeyEvent true
+                    }
+                    if (keyEvent.type == KeyEventType.KeyDown) {
+                        if (keyEvent.nativeKeyEvent.repeatCount == 0 && !keyEvent.nativeKeyEvent.isLongPress) {
+                            // Fresh press after a missed KeyUp or touch long-press; allow normal click
+                            awaitingHoldRelease = false
+                        } else {
+                            // Still holding from the long-press that opened the overlay; swallow repeat events
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                }
+
+                if (canDeleteResume && !showDeleteOverlay && keyEvent.type == KeyEventType.KeyDown) {
+                    if (keyEvent.nativeKeyEvent.isLongPress || keyEvent.nativeKeyEvent.repeatCount >= 4) {
+                        awaitingHoldRelease = true
                         showDeleteOverlay = true
-                        true
-                    } else if (keyEvent.type == KeyEventType.KeyUp && suppressNextKeyUp) {
-                        suppressNextKeyUp = false
-                        true
-                    } else false
-                } else false
+                        return@onPreviewKeyEvent true
+                    }
+                }
+                false
             }
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
-                enabled = !showDeleteOverlay,
-                onClick = onClick,
+                onClick = { if (!showDeleteOverlay) onClick() },
                 onLongClick = if (canDeleteResume) {
-                    { showDeleteOverlay = true }
+                    {
+                        if (!showDeleteOverlay) {
+                            awaitingHoldRelease = true
+                            showDeleteOverlay = true
+                        }
+                    }
                 } else null
             )
             .graphicsLayer { scaleX = scale; scaleY = scale }
@@ -5856,7 +5879,7 @@ fun TvContinueWatchingCard(
     val thumbRequest = rememberTvThumbnailRequest(record.thumbnailUri, 520, 260)
 
     var showDeleteOverlay by remember(record.videoKey) { mutableStateOf(false) }
-    var suppressNextKeyUp by remember { mutableStateOf(false) }
+    var awaitingHoldRelease by remember { mutableStateOf(false) }
     val cardFocusRequester = focusRequester ?: remember { FocusRequester() }
 
     Card(
@@ -5868,24 +5891,47 @@ fun TvContinueWatchingCard(
             .zIndex(if (isFocused) 2f else 0f)
             .focusRequester(cardFocusRequester)
             .onPreviewKeyEvent { keyEvent ->
-                if (onDeleteResume != null && !showDeleteOverlay && (keyEvent.key == Key.DirectionCenter || keyEvent.key == Key.Enter)) {
-                    if (keyEvent.type == KeyEventType.KeyDown && (keyEvent.nativeKeyEvent.isLongPress || keyEvent.nativeKeyEvent.repeatCount >= 4)) {
-                        suppressNextKeyUp = true
+                val isSelectKey = keyEvent.key == Key.DirectionCenter ||
+                    keyEvent.key == Key.Enter ||
+                    keyEvent.key == Key.NumPadEnter
+                if (!isSelectKey) return@onPreviewKeyEvent false
+
+                if (awaitingHoldRelease) {
+                    if (keyEvent.type == KeyEventType.KeyUp) {
+                        awaitingHoldRelease = false
+                        return@onPreviewKeyEvent true
+                    }
+                    if (keyEvent.type == KeyEventType.KeyDown) {
+                        if (keyEvent.nativeKeyEvent.repeatCount == 0 && !keyEvent.nativeKeyEvent.isLongPress) {
+                            // Fresh press after a missed KeyUp or touch long-press; allow normal click
+                            awaitingHoldRelease = false
+                        } else {
+                            // Still holding from the long-press that opened the overlay; swallow repeat events
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                }
+
+                if (onDeleteResume != null && !showDeleteOverlay && keyEvent.type == KeyEventType.KeyDown) {
+                    if (keyEvent.nativeKeyEvent.isLongPress || keyEvent.nativeKeyEvent.repeatCount >= 4) {
+                        awaitingHoldRelease = true
                         showDeleteOverlay = true
-                        true
-                    } else if (keyEvent.type == KeyEventType.KeyUp && suppressNextKeyUp) {
-                        suppressNextKeyUp = false
-                        true
-                    } else false
-                } else false
+                        return@onPreviewKeyEvent true
+                    }
+                }
+                false
             }
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
-                enabled = !showDeleteOverlay,
-                onClick = onClick,
+                onClick = { if (!showDeleteOverlay) onClick() },
                 onLongClick = if (onDeleteResume != null) {
-                    { showDeleteOverlay = true }
+                    {
+                        if (!showDeleteOverlay) {
+                            awaitingHoldRelease = true
+                            showDeleteOverlay = true
+                        }
+                    }
                 } else null
             )
             .graphicsLayer { scaleX = scale; scaleY = scale }
