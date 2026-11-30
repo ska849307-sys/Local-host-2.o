@@ -9,6 +9,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -82,6 +84,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -123,6 +126,9 @@ import com.example.ui.theme.PspTriangleGreen
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private fun triggerHapticTap(context: Context, strong: Boolean = false) {
@@ -901,7 +907,19 @@ private fun PspAnalogJoystick(
     onDirection: (TvRemoteAction) -> Unit
 ) {
     var knobOffset by remember { mutableStateOf(Offset.Zero) }
-    var lastFiredDir by remember { mutableStateOf<TvRemoteAction?>(null) }
+    var activeDir by remember { mutableStateOf<TvRemoteAction?>(null) }
+    val latestOnDirection by rememberUpdatedState(onDirection)
+
+    // Continuous auto-repeat while holding joystick Left/Right/Up/Down (just like holding a TV remote button)
+    LaunchedEffect(activeDir) {
+        val dir = activeDir ?: return@LaunchedEffect
+        latestOnDirection(dir)
+        delay(240L)
+        while (true) {
+            latestOnDirection(dir)
+            delay(110L)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -909,35 +927,48 @@ private fun PspAnalogJoystick(
             .scale(scale)
             .clip(CircleShape)
             .background(DarkBackground)
-            .border(1.5.dp, DarkBorder, CircleShape)
+            .border(
+                width = if (activeDir != null) 2.dp else 1.5.dp,
+                color = if (activeDir != null) CyanAccent.copy(alpha = 0.85f) else DarkBorder,
+                shape = CircleShape
+            )
             .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragEnd = {
-                        knobOffset = Offset.Zero
-                        lastFiredDir = null
-                    },
-                    onDragCancel = {
-                        knobOffset = Offset.Zero
-                        lastFiredDir = null
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val maxRadius = 26.dp.toPx().coerceAtLeast(1f)
+                val deadZone = maxRadius * 0.38f
+
+                fun updateFromPosition(pos: Offset) {
+                    val delta = pos - center
+                    val dist = hypot(delta.x, delta.y)
+                    val clamped = if (dist > maxRadius && dist > 0f) {
+                        Offset(delta.x / dist * maxRadius, delta.y / dist * maxRadius)
+                    } else {
+                        delta
                     }
-                ) { change, dragAmount ->
-                    change.consume()
-                    val maxRadius = 26.dp.toPx()
-                    val next = Offset(
-                        (knobOffset.x + dragAmount.x).coerceIn(-maxRadius, maxRadius),
-                        (knobOffset.y + dragAmount.y).coerceIn(-maxRadius, maxRadius)
-                    )
-                    knobOffset = next
-                    val dir = when {
-                        kotlin.math.abs(next.x) > kotlin.math.abs(next.y) && next.x > maxRadius * 0.45f -> TvRemoteAction.DPAD_RIGHT
-                        kotlin.math.abs(next.x) > kotlin.math.abs(next.y) && next.x < -maxRadius * 0.45f -> TvRemoteAction.DPAD_LEFT
-                        next.y > maxRadius * 0.45f -> TvRemoteAction.DPAD_DOWN
-                        next.y < -maxRadius * 0.45f -> TvRemoteAction.DPAD_UP
+                    knobOffset = clamped
+                    activeDir = when {
+                        abs(clamped.x) >= abs(clamped.y) && clamped.x > deadZone -> TvRemoteAction.DPAD_RIGHT
+                        abs(clamped.x) >= abs(clamped.y) && clamped.x < -deadZone -> TvRemoteAction.DPAD_LEFT
+                        clamped.y > deadZone -> TvRemoteAction.DPAD_DOWN
+                        clamped.y < -deadZone -> TvRemoteAction.DPAD_UP
                         else -> null
                     }
-                    if (dir != null && dir != lastFiredDir) {
-                        lastFiredDir = dir
-                        onDirection(dir)
+                }
+
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    updateFromPosition(down.position)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null || !change.pressed) {
+                            knobOffset = Offset.Zero
+                            activeDir = null
+                            break
+                        }
+                        change.consume()
+                        updateFromPosition(change.position)
                     }
                 }
             },
@@ -948,7 +979,7 @@ private fun PspAnalogJoystick(
                 .offset { IntOffset(knobOffset.x.roundToInt(), knobOffset.y.roundToInt()) }
                 .size(42.dp)
                 .clip(CircleShape)
-                .background(PspDpadPressed)
+                .background(if (activeDir != null) CyanAccent.copy(alpha = 0.35f) else PspDpadPressed)
                 .border(1.5.dp, CyanAccent, CircleShape)
         )
     }
