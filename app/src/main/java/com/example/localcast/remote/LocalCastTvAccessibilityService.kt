@@ -53,18 +53,36 @@ class LocalCastTvAccessibilityService : AccessibilityService() {
         }
     }
 
+    @Volatile
+    private var lastBlockedNoticeAtMs: Long = 0L
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString()?.trim().orEmpty()
             if (pkg.isNotEmpty() && pkg != "com.android.systemui") {
+                val shouldBlock = com.example.localcast.admin.TvAppHiderManager.onForegroundPackageChanged(
+                    applicationContext,
+                    pkg
+                )
+                if (shouldBlock) {
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                    val now = System.currentTimeMillis()
+                    if (now - lastBlockedNoticeAtMs > 1800L) {
+                        lastBlockedNoticeAtMs = now
+                        mainHandler.post {
+                            android.widget.Toast.makeText(
+                                applicationContext,
+                                "This app is hidden in LocalCast",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                    return
+                }
                 if (pkg != currentForegroundPackage) {
                     currentForegroundPackage = pkg
                     lastFocusedBounds = null
-                    com.example.localcast.admin.TvAppHiderManager.onForegroundPackageChanged(
-                        applicationContext,
-                        pkg
-                    )
                 }
             }
         }

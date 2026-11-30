@@ -76,6 +76,22 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name="com.example.localcast.ui.tv.TvPrivateHomeActivity"
+            android:banner="@drawable/tv_banner"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:enabled="false"
+            android:exported="true"
+            android:label="LocalCast Private Home"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.MyApplication">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name="com.example.localcast.remote.LocalCastTvAccessibilityService"
             android:exported="true"

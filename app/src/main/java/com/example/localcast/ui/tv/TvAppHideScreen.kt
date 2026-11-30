@@ -45,11 +45,13 @@ import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,6 +59,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -87,9 +90,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.localcast.admin.HiddenTvAppRecord
 import com.example.localcast.admin.TvAppHiderManager
 import com.example.localcast.admin.TvAppInfo
+import com.example.localcast.remote.TvBackgroundPermissionManager
 import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.ui.theme.AmberPending
 import com.example.ui.theme.CoralWarning
@@ -114,17 +121,25 @@ fun TvAppHideScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val overscan by viewModel.tvOverscanPadding.collectAsState()
 
     var hiddenApps by remember { mutableStateOf<List<HiddenTvAppRecord>>(emptyList()) }
     var isDeviceOwner by remember { mutableStateOf(TvAppHiderManager.isDeviceOwner(context)) }
+    var isDirectBlockOn by remember { mutableStateOf(TvAppHiderManager.isDirectBlockActive(context)) }
+    var isPrivateHomeOn by remember { mutableStateOf(TvAppHiderManager.isPrivateHomeDefaultLauncher(context)) }
+    var isPrivateHomeEnabled by remember { mutableStateOf(TvAppHiderManager.isPrivateHomeComponentEnabled(context)) }
     var isUnhideMode by remember { mutableStateOf(false) }
     var showAddPicker by remember { mutableStateOf(false) }
-    var showSetupGuideDialog by remember { mutableStateOf(false) }
+    var showDirectHideDialog by remember { mutableStateOf(false) }
+    var showAdvancedAdbDialog by remember { mutableStateOf(false) }
 
     fun refreshState() {
         isDeviceOwner = TvAppHiderManager.isDeviceOwner(context)
+        isDirectBlockOn = TvAppHiderManager.isDirectBlockActive(context)
+        isPrivateHomeOn = TvAppHiderManager.isPrivateHomeDefaultLauncher(context)
+        isPrivateHomeEnabled = TvAppHiderManager.isPrivateHomeComponentEnabled(context)
         hiddenApps = TvAppHiderManager.loadHiddenApps(context)
         if (hiddenApps.isEmpty()) isUnhideMode = false
     }
@@ -137,15 +152,65 @@ fun TvAppHideScreen(
         refreshState()
     }
 
-    BackHandler(enabled = showAddPicker || isUnhideMode || showSetupGuideDialog) {
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                TvAppHiderManager.rehideTemporaryAppIfNeeded(context)
+                refreshState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    BackHandler(enabled = showAddPicker || isUnhideMode || showDirectHideDialog || showAdvancedAdbDialog) {
         when {
-            showSetupGuideDialog -> showSetupGuideDialog = false
+            showAdvancedAdbDialog -> showAdvancedAdbDialog = false
+            showDirectHideDialog -> showDirectHideDialog = false
             showAddPicker -> showAddPicker = false
             isUnhideMode -> isUnhideMode = false
         }
     }
 
-    if (showSetupGuideDialog) {
+    if (showDirectHideDialog) {
+        TvDirectHideOptionsDialog(
+            isDirectBlockOn = isDirectBlockOn,
+            isPrivateHomeOn = isPrivateHomeOn,
+            isPrivateHomeEnabled = isPrivateHomeEnabled,
+            isDeviceOwner = isDeviceOwner,
+            onEnableDirectBlock = {
+                TvBackgroundPermissionManager.openAccessibilitySettings(context)
+                Toast.makeText(
+                    context,
+                    "Turn ON LocalCast in Accessibility to block hidden apps directly!",
+                    Toast.LENGTH_LONG
+                ).show()
+            },
+            onEnablePrivateHome = {
+                val ok = TvAppHiderManager.enablePrivateHomeAndPrompt(context)
+                refreshState()
+                if (ok) {
+                    Toast.makeText(
+                        context,
+                        "Select 'LocalCast Private Home' to hide app icons from TV Home!",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            },
+            onDisablePrivateHome = {
+                TvAppHiderManager.disablePrivateHome(context)
+                refreshState()
+                Toast.makeText(context, "Restored default Android TV Home", Toast.LENGTH_SHORT).show()
+            },
+            onOpenAdvancedAdb = {
+                showDirectHideDialog = false
+                showAdvancedAdbDialog = true
+            },
+            onDismiss = { showDirectHideDialog = false }
+        )
+    }
+
+    if (showAdvancedAdbDialog) {
         TvSystemHideSetupDialog(
             adbCommand = remember { TvAppHiderManager.getDeviceOwnerAdbCommand(context) },
             isDeviceOwner = isDeviceOwner,
@@ -161,7 +226,7 @@ fun TvAppHideScreen(
                             "TV System Hide Active! $synced app(s) hidden from TV Home.",
                             Toast.LENGTH_LONG
                         ).show()
-                        showSetupGuideDialog = false
+                        showAdvancedAdbDialog = false
                     } else {
                         Toast.makeText(
                             context,
@@ -171,7 +236,7 @@ fun TvAppHideScreen(
                     }
                 }
             },
-            onDismiss = { showSetupGuideDialog = false }
+            onDismiss = { showAdvancedAdbDialog = false }
         )
     }
 
@@ -184,19 +249,36 @@ fun TvAppHideScreen(
                     val result = TvAppHiderManager.hideApps(context, selectedApps)
                     refreshState()
                     showAddPicker = false
-                    if (result.deviceOwnerActive) {
-                        Toast.makeText(
-                            context,
-                            "${result.systemHiddenCount} app(s) hidden from TV Home",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    } else {
-                        Toast.makeText(
-                            context,
-                            "Added ${result.hiddenCount} app(s). Complete 1-time TV System Hide setup to hide from TV Home.",
-                            Toast.LENGTH_LONG
-                        ).show()
-                        showSetupGuideDialog = true
+                    when {
+                        result.deviceOwnerActive -> {
+                            Toast.makeText(
+                                context,
+                                "${result.systemHiddenCount} app(s) hidden from TV Home",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        result.privateHomeActive -> {
+                            Toast.makeText(
+                                context,
+                                "${result.hiddenCount} app(s) hidden from TV Home!",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        result.directBlockActive -> {
+                            Toast.makeText(
+                                context,
+                                "${result.hiddenCount} app(s) hidden & blocked directly on TV!",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        else -> {
+                            Toast.makeText(
+                                context,
+                                "${result.hiddenCount} app(s) added — turn ON Direct Hide (no ADB needed)!",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            showDirectHideDialog = true
+                        }
                     }
                 }
             }
@@ -274,12 +356,20 @@ fun TvAppHideScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // System Hide Status / Setup Pill
+                    // Direct Hide Mode Status Pill (Zero ADB!)
+                    val hideModeLabel = when {
+                        isDeviceOwner -> "System Hide ON"
+                        isPrivateHomeOn && isDirectBlockOn -> "Direct Hide ON"
+                        isPrivateHomeOn -> "TV Home Hide ON"
+                        isDirectBlockOn -> "Direct Block ON"
+                        else -> "Direct Hide Setup"
+                    }
+                    val hideModeActive = isDeviceOwner || isPrivateHomeOn || isDirectBlockOn
                     TvAppHideActionChip(
-                        text = if (isDeviceOwner) "TV System Hide ON" else "Setup TV Hide",
-                        icon = if (isDeviceOwner) Icons.Default.CheckCircle else Icons.Default.WarningAmber,
-                        accentColor = if (isDeviceOwner) NeonEmerald else AmberPending,
-                        onClick = { showSetupGuideDialog = true },
+                        text = hideModeLabel,
+                        icon = if (hideModeActive) Icons.Default.CheckCircle else Icons.Default.Security,
+                        accentColor = if (hideModeActive) NeonEmerald else CyanAccent,
+                        onClick = { showDirectHideDialog = true },
                         modifier = Modifier.testTag("tv_app_hide_status_chip")
                     )
 
@@ -348,6 +438,8 @@ fun TvAppHideScreen(
                             TvHiddenAppCard(
                                 record = record,
                                 isUnhideMode = isUnhideMode,
+                                isDirectBlockOn = isDirectBlockOn,
+                                isPrivateHomeOn = isPrivateHomeOn,
                                 onClick = {
                                     if (isUnhideMode) {
                                         scope.launch {
@@ -616,6 +708,8 @@ private fun TvPickAppsToHideScreen(
 private fun TvHiddenAppCard(
     record: HiddenTvAppRecord,
     isUnhideMode: Boolean,
+    isDirectBlockOn: Boolean,
+    isPrivateHomeOn: Boolean,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -730,13 +824,15 @@ private fun TvHiddenAppCard(
         Text(
             text = when {
                 isUnhideMode -> "Click to Unhide"
-                record.isSystemHidden -> "Hidden from TV"
+                record.isSystemHidden || isPrivateHomeOn -> "Hidden from TV"
+                isDirectBlockOn -> "Blocked on TV"
                 else -> "Open Privately"
             },
             color = when {
                 isUnhideMode -> CoralWarning
-                record.isSystemHidden -> NeonEmerald
-                else -> CyanAccent
+                record.isSystemHidden || isPrivateHomeOn -> NeonEmerald
+                isDirectBlockOn -> CyanAccent
+                else -> TextSecondary
             },
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
@@ -1126,6 +1222,216 @@ private fun TvAppHidePrimaryHideButton(
 }
 
 @Composable
+private fun TvDirectHideOptionsDialog(
+    isDirectBlockOn: Boolean,
+    isPrivateHomeOn: Boolean,
+    isPrivateHomeEnabled: Boolean,
+    isDeviceOwner: Boolean,
+    onEnableDirectBlock: () -> Unit,
+    onEnablePrivateHome: () -> Unit,
+    onDisablePrivateHome: () -> Unit,
+    onOpenAdvancedAdb: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = DarkSurface),
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxWidth(0.92f)
+                .border(
+                    width = 1.5.dp,
+                    color = if (isDirectBlockOn || isPrivateHomeOn || isDeviceOwner) NeonEmerald else CyanAccent.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(22.dp)
+                )
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Security,
+                        contentDescription = null,
+                        tint = NeonEmerald,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Direct TV App Hide (No ADB / No PC)",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Hide & lock TV apps directly with your remote — no commands required.",
+                            color = TextSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+
+                // Option 1: Direct App Block (Zero ADB — works right on stock TV Home!)
+                TvDirectHideOptionCard(
+                    title = "1. Direct App Block (1-Click)",
+                    subtitle = if (isDirectBlockOn) {
+                        "ACTIVE: Hidden apps are blocked from opening on TV Home and only open inside LocalCast."
+                    } else {
+                        "Turn ON LocalCast Accessibility once on TV. Hidden apps cannot be opened from TV Home — only from LocalCast!"
+                    },
+                    icon = Icons.Default.Lock,
+                    isActive = isDirectBlockOn,
+                    actionText = if (isDirectBlockOn) "Active ✓" else "Turn ON",
+                    onClick = onEnableDirectBlock,
+                    modifier = Modifier.testTag("tv_direct_hide_block_btn")
+                )
+
+                // Option 2: Direct Hide Icons from TV Home (Zero ADB Private TV Home Launcher)
+                TvDirectHideOptionCard(
+                    title = "2. Hide Icons from TV Home (No ADB)",
+                    subtitle = if (isPrivateHomeOn) {
+                        "ACTIVE: LocalCast Private TV Home is active — hidden app icons are completely invisible on TV Home."
+                    } else {
+                        "Use LocalCast's clean Private TV Home screen so hidden app icons disappear completely from TV Home."
+                    },
+                    icon = Icons.Default.Home,
+                    isActive = isPrivateHomeOn,
+                    actionText = if (isPrivateHomeOn || isPrivateHomeEnabled) "Switch Back" else "Enable Home",
+                    onClick = {
+                        if (isPrivateHomeOn || isPrivateHomeEnabled) {
+                            onDisablePrivateHome()
+                        } else {
+                            onEnablePrivateHome()
+                        }
+                    },
+                    modifier = Modifier.testTag("tv_direct_hide_home_btn")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Optional Advanced ADB option tucked quietly for power users
+                    TvButton(
+                        text = if (isDeviceOwner) "ADB System Hide ON" else "Advanced (ADB)",
+                        icon = Icons.Default.Terminal,
+                        onClick = onOpenAdvancedAdb,
+                        isPrimary = false
+                    )
+
+                    TvButton(
+                        text = "Done",
+                        icon = Icons.Default.Check,
+                        onClick = onDismiss,
+                        isPrimary = true
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvDirectHideOptionCard(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    isActive: Boolean,
+    actionText: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (isFocused) 1.02f else 1f, label = "directOptScale")
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                when {
+                    isFocused -> TvCardFocused
+                    isActive -> NeonEmerald.copy(alpha = 0.12f)
+                    else -> DarkSurfaceCard
+                }
+            )
+            .border(
+                width = if (isFocused) 2.5.dp else 1.dp,
+                color = when {
+                    isFocused -> TvFocusBorder
+                    isActive -> NeonEmerald.copy(alpha = 0.65f)
+                    else -> DarkBorder
+                },
+                shape = RoundedCornerShape(16.dp)
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (isActive) NeonEmerald.copy(alpha = 0.2f) else ElectricBlue.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isActive) Icons.Default.CheckCircle else icon,
+                contentDescription = null,
+                tint = if (isActive) NeonEmerald else CyanAccent,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = title,
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp
+            )
+            Text(
+                text = subtitle,
+                color = TextSecondary,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (isActive) NeonEmerald else ElectricBlue)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = actionText,
+                color = if (isActive) Color.Black else Color.White,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 12.sp
+            )
+        }
+    }
+}
+
+@Composable
 private fun TvSystemHideSetupDialog(
     adbCommand: String,
     isDeviceOwner: Boolean,
@@ -1164,7 +1470,7 @@ private fun TvSystemHideSetupDialog(
                         modifier = Modifier.size(28.dp)
                     )
                     Text(
-                        text = if (isDeviceOwner) "TV System Hide Active" else "One-Time TV System Hide Setup",
+                        text = if (isDeviceOwner) "Advanced ADB Hide Active" else "Advanced: Stock Launcher ADB Setup (Optional)",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                         color = TextPrimary
                     )
@@ -1172,13 +1478,13 @@ private fun TvSystemHideSetupDialog(
 
                 if (isDeviceOwner) {
                     Text(
-                        text = "LocalCast has official Android TV Device Owner permission. Any app you hide here completely disappears from the Android TV Home UI and can only be opened from inside LocalCast.",
+                        text = "LocalCast has official Android TV Device Owner permission. Hidden apps completely vanish from the stock Android TV / Google TV launcher too.",
                         color = TextSecondary,
                         fontSize = 14.sp
                     )
                 } else {
                     Text(
-                        text = "Android TV blocks regular apps from removing other apps from the TV Home screen unless Device Owner is granted once via ADB (PC or ADB TV app on phone):",
+                        text = "Optional for power users who want hidden icons removed from the stock Google TV launcher without using LocalCast Private Home:",
                         color = TextSecondary,
                         fontSize = 14.sp
                     )
@@ -1200,7 +1506,7 @@ private fun TvSystemHideSetupDialog(
                     }
 
                     Text(
-                        text = "1. Turn on USB/Network Debugging in TV Developer Options.\n2. Run the command above once (temporarily remove TV Google accounts if Android asks, then sign back in).\n3. Click 'Verify & Apply Hide' below — all selected apps will vanish from TV Home!",
+                        text = "1. Turn on USB/Network Debugging in TV Developer Options.\n2. Run the command above once (temporarily remove TV Google accounts if Android asks, then sign back in).\n3. Click 'Verify & Apply Hide' below.",
                         color = TextSecondary,
                         fontSize = 13.sp,
                         lineHeight = 19.sp

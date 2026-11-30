@@ -132,7 +132,8 @@ fun FullScreenHorizontalPspGamepad(
     onSelectPreset: (PspHudPreset) -> Unit,
     onSaveHudState: (PspHudState) -> Unit,
     onExitFullScreen: () -> Unit,
-    onAction: (TvRemoteAction) -> Unit
+    onAction: (TvRemoteAction) -> Unit,
+    onJoystickDirection: (TvRemoteAction) -> Unit = onAction
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findHostActivity() }
@@ -334,7 +335,8 @@ fun FullScreenHorizontalPspGamepad(
                         width = finalW,
                         height = finalH,
                         isPlayInteractive = !isEditMode,
-                        onAction = onAction
+                        onAction = onAction,
+                        onJoystickDirection = onJoystickDirection
                     )
                 }
 
@@ -562,7 +564,8 @@ private fun PspHudControlContent(
     width: Dp,
     height: Dp,
     isPlayInteractive: Boolean,
-    onAction: (TvRemoteAction) -> Unit
+    onAction: (TvRemoteAction) -> Unit,
+    onJoystickDirection: (TvRemoteAction) -> Unit
 ) {
     val scaleRatio = (width / baseMetricsFor(id).widthDp).coerceIn(0.35f, 1.85f)
 
@@ -600,7 +603,7 @@ private fun PspHudControlContent(
             HudAnalogStickControl(
                 outerSize = minOf(width, height),
                 isPlayInteractive = isPlayInteractive,
-                onDirection = onAction
+                onDirection = onJoystickDirection
             )
         }
 

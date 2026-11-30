@@ -195,9 +195,12 @@ fun MobileTvRemoteScreen(
         x: Float = 0f,
         y: Float = 0f,
         text: String = "",
-        strong: Boolean = false
+        strong: Boolean = false,
+        haptic: Boolean = true
     ) {
-        triggerHapticTap(context, strong)
+        if (haptic) {
+            triggerHapticTap(context, strong)
+        }
         val destination = ipDraft.trim().ifBlank { effectiveIp }
         viewModel.sendRemoteCommand(
             tvIp = destination,
@@ -228,7 +231,8 @@ fun MobileTvRemoteScreen(
                 isPspFullScreen = false
                 startInHudEditMode = false
             },
-            onAction = { act -> send(act) }
+            onAction = { act -> send(act) },
+            onJoystickDirection = { act -> send(act, haptic = false) }
         )
         return
     }
@@ -472,7 +476,8 @@ fun MobileTvRemoteScreen(
                         startInHudEditMode = false
                         isPspFullScreen = true
                     },
-                    onAction = { act -> send(act) }
+                    onAction = { act -> send(act) },
+                    onJoystickDirection = { act -> send(act, haptic = false) }
                 )
                 else -> RemoteAppsAndTextTab(
                     onAction = { act, param, dx, dy, txt ->
@@ -663,7 +668,8 @@ private fun RemotePspGamepadTab(
     onCyclePreset: () -> Unit,
     onOpenHudEditor: () -> Unit,
     onEnterFullScreen: () -> Unit,
-    onAction: (TvRemoteAction) -> Unit
+    onAction: (TvRemoteAction) -> Unit,
+    onJoystickDirection: (TvRemoteAction) -> Unit = onAction
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isShortViewport = maxHeight < 340.dp
@@ -801,7 +807,7 @@ private fun RemotePspGamepadTab(
                         Spacer(Modifier.height(14.dp))
                         PspAnalogJoystick(
                             scale = custom.stickScale,
-                            onDirection = onAction
+                            onDirection = onJoystickDirection
                         )
                     }
 
