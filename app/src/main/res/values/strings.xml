@@ -1,4 +1,21 @@
 <resources>
     <string name="app_name">LocalCast</string>
     <string name="tv_remote_accessibility_description">LocalCast Smart TV Remote Control Accessibility Service</string>
+    <string name="update_force_title">Force Update Required</string>
+    <string name="update_optional_title">Update Available</string>
+    <string name="update_required_badge">REQUIRED UPDATE</string>
+    <string name="update_available_badge">NEW VERSION</string>
+    <string name="update_force_subtitle">This version of LocalCast is no longer supported. Please update to continue.</string>
+    <string name="update_optional_subtitle">A newer version of LocalCast is available with improvements and fixes.</string>
+    <string name="update_default_message">A new version is available.</string>
+    <string name="update_now_button">Update Now</string>
+    <string name="update_later_button">Later</string>
+    <string name="update_recheck_button">Check Again</string>
+    <string name="update_checking_label">Checking version…</string>
+    <string name="update_current_version_label">Installed</string>
+    <string name="update_latest_version_label">Latest</string>
+    <string name="update_logo_content_description">LocalCast application logo</string>
+    <string name="update_url_invalid_error">The update link is currently unavailable or invalid. Please try again later.</string>
+    <string name="update_browser_error">No web browser was found on this device to open the update link.</string>
+    <string name="update_offline_enforced_notice">Unable to reach the update server right now. An earlier check requires updating this version before continuing.</string>
 </resources>

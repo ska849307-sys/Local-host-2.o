@@ -55,6 +55,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -71,7 +72,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.localcast.model.AppMode
 import com.example.localcast.transfer.QueuedSendFile
@@ -95,6 +100,10 @@ import com.example.localcast.ui.mobile.MobileTransferScreen
 import com.example.localcast.ui.mobile.MobileTvRemoteScreen
 import com.example.localcast.ui.mobile.MobileVideosScreen
 import com.example.localcast.ui.tv.TvMainContainer
+import com.example.localcast.update.ForceUpdateBlockingScreen
+import com.example.localcast.update.ForceUpdateDialog
+import com.example.localcast.update.ForceUpdateViewModel
+import com.example.localcast.update.UpdateUiState
 import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.localcast.viewmodel.MobileScreen
 import com.example.ui.theme.CyanAccent
@@ -124,9 +133,32 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val vm: LocalCastViewModel = viewModel()
+            val forceUpdateVm: ForceUpdateViewModel = viewModel()
             val serverInfo by vm.serverInfo.collectAsState()
             val tvKeepOn by vm.tvKeepScreenOn.collectAsState()
             val appMode by vm.appMode.collectAsState()
+            val updateState by forceUpdateVm.uiState.collectAsStateWithLifecycle()
+            val isCheckingUpdate by forceUpdateVm.isChecking.collectAsStateWithLifecycle()
+            val updateUrlError by forceUpdateVm.urlErrorMessage.collectAsStateWithLifecycle()
+            val context = LocalContext.current
+            val lifecycleOwner = LocalLifecycleOwner.current
+            var hasResumedOnce by remember { mutableStateOf(false) }
+
+            DisposableEffect(lifecycleOwner, forceUpdateVm) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        if (hasResumedOnce) {
+                            forceUpdateVm.recheckOnResume()
+                        } else {
+                            hasResumedOnce = true
+                        }
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                }
+            }
 
             LaunchedEffect(serverInfo.isScreenAwakeEnabled, tvKeepOn, appMode) {
                 val keepOn = if (appMode == AppMode.TV_RECEIVER) tvKeepOn else serverInfo.isScreenAwakeEnabled
@@ -138,7 +170,35 @@ class MainActivity : ComponentActivity() {
             }
 
             MyApplicationTheme(darkTheme = true, dynamicColor = false) {
-                LocalCastApp(viewModel = vm, isTvHardware = isTvHardware)
+                when (val currentUpdateState = updateState) {
+                    is UpdateUiState.ForceUpdate -> {
+                        ForceUpdateBlockingScreen(
+                            state = currentUpdateState,
+                            isChecking = isCheckingUpdate,
+                            urlErrorMessage = updateUrlError,
+                            onUpdateNow = { url -> forceUpdateVm.openUpdateUrl(context, url) },
+                            onRecheck = { forceUpdateVm.manualRecheck() }
+                        )
+                    }
+                    is UpdateUiState.OptionalUpdate -> {
+                        LocalCastApp(viewModel = vm, isTvHardware = isTvHardware)
+                        ForceUpdateDialog(
+                            isForceUpdate = false,
+                            config = currentUpdateState.config,
+                            installedVersion = currentUpdateState.installedVersion,
+                            isOfflineEnforcement = false,
+                            isChecking = isCheckingUpdate,
+                            urlErrorMessage = updateUrlError,
+                            onUpdateNow = {
+                                forceUpdateVm.openUpdateUrl(context, currentUpdateState.config.updateUrl)
+                            },
+                            onLater = { forceUpdateVm.dismissOptionalUpdate() }
+                        )
+                    }
+                    UpdateUiState.UpToDate -> {
+                        LocalCastApp(viewModel = vm, isTvHardware = isTvHardware)
+                    }
+                }
             }
         }
     }

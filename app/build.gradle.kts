@@ -87,6 +87,14 @@ dependencies {
     implementation(libs.androidx.media3.ui)
     implementation(libs.androidx.media3.common)
     implementation("org.nanohttpd:nanohttpd:2.3.1")
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.database)
     testImplementation(libs.junit)
+}
+
+// Automatically applies the Google Services plugin once you place your real
+// Firebase Console google-services.json inside the app/ directory.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }
 

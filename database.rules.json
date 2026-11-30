@@ -1,0 +1,10 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "appUpdate": {
+      ".read": true,
+      ".write": false
+    }
+  }
+}
