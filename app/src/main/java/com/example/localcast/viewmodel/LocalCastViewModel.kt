@@ -43,6 +43,8 @@ import com.example.localcast.remote.TvStatusInfo
 import com.example.localcast.storage.DownloadStorageOption
 import com.example.localcast.storage.MediaRepository
 import com.example.localcast.storage.StorageLocationHelper
+import com.example.localcast.util.VideoLibrarySorter
+import com.example.localcast.util.VideoSortOrder
 import com.example.localcast.storage.db.AppDatabase
 import com.example.localcast.transfer.DiscoveredTvReceiver
 import com.example.localcast.transfer.FileShareTransferTask
@@ -158,6 +160,7 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         private const val KEY_TV_DEVICE_NAME = "saved_tv_name"
         private const val KEY_TARGET_TV_IP = "saved_target_tv_ip"
         private const val KEY_VPN_LOCATION = "vpn_server_location"
+        private const val KEY_VIDEO_SORT_ORDER = "video_library_sort_order"
     }
 
     private val prefs: SharedPreferences =
@@ -356,6 +359,11 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _tvBufferAheadMode = MutableStateFlow("Balanced")
     val tvBufferAheadMode: StateFlow<String> = _tvBufferAheadMode.asStateFlow()
+
+    private val _videoSortOrder = MutableStateFlow(
+        VideoSortOrder.fromKey(prefs.getString(KEY_VIDEO_SORT_ORDER, VideoSortOrder.A_TO_Z.key))
+    )
+    val videoSortOrder: StateFlow<VideoSortOrder> = _videoSortOrder.asStateFlow()
 
     private val _diagnostics = MutableStateFlow(
         NetworkDiagnosticsInfo(
@@ -634,6 +642,37 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         _tvScreen.value = TvScreen.PLAYER
+    }
+
+    fun setVideoSortOrder(order: VideoSortOrder) {
+        _videoSortOrder.value = order
+        prefs.edit().putString(KEY_VIDEO_SORT_ORDER, order.key).apply()
+    }
+
+    fun cycleVideoSortOrder() {
+        setVideoSortOrder(_videoSortOrder.value.next())
+    }
+
+    fun getAdjacentTvVideo(current: MediaItem?, step: Int): MediaItem? {
+        if (current == null || step == 0) return null
+        val sourceList = if (current.id.startsWith("local_tv_")) {
+            tvDownloads.value
+        } else {
+            tvMediaList.value.filter { it.type == MediaType.VIDEO }
+        }
+        val sorted = VideoLibrarySorter.sort(sourceList, _videoSortOrder.value)
+        val idx = sorted.indexOfFirst { it.id == current.id }
+        if (idx < 0) return null
+        return sorted.getOrNull(idx + step)
+    }
+
+    fun getAdjacentMobileVideo(current: MediaItem?, step: Int): MediaItem? {
+        if (current == null || step == 0) return null
+        val sourceList = mediaItems.value.filter { it.type == MediaType.VIDEO }
+        val sorted = VideoLibrarySorter.sort(sourceList, _videoSortOrder.value)
+        val idx = sorted.indexOfFirst { it.id == current.id }
+        if (idx < 0) return null
+        return sorted.getOrNull(idx + step)
     }
 
     private fun resolveFreshMediaItem(item: MediaItem): MediaItem {

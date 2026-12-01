@@ -69,6 +69,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -119,6 +120,7 @@ import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Tv
@@ -212,6 +214,8 @@ import com.example.localcast.ui.components.ResumeDeleteCardOverlay
 import com.example.localcast.ui.components.TvDownloadStorageDialog
 import com.example.localcast.ui.components.YoutubeSkipEffectOverlay
 import com.example.localcast.util.PlayerFactoryHelper
+import com.example.localcast.util.VideoLibrarySorter
+import com.example.localcast.util.VideoSortOrder
 import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.localcast.viewmodel.TvScreen
 import com.example.ui.theme.AmberPending
@@ -1326,8 +1330,9 @@ fun TvDashboardScreen(
     val tvHost by viewModel.tvHost.collectAsState()
     val mediaItems by viewModel.tvMediaList.collectAsState()
     val overscan by viewModel.tvOverscanPadding.collectAsState()
+    val videoSortOrder by viewModel.videoSortOrder.collectAsState()
     // Single-pass remembered partition avoids re-filtering lists on every unrelated state change
-    val (videos, photos, music) = remember(mediaItems) {
+    val (videos, photos, music) = remember(mediaItems, videoSortOrder) {
         val v = ArrayList<MediaItem>()
         val p = ArrayList<MediaItem>()
         val m = ArrayList<MediaItem>()
@@ -1339,7 +1344,7 @@ fun TvDashboardScreen(
                 else -> {}
             }
         }
-        Triple(v, p, m)
+        Triple(VideoLibrarySorter.sort(v, videoSortOrder), p, m)
     }
     val downloads by viewModel.tvDownloads.collectAsState()
     val receivedFiles by viewModel.tvReceivedFiles.collectAsState()
@@ -2110,7 +2115,10 @@ fun TvVideoLibraryScreen(
     val playbackHistory by viewModel.playbackHistory.collectAsState()
     val tvConnected by viewModel.tvConnected.collectAsState()
     val overscan by viewModel.tvOverscanPadding.collectAsState()
-    val videos = remember(items) { items.filter { it.type == MediaType.VIDEO } }
+    val videoSortOrder by viewModel.videoSortOrder.collectAsState()
+    val videos = remember(items, videoSortOrder) {
+        VideoLibrarySorter.sort(items.filter { it.type == MediaType.VIDEO }, videoSortOrder)
+    }
     val activeVideo by viewModel.activeTvVideo.collectAsState()
     val activeIndex = remember(videos, activeVideo) {
         val idx = videos.indexOfFirst { it.id == activeVideo?.id }
@@ -2143,7 +2151,27 @@ fun TvVideoLibraryScreen(
             .background(DarkBackground)
             .tvSafePadding(overscan)
     ) {
-        TvHeader(title = "Video Library (${videos.size} Videos)", onBack = onBack)
+        TvHeader(
+            title = "Video Library (${videos.size} Videos)",
+            onBack = onBack,
+            trailing = {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    VideoSortOrder.entries.forEach { order ->
+                        TvNavPill(
+                            title = order.label,
+                            icon = if (order == VideoSortOrder.RECENT) Icons.Default.Refresh else Icons.Default.SortByAlpha,
+                            isSelected = videoSortOrder == order,
+                            modifier = Modifier.testTag("tv_video_sort_${order.key}")
+                        ) {
+                            viewModel.setVideoSortOrder(order)
+                        }
+                    }
+                }
+            }
+        )
         Spacer(modifier = Modifier.height(18.dp))
 
         if (!tvConnected) {
@@ -2635,8 +2663,8 @@ fun TvVideoPlayerScreen(
 
     var isPlaying by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
-    var currentPositionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf((activeVideo?.durationMs ?: 0L).coerceAtLeast(0L)) }
+    var currentPositionMs by remember(activeVideo?.id) { mutableLongStateOf(0L) }
+    var durationMs by remember(activeVideo?.id) { mutableLongStateOf((activeVideo?.durationMs ?: 0L).coerceAtLeast(0L)) }
     var showRemainingTime by remember { mutableStateOf(true) }
     var showControls by remember { mutableStateOf(true) }
     var seekNoticeText by remember { mutableStateOf<String?>(null) }
@@ -2650,9 +2678,17 @@ fun TvVideoPlayerScreen(
     val seekTimingRef = remember { LongArray(1) } // [0] = lastActualSeekAtMs (no recomposition overhead)
     val coroutineScope = rememberCoroutineScope()
     val savedProgress = remember(activeVideo) { viewModel.getSavedPlayback(activeVideo) }
-    var hasResumedInitially by remember { mutableStateOf(false) }
+    var hasResumedInitially by remember(activeVideo?.id) { mutableStateOf(false) }
 
+    val videoSortOrder by viewModel.videoSortOrder.collectAsState()
+    val allTvMedia by viewModel.tvMediaList.collectAsState()
     val tvDownloads by viewModel.tvDownloads.collectAsState()
+    val prevVideo = remember(activeVideo?.id, allTvMedia, tvDownloads, videoSortOrder) {
+        viewModel.getAdjacentTvVideo(activeVideo, -1)
+    }
+    val nextVideo = remember(activeVideo?.id, allTvMedia, tvDownloads, videoSortOrder) {
+        viewModel.getAdjacentTvVideo(activeVideo, +1)
+    }
     val transfers by viewModel.transfers.collectAsState()
     val downloadNotice by viewModel.downloadNotice.collectAsState()
 
@@ -3125,6 +3161,26 @@ fun TvVideoPlayerScreen(
                             seekTargetPreviewMs = null
                             seekNoticeText = "▶ Resumed from ${savedProgress.formattedPosition}"
                             seekNoticeSeq++
+                        }
+                    }
+                } else if (state == Player.STATE_ENDED) {
+                    val finished = activeVideo
+                    if (finished != null && durationMs > 0L) {
+                        viewModel.savePlaybackPosition(finished, durationMs, durationMs)
+                    }
+                    // Auto-play next episode in exact Season & Episode A-to-Z order when watching a series
+                    val candidateNext = viewModel.getAdjacentTvVideo(finished, +1)
+                    if (finished != null && candidateNext != null) {
+                        val curInfo = VideoLibrarySorter.extractSeriesInfo(finished.name)
+                        val nextInfo = VideoLibrarySorter.extractSeriesInfo(candidateNext.name)
+                        if (curInfo.isEpisodic && nextInfo.isEpisodic &&
+                            curInfo.normalizedSeriesTitle == nextInfo.normalizedSeriesTitle
+                        ) {
+                            isSeekNoticeSkip = false
+                            seekTargetPreviewMs = null
+                            seekNoticeText = "▶ Next Episode: ${nextInfo.badgeLabel ?: candidateNext.name}"
+                            seekNoticeSeq++
+                            viewModel.playTvVideo(candidateNext)
                         }
                     }
                 }
@@ -3829,12 +3885,21 @@ fun TvVideoPlayerScreen(
                     }
                 }
 
-                // Center Play/Pause & Seek Buttons
+                // Center Play/Pause, Episode Switch & Seek Buttons
                 Row(
                     modifier = Modifier.align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (prevVideo != null) {
+                        TvControlCircle(Icons.Default.SkipPrevious, size = 46.dp) {
+                            activeVideo?.let { v ->
+                                val pos = getActivePositionMs()
+                                if (pos > 1000L) viewModel.savePlaybackPosition(v, pos, durationMs)
+                            }
+                            viewModel.playTvVideo(prevVideo)
+                        }
+                    }
                     TvControlCircle(Icons.Default.FastRewind) {
                         triggerSmoothSkip(forward = false, isUiVisible = true)
                     }
@@ -3844,6 +3909,15 @@ fun TvVideoPlayerScreen(
                     }
                     TvControlCircle(Icons.Default.FastForward) {
                         triggerSmoothSkip(forward = true, isUiVisible = true)
+                    }
+                    if (nextVideo != null) {
+                        TvControlCircle(Icons.Default.SkipNext, size = 46.dp) {
+                            activeVideo?.let { v ->
+                                val pos = getActivePositionMs()
+                                if (pos > 1000L) viewModel.savePlaybackPosition(v, pos, durationMs)
+                            }
+                            viewModel.playTvVideo(nextVideo)
+                        }
                     }
                 }
 
@@ -4972,7 +5046,11 @@ fun TvDownloadsScreen(
     viewModel: LocalCastViewModel,
     onBack: () -> Unit
 ) {
-    val downloads by viewModel.tvDownloads.collectAsState()
+    val rawDownloads by viewModel.tvDownloads.collectAsState()
+    val videoSortOrder by viewModel.videoSortOrder.collectAsState()
+    val downloads = remember(rawDownloads, videoSortOrder) {
+        VideoLibrarySorter.sort(rawDownloads, videoSortOrder)
+    }
     val overscan by viewModel.tvOverscanPadding.collectAsState()
 
     Column(
@@ -4981,7 +5059,27 @@ fun TvDownloadsScreen(
             .background(DarkBackground)
             .tvSafePadding(overscan)
     ) {
-        TvHeader(title = "Local TV Downloads (${downloads.size})", onBack = onBack)
+        TvHeader(
+            title = "Local TV Downloads (${downloads.size})",
+            onBack = onBack,
+            trailing = {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    VideoSortOrder.entries.forEach { order ->
+                        TvNavPill(
+                            title = order.shortLabel,
+                            icon = if (order == VideoSortOrder.RECENT) Icons.Default.Refresh else Icons.Default.SortByAlpha,
+                            isSelected = videoSortOrder == order,
+                            modifier = Modifier.testTag("tv_downloads_sort_${order.key}")
+                        ) {
+                            viewModel.setVideoSortOrder(order)
+                        }
+                    }
+                }
+            }
+        )
         Spacer(modifier = Modifier.height(20.dp))
 
         if (downloads.isEmpty()) {
@@ -5754,7 +5852,8 @@ fun RemoteShortcutRow(key: String, desc: String) {
 @Composable
 fun TvHeader(
     title: String,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    trailing: (@Composable RowScope.() -> Unit)? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -5766,7 +5865,18 @@ fun TvHeader(
             onClick = onBack
         )
         Spacer(modifier = Modifier.width(16.dp))
-        Text(title, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+            color = TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (trailing != null) {
+            Spacer(modifier = Modifier.width(12.dp))
+            trailing()
+        }
     }
 }
 
@@ -6164,6 +6274,23 @@ fun TvVideoCard(
                         }
                     }
 
+                    val episodeBadge = remember(item.name) { VideoLibrarySorter.formatBadge(item.name) }
+                    if (episodeBadge != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(8.dp)
+                                .background(ElectricBlue.copy(alpha = 0.88f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = episodeBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -6491,6 +6618,8 @@ fun TvCategoryCard(
 fun TvNavPill(
     title: String,
     icon: ImageVector,
+    isSelected: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -6502,7 +6631,7 @@ fun TvNavPill(
     )
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .zIndex(if (isFocused) 2f else 0f)
             .onKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown &&
@@ -6518,18 +6647,37 @@ fun TvNavPill(
             )
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(20.dp))
-            .background(if (isFocused) ElectricBlue.copy(alpha = 0.5f) else DarkSurfaceCard)
-            .border(if (isFocused) 2.5.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, RoundedCornerShape(20.dp))
+            .background(
+                when {
+                    isFocused -> ElectricBlue.copy(alpha = 0.55f)
+                    isSelected -> CyanAccent.copy(alpha = 0.22f)
+                    else -> DarkSurfaceCard
+                }
+            )
+            .border(
+                width = if (isFocused) 2.5.dp else if (isSelected) 1.5.dp else 1.dp,
+                color = when {
+                    isFocused -> TvFocusBorder
+                    isSelected -> CyanAccent
+                    else -> DarkBorder
+                },
+                shape = RoundedCornerShape(20.dp)
+            )
             .padding(horizontal = 14.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = if (isFocused) Color.White else CyanAccent, modifier = Modifier.size(16.dp))
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (isFocused) Color.White else CyanAccent,
+            modifier = Modifier.size(16.dp)
+        )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
             title,
-            color = if (isFocused) Color.White else TextPrimary,
+            color = if (isFocused || isSelected) Color.White else TextPrimary,
             style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Normal,
+            fontWeight = if (isFocused || isSelected) FontWeight.Bold else FontWeight.Normal,
             maxLines = 1
         )
     }

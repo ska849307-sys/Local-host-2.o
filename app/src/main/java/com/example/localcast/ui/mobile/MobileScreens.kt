@@ -80,6 +80,7 @@ import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SwapVert
@@ -180,6 +181,8 @@ import com.example.localcast.ui.components.ResumeDeleteCardOverlay
 import com.example.localcast.ui.components.YoutubeSkipEffectOverlay
 import com.example.localcast.ui.tv.TvSeekManager
 import com.example.localcast.util.PlayerFactoryHelper
+import com.example.localcast.util.VideoLibrarySorter
+import com.example.localcast.util.VideoSortOrder
 import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.localcast.viewmodel.MobileScreen
 import com.example.ui.theme.AmberPending
@@ -920,6 +923,7 @@ fun MobileVideosScreen(
     val items by viewModel.mediaItems.collectAsState()
     val serverInfo by viewModel.serverInfo.collectAsState()
     val history by viewModel.playbackHistory.collectAsState()
+    val videoSortOrder by viewModel.videoSortOrder.collectAsState()
 
     val videos = remember(items) { items.filter { it.type == MediaType.VIDEO } }
     var searchQuery by remember { mutableStateOf("") }
@@ -934,16 +938,18 @@ fun MobileVideosScreen(
         }
     }
 
-    val filtered = remember(videos, searchQuery) {
-        if (searchQuery.isBlank()) videos
+    val filtered = remember(videos, searchQuery, videoSortOrder) {
+        val base = if (searchQuery.isBlank()) videos
         else videos.filter { it.name.contains(searchQuery.trim(), ignoreCase = true) }
+        VideoLibrarySorter.sort(base, videoSortOrder)
     }
 
     selectedVideo?.let { active ->
         MobileVideoPlayerDialog(
             video = active,
             viewModel = viewModel,
-            onDismiss = { selectedVideo = null }
+            onDismiss = { selectedVideo = null },
+            onSwitchVideo = { nextItem -> selectedVideo = nextItem }
         )
     }
 
@@ -1006,6 +1012,47 @@ fun MobileVideosScreen(
                 Icon(Icons.Default.Add, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Pick File", color = CyanAccent)
+            }
+        }
+
+        // Smart A-to-Z (Season & Episode) Sort Selector
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            VideoSortOrder.entries.forEach { order ->
+                val selected = videoSortOrder == order
+                FilterChip(
+                    selected = selected,
+                    onClick = { viewModel.setVideoSortOrder(order) },
+                    label = {
+                        Text(
+                            text = if (order == VideoSortOrder.A_TO_Z) "A-Z (S/Ep)" else order.shortLabel,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (order == VideoSortOrder.RECENT) Icons.Default.Refresh else Icons.Default.SortByAlpha,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = CyanAccent.copy(alpha = 0.22f),
+                        selectedLabelColor = CyanAccent,
+                        selectedLeadingIconColor = CyanAccent,
+                        containerColor = DarkSurfaceCard,
+                        labelColor = TextSecondary,
+                        iconColor = TextSecondary
+                    ),
+                    modifier = Modifier.testTag("mobile_video_sort_${order.key}")
+                )
             }
         }
 
@@ -1076,6 +1123,19 @@ fun MobileVideosScreen(
                                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                         ) {
                                             Text("▶ ${saved.formattedPosition}", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    val epBadge = remember(item.name) { VideoLibrarySorter.formatBadge(item.name) }
+                                    if (epBadge != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(6.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(ElectricBlue.copy(alpha = 0.9f))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(epBadge, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
@@ -1229,12 +1289,21 @@ fun MobileVideosScreen(
 fun MobileVideoPlayerDialog(
     video: MediaItem,
     viewModel: LocalCastViewModel,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onSwitchVideo: ((MediaItem) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val serverInfo by viewModel.serverInfo.collectAsState()
+    val allMobileMedia by viewModel.mediaItems.collectAsState()
+    val videoSortOrder by viewModel.videoSortOrder.collectAsState()
     val savedProgress = remember(video) { viewModel.getSavedPlayback(video) }
+    val prevVideo = remember(video.id, allMobileMedia, videoSortOrder) {
+        viewModel.getAdjacentMobileVideo(video, -1)
+    }
+    val nextVideo = remember(video.id, allMobileMedia, videoSortOrder) {
+        viewModel.getAdjacentMobileVideo(video, +1)
+    }
 
     val resolvedLocalUri = remember(video.id, video.contentUri, video.name) {
         PlayerFactoryHelper.resolveFreshLocalUri(context, video.contentUri, video.name).orEmpty()
@@ -1266,8 +1335,8 @@ fun MobileVideoPlayerDialog(
     var isPlaying by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
     var playerError by remember { mutableStateOf<String?>(null) }
-    var currentPosMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(video.durationMs.coerceAtLeast(0L)) }
+    var currentPosMs by remember(video.id) { mutableLongStateOf(0L) }
+    var durationMs by remember(video.id) { mutableLongStateOf(video.durationMs.coerceAtLeast(0L)) }
     var showRemainingTime by remember { mutableStateOf(true) }
     var hasResumedInitially by remember(video.id) { mutableStateOf(false) }
 
@@ -1485,6 +1554,24 @@ fun MobileVideoPlayerDialog(
                 } else if (state == Player.STATE_ENDED) {
                     isSeekBurstActive = false
                     isPlaying = false
+                    if (durationMs > 0L) {
+                        viewModel.savePlaybackPosition(video, durationMs, durationMs)
+                    }
+                    // Auto-play next episode of the same series in sorted A-to-Z Season/Episode order
+                    if (onSwitchVideo != null && nextVideo != null) {
+                        val curInfo = VideoLibrarySorter.extractSeriesInfo(video.name)
+                        val nextInfo = VideoLibrarySorter.extractSeriesInfo(nextVideo.name)
+                        if (curInfo.isEpisodic && nextInfo.isEpisodic &&
+                            curInfo.normalizedSeriesTitle == nextInfo.normalizedSeriesTitle
+                        ) {
+                            Toast.makeText(
+                                context,
+                                "Next: ${nextInfo.badgeLabel ?: nextVideo.name}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            onSwitchVideo(nextVideo)
+                        }
+                    }
                 }
             }
 
@@ -1962,6 +2049,18 @@ fun MobileVideoPlayerDialog(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (onSwitchVideo != null && prevVideo != null) {
+                            IconButton(
+                                onClick = {
+                                    val pos = getActivePositionMs()
+                                    if (pos > 1000L) viewModel.savePlaybackPosition(video, pos, durationMs)
+                                    onSwitchVideo(prevVideo)
+                                },
+                                modifier = Modifier.testTag("player_prev_episode_button")
+                            ) {
+                                Icon(Icons.Default.SkipPrevious, contentDescription = "Previous Episode", tint = Color.White, modifier = Modifier.size(30.dp))
+                            }
+                        }
                         IconButton(
                             onClick = { triggerPhoneSkip(forward = false, fromHudButton = true) },
                             modifier = Modifier.testTag("player_rewind_button")
@@ -1987,6 +2086,18 @@ fun MobileVideoPlayerDialog(
                             modifier = Modifier.testTag("player_forward_button")
                         ) {
                             Icon(Icons.Default.FastForward, contentDescription = "Forward 10s", tint = Color.White, modifier = Modifier.size(34.dp))
+                        }
+                        if (onSwitchVideo != null && nextVideo != null) {
+                            IconButton(
+                                onClick = {
+                                    val pos = getActivePositionMs()
+                                    if (pos > 1000L) viewModel.savePlaybackPosition(video, pos, durationMs)
+                                    onSwitchVideo(nextVideo)
+                                },
+                                modifier = Modifier.testTag("player_next_episode_button")
+                            ) {
+                                Icon(Icons.Default.SkipNext, contentDescription = "Next Episode", tint = Color.White, modifier = Modifier.size(30.dp))
+                            }
                         }
                         if (loadedSubtitle != null) {
                             OutlinedButton(
