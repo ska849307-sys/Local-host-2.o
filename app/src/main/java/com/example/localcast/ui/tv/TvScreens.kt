@@ -1,6 +1,7 @@
 package com.example.localcast.ui.tv
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.wifi.WifiManager
@@ -8,6 +9,10 @@ import android.os.Build
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -22,8 +27,9 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
-import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
@@ -36,6 +42,13 @@ import androidx.media3.common.C
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import com.example.R
+import com.example.localcast.subtitle.ExternalSubtitleOverlay
+import com.example.localcast.subtitle.LoadedExternalSubtitle
+import com.example.localcast.subtitle.LocalSubtitleFile
+import com.example.localcast.subtitle.QuickSubtitleSyncBar
+import com.example.localcast.subtitle.SubtitleManager
+import com.example.localcast.subtitle.SubtitleParser
+import com.example.localcast.subtitle.SubtitleTimingAdjusterCard
 import com.example.localcast.ui.browser.GoogleBrowserScreen
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
@@ -2675,8 +2688,61 @@ fun TvVideoPlayerScreen(
     var realAudioTracks by remember { mutableStateOf<List<TvRealTrack>>(emptyList()) }
     var realSubtitleTracks by remember { mutableStateOf<List<TvRealTrack>>(emptyList()) }
 
+    // External Subtitle & Real-Time Timing Sync State (works on both ExoPlayer & Native Fallback)
+    val subtitleVideoKey = activeVideo?.id?.ifBlank { activeVideo?.name.orEmpty() } ?: "tv_video"
+    var loadedExternalSub by remember(subtitleVideoKey) { mutableStateOf<LoadedExternalSubtitle?>(null) }
+    var isExternalSubEnabled by remember(subtitleVideoKey) { mutableStateOf(true) }
+    var subtitleOffsetMs by remember(subtitleVideoKey) { mutableLongStateOf(0L) }
+    var activeExternalSubText by remember(subtitleVideoKey) { mutableStateOf<String?>(null) }
+    var showQuickSubSyncBar by remember { mutableStateOf(false) }
+    var localTvSubtitleFiles by remember { mutableStateOf<List<LocalSubtitleFile>>(emptyList()) }
+    var externalSubError by remember { mutableStateOf<String?>(null) }
+
     val exoPlayer = remember {
         PlayerFactoryHelper.createExoPlayer(context, preferHindiAudio = true)
+    }
+
+    val tvSubtitleFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                externalSubError = null
+                val res = SubtitleManager.loadFromUri(context, uri, subtitleVideoKey)
+                res.onSuccess { sub ->
+                    loadedExternalSub = sub
+                    subtitleOffsetMs = sub.offsetMs
+                    isExternalSubEnabled = true
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .build()
+                    Toast.makeText(context, "Subtitle loaded: ${sub.displayName}", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    externalSubError = err.message ?: "Could not load subtitle file"
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(subtitleVideoKey) {
+        val restored = SubtitleManager.restoreSavedSubtitle(context, subtitleVideoKey)
+        if (restored != null) {
+            loadedExternalSub = restored
+            subtitleOffsetMs = restored.offsetMs
+            isExternalSubEnabled = true
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+        }
+    }
+
+    LaunchedEffect(showSlidePanel) {
+        if (showSlidePanel) {
+            localTvSubtitleFiles = SubtitleManager.scanLocalSubtitleFiles(context)
+        }
     }
 
     var useNativeFallback by remember(activeVideo?.id) { mutableStateOf(false) }
@@ -2950,6 +3016,20 @@ fun TvVideoPlayerScreen(
         val currentIdx = realAudioTracks.indexOfFirst { it.isSelected }
         val nextIdx = if (currentIdx >= 0) (currentIdx + 1) % realAudioTracks.size else 0
         applyTvAudioTrack(realAudioTracks[nextIdx])
+    }
+
+    // Crisp 150ms real-time external subtitle cue tracker (updates immediately when time sync shifts)
+    LaunchedEffect(loadedExternalSub, isExternalSubEnabled, subtitleOffsetMs, isPlaying, useNativeFallback) {
+        val sub = loadedExternalSub
+        if (sub == null || !isExternalSubEnabled) {
+            activeExternalSubText = null
+            return@LaunchedEffect
+        }
+        while (true) {
+            val pos = getActivePositionMs()
+            activeExternalSubText = SubtitleParser.findActiveSubtitleText(sub.cues, pos, subtitleOffsetMs)
+            delay(if (isPlaying) 150L else 350L)
+        }
     }
 
     DisposableEffect(lifecycleOwner, exoPlayer, useNativeFallback) {
@@ -3452,6 +3532,49 @@ fun TvVideoPlayerScreen(
             )
         }
 
+        // External Subtitle Overlay over TV Video Surface
+        ExternalSubtitleOverlay(
+            text = activeExternalSubText,
+            isTvLayout = true,
+            bottomPadding = when {
+                showQuickSubSyncBar && showControls -> 178.dp
+                showControls -> 122.dp
+                showQuickSubSyncBar -> 92.dp
+                else -> 36.dp
+            },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+
+        // Live Quick Subtitle Sync Bar on TV (nudge subtitle time Aage/Piche while watching!)
+        AnimatedVisibility(
+            visible = showQuickSubSyncBar && loadedExternalSub != null && !showSlidePanel,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = if (showControls) 114.dp else 22.dp)
+        ) {
+            QuickSubtitleSyncBar(
+                offsetMs = subtitleOffsetMs,
+                isTvLayout = true,
+                onAdjustDeltaMs = { delta ->
+                    val next = (subtitleOffsetMs + delta).coerceIn(-60_000L, 60_000L)
+                    subtitleOffsetMs = next
+                    SubtitleManager.saveOffset(context, subtitleVideoKey, next)
+                },
+                onReset = {
+                    subtitleOffsetMs = 0L
+                    SubtitleManager.saveOffset(context, subtitleVideoKey, 0L)
+                },
+                onClose = {
+                    showQuickSubSyncBar = false
+                    try {
+                        playerFocusRequester.requestFocus()
+                    } catch (_: Exception) {}
+                }
+            )
+        }
+
         if (isBuffering && playerErrorMessage == null) {
             CircularProgressIndicator(
                 color = CyanAccent,
@@ -3677,11 +3800,20 @@ fun TvVideoPlayerScreen(
                                 showSlidePanel = true
                             }
                         }
+                        val isAnySubOn = (loadedExternalSub != null && isExternalSubEnabled) || realSubtitleTracks.any { it.isSelected }
                         TvNavPill(
-                            title = if (realSubtitleTracks.any { it.isSelected }) "Subtitles: ON" else "Subtitles (CC)",
+                            title = if (isAnySubOn) "Subtitles: ON" else "Subtitles (CC)",
                             icon = Icons.Default.Subtitles
                         ) {
                             showSlidePanel = true
+                        }
+                        if (loadedExternalSub != null && isExternalSubEnabled) {
+                            TvNavPill(
+                                title = "Sync: ${SubtitleParser.formatOffsetMs(subtitleOffsetMs)}",
+                                icon = Icons.Default.Schedule
+                            ) {
+                                showQuickSubSyncBar = !showQuickSubSyncBar
+                            }
                         }
                         TvNavPill(
                             title = when (resizeModeIndex) {
@@ -4106,15 +4238,19 @@ fun TvVideoPlayerScreen(
                             )
                         }
 
-                        val isAnySubActive = realSubtitleTracks.any { it.isSelected }
+                        val isExternalSubActive = loadedExternalSub != null && isExternalSubEnabled
+                        val isAnySubActive = isExternalSubActive || realSubtitleTracks.any { it.isSelected }
 
                         // Subtitles OFF option is always available
                         TvSidePanelItemCard(
                             title = "Subtitles OFF",
-                            subtitle = "Turn off subtitles",
+                            subtitle = "Turn off embedded & external subtitles",
                             badge = if (!isAnySubActive) "ACTIVE" else null,
                             isSelected = !isAnySubActive,
                             onClick = {
+                                isExternalSubEnabled = false
+                                activeExternalSubText = null
+                                showQuickSubSyncBar = false
                                 exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                                     .buildUpon()
                                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -4132,7 +4268,30 @@ fun TvVideoPlayerScreen(
                             }
                         )
 
-                        if (realSubtitleTracks.isEmpty()) {
+                        // Active External Subtitle Card (when user loaded a downloaded subtitle)
+                        loadedExternalSub?.let { extSub ->
+                            TvSidePanelItemCard(
+                                title = extSub.displayName,
+                                subtitle = "External Subtitle • ${extSub.cues.size} lines • Sync ${SubtitleParser.formatOffsetMs(subtitleOffsetMs)}",
+                                badge = if (isExternalSubEnabled) "ACTIVE" else "PAUSED",
+                                isSelected = isExternalSubEnabled,
+                                onClick = {
+                                    isExternalSubEnabled = true
+                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                        .buildUpon()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                        .build()
+                                    showSlidePanel = false
+                                    showControls = false
+                                    try {
+                                        playerFocusRequester.requestFocus()
+                                    } catch (_: Exception) {}
+                                }
+                            )
+                        }
+
+                        if (realSubtitleTracks.isEmpty() && loadedExternalSub == null) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -4141,22 +4300,25 @@ fun TvVideoPlayerScreen(
                                     .padding(12.dp)
                             ) {
                                 Text(
-                                    text = "No embedded subtitles found in this video file.",
+                                    text = "No embedded subtitles found. Add a downloaded .srt / .vtt / .ass / .zip subtitle file below.",
                                     color = TextMuted,
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
-                        } else {
+                        } else if (realSubtitleTracks.isNotEmpty()) {
                             realSubtitleTracks.forEach { subTrack ->
+                                val isEmbeddedSelected = subTrack.isSelected && !isExternalSubActive
                                 TvSidePanelItemCard(
                                     title = subTrack.displayName,
                                     subtitle = subTrack.details.ifBlank { null },
-                                    badge = if (subTrack.isSelected) "ACTIVE" else null,
-                                    isSelected = subTrack.isSelected,
+                                    badge = if (isEmbeddedSelected) "ACTIVE" else null,
+                                    isSelected = isEmbeddedSelected,
                                     onClick = {
+                                        isExternalSubEnabled = false
+                                        activeExternalSubText = null
                                         val latestGroup = exoPlayer.currentTracks.groups.find {
-                                            it.type == C.TRACK_TYPE_TEXT && 
-                                            (it.mediaTrackGroup == subTrack.mediaTrackGroup || it.mediaTrackGroup.id == subTrack.mediaTrackGroup.id)
+                                            it.type == C.TRACK_TYPE_TEXT &&
+                                                (it.mediaTrackGroup == subTrack.mediaTrackGroup || it.mediaTrackGroup.id == subTrack.mediaTrackGroup.id)
                                         } ?: exoPlayer.currentTracks.groups.getOrNull(subTrack.groupIndex)
 
                                         val builder = exoPlayer.trackSelectionParameters.buildUpon()
@@ -4185,6 +4347,122 @@ fun TvVideoPlayerScreen(
                                 )
                             }
                         }
+
+                        // External Subtitle Actions: Pick File / Download Online / Remove
+                        externalSubError?.let { err ->
+                            Text(
+                                text = err,
+                                color = CoralWarning,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
+
+                        TvButton(
+                            text = "Add Subtitle File (.srt / .vtt / .zip)",
+                            icon = Icons.Default.FolderOpen,
+                            isPrimary = true,
+                            onClick = {
+                                try {
+                                    tvSubtitleFilePicker.launch(arrayOf("*/*"))
+                                } catch (_: Exception) {
+                                    externalSubError = "No system file picker on TV. Put .srt file in Downloads or send from phone via Share File!"
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tv_pick_subtitle_file_btn")
+                        )
+
+                        TvButton(
+                            text = "Download Subtitles Online",
+                            icon = Icons.Default.Search,
+                            isPrimary = false,
+                            onClick = {
+                                val searchUrl = SubtitleManager.buildSubtitleSearchUrl(activeVideo?.name ?: "movie")
+                                try {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(searchUrl)).apply {
+                                        addCategory(Intent.CATEGORY_BROWSABLE)
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(intent)
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, "Download .srt on phone & send via LocalCast Share File", Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tv_download_subtitle_web_btn")
+                        )
+
+                        if (loadedExternalSub != null) {
+                            TvButton(
+                                text = "Remove External Subtitle",
+                                icon = Icons.Default.Delete,
+                                isPrimary = false,
+                                onClick = {
+                                    SubtitleManager.clearSavedSubtitle(context, subtitleVideoKey)
+                                    loadedExternalSub = null
+                                    activeExternalSubText = null
+                                    subtitleOffsetMs = 0L
+                                    showQuickSubSyncBar = false
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        // 1-Click Local Downloaded Subtitles List (from TV Downloads / LocalCast folder)
+                        if (localTvSubtitleFiles.isNotEmpty()) {
+                            Text(
+                                text = "DOWNLOADED ON TV (${localTvSubtitleFiles.size})",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = CyanAccent,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                            localTvSubtitleFiles.take(6).forEach { subFile ->
+                                TvSidePanelItemCard(
+                                    title = subFile.name,
+                                    subtitle = "From ${subFile.folderLabel} • Click to load",
+                                    badge = if (loadedExternalSub?.displayName == subFile.name) "LOADED" else "LOAD",
+                                    isSelected = loadedExternalSub?.displayName == subFile.name,
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            externalSubError = null
+                                            val res = SubtitleManager.loadFromFile(context, subFile.file, subtitleVideoKey)
+                                            res.onSuccess { sub ->
+                                                loadedExternalSub = sub
+                                                subtitleOffsetMs = sub.offsetMs
+                                                isExternalSubEnabled = true
+                                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                                    .buildUpon()
+                                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                                    .build()
+                                                Toast.makeText(context, "Loaded: ${sub.displayName}", Toast.LENGTH_SHORT).show()
+                                            }.onFailure { err ->
+                                                externalSubError = err.message ?: "Failed to load ${subFile.name}"
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        // Subtitle Timing Adjuster directly below! (Time Aage / Piche)
+                        SubtitleTimingAdjusterCard(
+                            offsetMs = subtitleOffsetMs,
+                            hasLoadedSubtitle = loadedExternalSub != null,
+                            isTvLayout = true,
+                            onAdjustDeltaMs = { delta ->
+                                val next = (subtitleOffsetMs + delta).coerceIn(-60_000L, 60_000L)
+                                subtitleOffsetMs = next
+                                SubtitleManager.saveOffset(context, subtitleVideoKey, next)
+                            },
+                            onReset = {
+                                subtitleOffsetMs = 0L
+                                SubtitleManager.saveOffset(context, subtitleVideoKey, 0L)
+                            }
+                        )
                     }
                 }
             }

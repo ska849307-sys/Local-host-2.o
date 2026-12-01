@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.view.LayoutInflater
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -72,6 +73,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SettingsRemote
@@ -79,6 +81,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.VideoFile
@@ -163,6 +166,13 @@ import com.example.localcast.model.MediaItem
 import com.example.localcast.model.MediaType
 import com.example.localcast.model.ServerStatus
 import com.example.localcast.model.TransferStatus
+import com.example.localcast.subtitle.ExternalSubtitleOverlay
+import com.example.localcast.subtitle.LoadedExternalSubtitle
+import com.example.localcast.subtitle.LocalSubtitleFile
+import com.example.localcast.subtitle.MobileSubtitleManagerDialog
+import com.example.localcast.subtitle.QuickSubtitleSyncBar
+import com.example.localcast.subtitle.SubtitleManager
+import com.example.localcast.subtitle.SubtitleParser
 import com.example.localcast.ui.components.NativeFallbackVideoSurface
 import com.example.localcast.ui.components.NativePlayerHandle
 import com.example.localcast.ui.components.QrCodeView
@@ -1274,8 +1284,61 @@ fun MobileVideoPlayerDialog(
     var surfaceWidthPx by remember { mutableIntStateOf(0) }
     val coroutineScope = rememberCoroutineScope()
 
+    // External Subtitle & Real-Time Timing Sync State
+    var loadedSubtitle by remember(video.id) { mutableStateOf<LoadedExternalSubtitle?>(null) }
+    var isExternalSubEnabled by remember(video.id) { mutableStateOf(true) }
+    var subtitleOffsetMs by remember(video.id) { mutableLongStateOf(0L) }
+    var activeSubtitleText by remember(video.id) { mutableStateOf<String?>(null) }
+    var showSubtitleDialog by remember { mutableStateOf(false) }
+    var showQuickSyncBar by remember { mutableStateOf(false) }
+    var isDownloadingSubUrl by remember { mutableStateOf(false) }
+    var subtitleError by remember { mutableStateOf<String?>(null) }
+    var localSubtitleFiles by remember { mutableStateOf<List<LocalSubtitleFile>>(emptyList()) }
+
     val exoPlayer = remember(video.id) {
         PlayerFactoryHelper.createExoPlayer(context, preferHindiAudio = true)
+    }
+
+    val subtitleFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                subtitleError = null
+                val res = SubtitleManager.loadFromUri(context, uri, video.id)
+                res.onSuccess { sub ->
+                    loadedSubtitle = sub
+                    subtitleOffsetMs = sub.offsetMs
+                    isExternalSubEnabled = true
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .build()
+                    Toast.makeText(context, "Subtitle added: ${sub.displayName}", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    subtitleError = err.message ?: "Could not load subtitle file"
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(video.id) {
+        val restored = SubtitleManager.restoreSavedSubtitle(context, video.id)
+        if (restored != null) {
+            loadedSubtitle = restored
+            subtitleOffsetMs = restored.offsetMs
+            isExternalSubEnabled = true
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+        }
+    }
+
+    LaunchedEffect(showSubtitleDialog) {
+        if (showSubtitleDialog) {
+            localSubtitleFiles = SubtitleManager.scanLocalSubtitleFiles(context)
+        }
     }
 
     fun getActivePositionMs(): Long {
@@ -1462,10 +1525,24 @@ fun MobileVideoPlayerDialog(
     }
 
     // Auto-hide controls overlay after 4 seconds while playing
-    LaunchedEffect(showControls, hudInteractionSeq, isPlaying) {
-        if (showControls && isPlaying && playerError == null) {
+    LaunchedEffect(showControls, hudInteractionSeq, isPlaying, showSubtitleDialog, showQuickSyncBar) {
+        if (showControls && isPlaying && playerError == null && !showSubtitleDialog && !showQuickSyncBar) {
             delay(4000L)
             showControls = false
+        }
+    }
+
+    // Crisp 150ms real-time external subtitle cue tracker (reflects offset shifts immediately!)
+    LaunchedEffect(loadedSubtitle, isExternalSubEnabled, subtitleOffsetMs, isPlaying, useNativeFallback) {
+        val sub = loadedSubtitle
+        if (sub == null || !isExternalSubEnabled) {
+            activeSubtitleText = null
+            return@LaunchedEffect
+        }
+        while (true) {
+            val pos = getActivePositionMs()
+            activeSubtitleText = SubtitleParser.findActiveSubtitleText(sub.cues, pos, subtitleOffsetMs)
+            delay(if (isPlaying) 150L else 350L)
         }
     }
 
@@ -1649,6 +1726,44 @@ fun MobileVideoPlayerDialog(
                 }
             }
 
+            // External Subtitle Overlay (renders cleanly over video & shifts above HUD when visible)
+            ExternalSubtitleOverlay(
+                text = activeSubtitleText,
+                isTvLayout = false,
+                bottomPadding = when {
+                    showQuickSyncBar && showControls -> 208.dp
+                    showControls -> 150.dp
+                    showQuickSyncBar -> 82.dp
+                    else -> 26.dp
+                },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+
+            // Live Quick Subtitle Sync Bar (adjust subtitle timing forward/backward while watching!)
+            AnimatedVisibility(
+                visible = showQuickSyncBar && loadedSubtitle != null && !showSubtitleDialog,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = if (showControls) 144.dp else 18.dp)
+            ) {
+                QuickSubtitleSyncBar(
+                    offsetMs = subtitleOffsetMs,
+                    isTvLayout = false,
+                    onAdjustDeltaMs = { delta ->
+                        val next = (subtitleOffsetMs + delta).coerceIn(-60_000L, 60_000L)
+                        subtitleOffsetMs = next
+                        SubtitleManager.saveOffset(context, video.id, next)
+                    },
+                    onReset = {
+                        subtitleOffsetMs = 0L
+                        SubtitleManager.saveOffset(context, video.id, 0L)
+                    },
+                    onClose = { showQuickSyncBar = false }
+                )
+            }
+
             // YouTube-Style Curved Dome + Tap Ripple + Wave Chevrons Skip Effect Overlay
             val mobileTargetTimeText = skipTargetPreviewMs?.let { targetMs ->
                 if (durationMs > 0L) "${formatDurationMs(targetMs)} / ${formatDurationMs(durationMs)}"
@@ -1702,28 +1817,58 @@ fun MobileVideoPlayerDialog(
                             )
                         }
                     }
-                    Spacer(Modifier.width(8.dp))
-                    OutlinedButton(
-                        onClick = {
-                            TvSeekManager.reset()
-                            skipBadgeText = null
-                            skipTargetPreviewMs = null
-                            seekActivePlayer(0L)
-                            currentPosMs = 0L
-                            if (useNativeFallback) {
-                                nativeHandle.play()
-                            } else {
-                                exoPlayer.playWhenReady = true
-                                exoPlayer.play()
-                            }
-                            isPlaying = true
-                            hudInteractionSeq++
-                            viewModel.savePlaybackPosition(video, 0L, durationMs)
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.testTag("player_restart_button")
+                    Spacer(Modifier.width(6.dp))
+                    val hasActiveSub = loadedSubtitle != null && isExternalSubEnabled
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Restart", color = CyanAccent, fontWeight = FontWeight.SemiBold)
+                        OutlinedButton(
+                            onClick = {
+                                hudInteractionSeq++
+                                showSubtitleDialog = true
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("player_subtitle_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Subtitles,
+                                contentDescription = "Subtitles",
+                                tint = if (hasActiveSub) NeonEmerald else CyanAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (hasActiveSub) "CC ON" else "CC",
+                                color = if (hasActiveSub) NeonEmerald else CyanAccent,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                TvSeekManager.reset()
+                                skipBadgeText = null
+                                skipTargetPreviewMs = null
+                                seekActivePlayer(0L)
+                                currentPosMs = 0L
+                                if (useNativeFallback) {
+                                    nativeHandle.play()
+                                } else {
+                                    exoPlayer.playWhenReady = true
+                                    exoPlayer.play()
+                                }
+                                isPlaying = true
+                                hudInteractionSeq++
+                                viewModel.savePlaybackPosition(video, 0L, durationMs)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("player_restart_button")
+                        ) {
+                            Text("Restart", color = CyanAccent, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -1809,8 +1954,119 @@ fun MobileVideoPlayerDialog(
                         ) {
                             Icon(Icons.Default.FastForward, contentDescription = "Forward 10s", tint = Color.White, modifier = Modifier.size(34.dp))
                         }
+                        if (loadedSubtitle != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    hudInteractionSeq++
+                                    showQuickSyncBar = !showQuickSyncBar
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("player_quick_sync_toggle_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Schedule,
+                                    contentDescription = "Subtitle Sync",
+                                    tint = if (showQuickSyncBar) NeonEmerald else CyanAccent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = SubtitleParser.formatOffsetMs(subtitleOffsetMs),
+                                    color = if (showQuickSyncBar) NeonEmerald else CyanAccent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
+            }
+
+            if (showSubtitleDialog) {
+                MobileSubtitleManagerDialog(
+                    videoName = video.name,
+                    loadedSubtitle = loadedSubtitle,
+                    isExternalEnabled = isExternalSubEnabled,
+                    offsetMs = subtitleOffsetMs,
+                    isDownloadingUrl = isDownloadingSubUrl,
+                    errorMessage = subtitleError,
+                    localSubtitleFiles = localSubtitleFiles,
+                    onPickFileFromDevice = {
+                        try {
+                            subtitleFilePicker.launch(arrayOf("*/*"))
+                        } catch (_: Exception) {
+                            subtitleError = "Could not open file picker on this device"
+                        }
+                    },
+                    onLoadLocalFile = { subFile ->
+                        coroutineScope.launch {
+                            subtitleError = null
+                            val res = SubtitleManager.loadFromFile(context, subFile.file, video.id)
+                            res.onSuccess { sub ->
+                                loadedSubtitle = sub
+                                subtitleOffsetMs = sub.offsetMs
+                                isExternalSubEnabled = true
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                    .buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                    .build()
+                                Toast.makeText(context, "Loaded: ${sub.displayName}", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                subtitleError = err.message ?: "Failed to load ${subFile.name}"
+                            }
+                        }
+                    },
+                    onDownloadFromUrl = { url ->
+                        coroutineScope.launch {
+                            subtitleError = null
+                            isDownloadingSubUrl = true
+                            val res = SubtitleManager.downloadFromUrl(context, url, video.id)
+                            isDownloadingSubUrl = false
+                            res.onSuccess { sub ->
+                                loadedSubtitle = sub
+                                subtitleOffsetMs = sub.offsetMs
+                                isExternalSubEnabled = true
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                    .buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                    .build()
+                                Toast.makeText(context, "Downloaded: ${sub.displayName}", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                subtitleError = err.message ?: "Download failed"
+                            }
+                        }
+                    },
+                    onToggleExternalEnabled = { enabled ->
+                        isExternalSubEnabled = enabled
+                        if (!enabled) activeSubtitleText = null
+                    },
+                    onRemoveExternalSubtitle = {
+                        SubtitleManager.clearSavedSubtitle(context, video.id)
+                        loadedSubtitle = null
+                        activeSubtitleText = null
+                        subtitleOffsetMs = 0L
+                        showQuickSyncBar = false
+                    },
+                    onAdjustDeltaMs = { delta ->
+                        val next = (subtitleOffsetMs + delta).coerceIn(-60_000L, 60_000L)
+                        subtitleOffsetMs = next
+                        SubtitleManager.saveOffset(context, video.id, next)
+                    },
+                    onResetOffset = {
+                        subtitleOffsetMs = 0L
+                        SubtitleManager.saveOffset(context, video.id, 0L)
+                    },
+                    onRefreshLocalFiles = {
+                        coroutineScope.launch {
+                            localSubtitleFiles = SubtitleManager.scanLocalSubtitleFiles(context)
+                        }
+                    },
+                    onDismiss = {
+                        showSubtitleDialog = false
+                        hudInteractionSeq++
+                    }
+                )
             }
         }
     }
