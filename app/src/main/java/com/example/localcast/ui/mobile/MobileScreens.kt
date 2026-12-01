@@ -1268,6 +1268,7 @@ fun MobileVideoPlayerDialog(
     var playerError by remember { mutableStateOf<String?>(null) }
     var currentPosMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(video.durationMs.coerceAtLeast(0L)) }
+    var showRemainingTime by remember { mutableStateOf(true) }
     var hasResumedInitially by remember(video.id) { mutableStateOf(false) }
 
     // Smooth skip & HUD auto-hide state (supports hidden-UI accumulated skips +10s/+20s/+30s...)
@@ -1886,43 +1887,76 @@ fun MobileVideoPlayerDialog(
                         .background(Color.Black.copy(alpha = 0.94f))
                         .padding(horizontal = 18.dp, vertical = 12.dp)
                 ) {
+                    val fraction = if (durationMs > 0L) (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                    val remainingMs = (durationMs - currentPosMs).coerceAtLeast(0L)
+                    val rightTimeLabel = if (showRemainingTime) {
+                        "-${formatDurationMs(remainingMs)}"
+                    } else {
+                        formatDurationMs(durationMs)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(formatDurationMs(currentPosMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
-                        Text(formatDurationMs(durationMs), color = TextSecondary, style = MaterialTheme.typography.labelMedium)
-                    }
-                    val fraction = if (durationMs > 0L) (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                    Slider(
-                        value = fraction,
-                        onValueChange = { f ->
-                            val target = (durationMs * f).toLong()
-                            currentPosMs = target
-                            hudInteractionSeq++
-                            isSeekBurstActive = true
-                            pendingSeekJob?.cancel()
-                            pendingSeekJob = coroutineScope.launch {
-                                delay(65L)
-                                seekActivePlayer(target)
-                                delay(140L)
-                                isSeekBurstActive = false
-                            }
-                        },
-                        onValueChangeFinished = {
-                            pendingSeekJob?.cancel()
-                            seekActivePlayer(currentPosMs)
-                            pendingSeekJob = coroutineScope.launch {
-                                delay(140L)
-                                isSeekBurstActive = false
-                            }
-                        },
-                        colors = SliderDefaults.colors(
-                            thumbColor = CyanAccent,
-                            activeTrackColor = CyanAccent,
-                            inactiveTrackColor = DarkBorder
+                        Text(
+                            text = formatDurationMs(currentPosMs),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1,
+                            modifier = Modifier.testTag("player_elapsed_time")
                         )
-                    )
+                        Slider(
+                            value = fraction,
+                            onValueChange = { f ->
+                                val target = (durationMs * f).toLong()
+                                currentPosMs = target
+                                hudInteractionSeq++
+                                isSeekBurstActive = true
+                                pendingSeekJob?.cancel()
+                                pendingSeekJob = coroutineScope.launch {
+                                    delay(65L)
+                                    seekActivePlayer(target)
+                                    delay(140L)
+                                    isSeekBurstActive = false
+                                }
+                            },
+                            onValueChangeFinished = {
+                                pendingSeekJob?.cancel()
+                                seekActivePlayer(currentPosMs)
+                                pendingSeekJob = coroutineScope.launch {
+                                    delay(140L)
+                                    isSeekBurstActive = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = SliderDefaults.colors(
+                                thumbColor = CyanAccent,
+                                activeTrackColor = CyanAccent,
+                                inactiveTrackColor = DarkBorder
+                            )
+                        )
+                        Text(
+                            text = rightTimeLabel,
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    showRemainingTime = !showRemainingTime
+                                    hudInteractionSeq++
+                                }
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                                .testTag("player_remaining_time")
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,

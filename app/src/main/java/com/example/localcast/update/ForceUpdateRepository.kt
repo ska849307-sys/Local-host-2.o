@@ -220,15 +220,22 @@ class ForceUpdateRepository(context: Context) {
 
     private fun resolveAppUpdateReference(): DatabaseReference? {
         return try {
-            if (FirebaseApp.getApps(appContext).isEmpty()) {
-                FirebaseApp.initializeApp(appContext)
-            }
-            if (FirebaseApp.getApps(appContext).isEmpty()) {
-                // google-services.json has not been configured yet.
-                null
+            val app = FirebaseApp.getApps(appContext).firstOrNull()
+                ?: FirebaseApp.initializeApp(appContext)
+                ?: return null
+
+            val configuredUrl = app.options.databaseUrl?.trim().orEmpty()
+            val database = if (configuredUrl.isNotEmpty()) {
+                FirebaseDatabase.getInstance(app)
             } else {
-                FirebaseDatabase.getInstance().reference.child(NODE_APP_UPDATE)
+                val projectId = app.options.projectId?.trim().orEmpty()
+                if (projectId.isNotEmpty()) {
+                    FirebaseDatabase.getInstance(app, "https://$projectId-default-rtdb.firebaseio.com")
+                } else {
+                    FirebaseDatabase.getInstance(app)
+                }
             }
+            database.reference.child(NODE_APP_UPDATE)
         } catch (t: Throwable) {
             Log.w(TAG, "Firebase Realtime Database unavailable: ${t.message}")
             null

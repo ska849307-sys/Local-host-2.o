@@ -2637,6 +2637,7 @@ fun TvVideoPlayerScreen(
     var isBuffering by remember { mutableStateOf(true) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf((activeVideo?.durationMs ?: 0L).coerceAtLeast(0L)) }
+    var showRemainingTime by remember { mutableStateOf(true) }
     var showControls by remember { mutableStateOf(true) }
     var seekNoticeText by remember { mutableStateOf<String?>(null) }
     var seekTargetPreviewMs by remember { mutableStateOf<Long?>(null) }
@@ -3851,47 +3852,91 @@ fun TvVideoPlayerScreen(
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 ) {
                     val progress = if (durationMs > 0) (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                    val currentSec = currentPositionMs / 1000
-                    val totalSec = durationMs / 1000
-                    val timeString = "%02d:%02d / %02d:%02d".format(
-                        currentSec / 60, currentSec % 60,
-                        totalSec / 60, totalSec % 60
-                    )
+                    val remainingMs = (durationMs - currentPositionMs).coerceAtLeast(0L)
+                    fun formatTvPlayerTime(ms: Long): String {
+                        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+                        val hr = totalSec / 3600L
+                        val min = (totalSec % 3600L) / 60L
+                        val sec = totalSec % 60L
+                        return if (hr > 0L) "%d:%02d:%02d".format(hr, min, sec)
+                        else "%02d:%02d".format(min, sec)
+                    }
+                    val elapsedText = formatTvPlayerTime(currentPositionMs)
+                    val rightTimeText = if (showRemainingTime) {
+                        "-${formatTvPlayerTime(remainingMs)}"
+                    } else {
+                        formatTvPlayerTime(durationMs)
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(timeString, color = Color.White, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold))
                         Text("D-Pad ◄/► Skip (10s • 30s • 50s • 2m • 5m) • OK: Play/Pause", color = CyanAccent, style = MaterialTheme.typography.bodySmall)
                         Text(activeVideo?.formattedSize ?: "Direct Stream", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                     }
-                    Slider(
-                        value = progress,
-                        onValueChange = { frac ->
-                            val targetMs = (durationMs * frac).toLong()
-                            currentPositionMs = targetMs
-                            lastKnownPositionMs = targetMs
-                            hudInteractionSeq++
-                            isSeekBurstActive = true
-                            pendingSeekJob?.cancel()
-                            pendingSeekJob = coroutineScope.launch {
-                                delay(65L)
-                                seekActivePlayer(targetMs)
-                                delay(140L)
-                                isSeekBurstActive = false
-                            }
-                        },
-                        onValueChangeFinished = {
-                            pendingSeekJob?.cancel()
-                            seekActivePlayer(currentPositionMs)
-                            pendingSeekJob = coroutineScope.launch {
-                                delay(140L)
-                                isSeekBurstActive = false
-                            }
-                        },
-                        colors = SliderDefaults.colors(thumbColor = TvFocusBorder, activeTrackColor = ElectricBlue)
-                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = elapsedText,
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1,
+                            modifier = Modifier.testTag("tv_player_elapsed_time")
+                        )
+                        Slider(
+                            value = progress,
+                            onValueChange = { frac ->
+                                val targetMs = (durationMs * frac).toLong()
+                                currentPositionMs = targetMs
+                                lastKnownPositionMs = targetMs
+                                hudInteractionSeq++
+                                isSeekBurstActive = true
+                                pendingSeekJob?.cancel()
+                                pendingSeekJob = coroutineScope.launch {
+                                    delay(65L)
+                                    seekActivePlayer(targetMs)
+                                    delay(140L)
+                                    isSeekBurstActive = false
+                                }
+                            },
+                            onValueChangeFinished = {
+                                pendingSeekJob?.cancel()
+                                seekActivePlayer(currentPositionMs)
+                                pendingSeekJob = coroutineScope.launch {
+                                    delay(140L)
+                                    isSeekBurstActive = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = SliderDefaults.colors(thumbColor = TvFocusBorder, activeTrackColor = ElectricBlue)
+                        )
+                        Text(
+                            text = rightTimeText,
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    showRemainingTime = !showRemainingTime
+                                    hudInteractionSeq++
+                                }
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                                .testTag("tv_player_remaining_time")
+                        )
+                    }
                 }
             }
         }
