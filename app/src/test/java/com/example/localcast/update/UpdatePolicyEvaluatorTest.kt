@@ -2,10 +2,60 @@ package com.example.localcast.update
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UpdatePolicyEvaluatorTest {
+
+    @Test
+    fun installed1038_withFirebase39AndForceTrue_returnsForceUpdate() {
+        val config = AppUpdateConfig(
+            latestVersionCode = 39,
+            latestVersionName = "1.0.39",
+            updateUrl = "https://example.com/update",
+            updateMessage = "Please update LocalCast.",
+            forceUpdate = true,
+            minimumSupportedVersionCode = 39
+        )
+        val installed = InstalledAppVersion(versionCode = 10038, versionName = "1.0.38")
+
+        val result = UpdatePolicyEvaluator.evaluate(config, installed)
+        assertTrue(result is UpdateUiState.ForceUpdate)
+    }
+
+    @Test
+    fun installed1038_withCiInflatedVersionCode10100_stillForcesUpdateAgainst1039() {
+        val config = AppUpdateConfig(
+            latestVersionCode = 39,
+            latestVersionName = "1.0.39",
+            updateUrl = "https://example.com/update",
+            updateMessage = "Please update LocalCast.",
+            forceUpdate = true,
+            minimumSupportedVersionCode = 39
+        )
+        val installed = InstalledAppVersion(versionCode = 10100, versionName = "1.0.38")
+
+        val result = UpdatePolicyEvaluator.evaluate(config, installed)
+        assertTrue(result is UpdateUiState.ForceUpdate)
+    }
+
+    @Test
+    fun installed1039_withFirebase39_returnsUpToDate() {
+        val config = AppUpdateConfig(
+            latestVersionCode = 39,
+            latestVersionName = "1.0.39",
+            updateUrl = "https://example.com/update",
+            updateMessage = "Please update LocalCast.",
+            forceUpdate = true,
+            minimumSupportedVersionCode = 39
+        )
+        val installedNormal = InstalledAppVersion(versionCode = 10039, versionName = "1.0.39")
+        val installedHigherCode = InstalledAppVersion(versionCode = 10101, versionName = "1.0.39")
+
+        assertEquals(UpdateUiState.UpToDate, UpdatePolicyEvaluator.evaluate(config, installedNormal))
+        assertEquals(UpdateUiState.UpToDate, UpdatePolicyEvaluator.evaluate(config, installedHigherCode))
+    }
 
     @Test
     fun belowMinimumSupportedVersion_forcesUpdateEvenWhenForceFlagIsFalse() {
@@ -82,6 +132,7 @@ class UpdatePolicyEvaluatorTest {
 
     @Test
     fun versionNormalization_handlesShortAndSemanticCodes() {
+        assertEquals(10039L, UpdatePolicyEvaluator.normalizeRemoteVersionCode(39L, 10038L))
         assertEquals(10029L, UpdatePolicyEvaluator.normalizeRemoteVersionCode(29L, 10028L))
         assertEquals(10029L, UpdatePolicyEvaluator.normalizeRemoteVersionCode(10029L, 10028L))
         assertEquals(29L, UpdatePolicyEvaluator.normalizeRemoteVersionCode(29L, 28L))
@@ -89,9 +140,21 @@ class UpdatePolicyEvaluatorTest {
     }
 
     @Test
+    fun booleanParsing_handlesBooleanStringAndNumbersAccurately() {
+        assertTrue(ForceUpdateRepository.parseBooleanValue(true))
+        assertTrue(ForceUpdateRepository.parseBooleanValue("true"))
+        assertTrue(ForceUpdateRepository.parseBooleanValue("TRUE"))
+        assertTrue(ForceUpdateRepository.parseBooleanValue("1"))
+        assertTrue(ForceUpdateRepository.parseBooleanValue(1))
+        assertFalse(ForceUpdateRepository.parseBooleanValue(false))
+        assertFalse(ForceUpdateRepository.parseBooleanValue("false"))
+        assertFalse(ForceUpdateRepository.parseBooleanValue("0"))
+        assertFalse(ForceUpdateRepository.parseBooleanValue(0))
+        assertFalse(ForceUpdateRepository.parseBooleanValue(null))
+    }
+
+    @Test
     fun urlValidation_blocksUnsafeSchemes() {
-        // Note: android.net.Uri is a stub in pure JVM unit tests without Robolectric;
-        // verify non-Uri short-circuit cases here.
         assertFalse(UpdatePolicyEvaluator.isValidUpdateUrl(""))
         assertFalse(UpdatePolicyEvaluator.isValidUpdateUrl("   "))
     }

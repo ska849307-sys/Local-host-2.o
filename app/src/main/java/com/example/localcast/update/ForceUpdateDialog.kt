@@ -1,5 +1,6 @@
 package com.example.localcast.update
 
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -154,7 +155,14 @@ fun ForceUpdateDialog(
             }
         }
 
-        LaunchedEffect(isForceUpdate) {
+        LaunchedEffect(isForceUpdate, config.latestVersionCode, installedVersion.versionCode) {
+            Log.i(
+                "LocalCastForceUpdate",
+                "ForceUpdateDialog VISIBLE | isForceUpdate=$isForceUpdate | " +
+                    "installed=${installedVersion.versionName}(${installedVersion.versionCode}) | " +
+                    "latest=${config.latestVersionName}(${config.latestVersionCode}) | " +
+                    "minSupported=${config.minimumSupportedVersionCode}"
+            )
             try {
                 updateButtonFocusRequester.requestFocus()
             } catch (_: Exception) {

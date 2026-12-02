@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
@@ -36,7 +37,7 @@ class ForceUpdateViewModel(application: Application) : AndroidViewModel(applicat
         repository.updateState,
         dismissedOptionalVersionCode
     ) { repoState, dismissedVersion ->
-        when (repoState) {
+        val resolved = when (repoState) {
             is UpdateUiState.ForceUpdate -> repoState
             is UpdateUiState.OptionalUpdate -> {
                 if (dismissedVersion != null && dismissedVersion == repoState.config.latestVersionCode) {
@@ -47,6 +48,12 @@ class ForceUpdateViewModel(application: Application) : AndroidViewModel(applicat
             }
             is UpdateUiState.UpToDate -> UpdateUiState.UpToDate
         }
+        Log.i(
+            TAG,
+            "ForceUpdateViewModel.uiState -> ${resolved.javaClass.simpleName} " +
+                "(repoState=${repoState.javaClass.simpleName}, dismissedOptional=$dismissedVersion)"
+        )
+        resolved
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
@@ -54,15 +61,18 @@ class ForceUpdateViewModel(application: Application) : AndroidViewModel(applicat
     )
 
     init {
+        Log.i(TAG, "ForceUpdateViewModel initialized -> starting Firebase Force Update check")
         repository.startListening()
     }
 
     fun recheckOnResume() {
+        Log.i(TAG, "ForceUpdateViewModel.recheckOnResume() triggered")
         _urlErrorMessage.value = null
         repository.recheckNow(forceFetch = false)
     }
 
     fun manualRecheck() {
+        Log.i(TAG, "ForceUpdateViewModel.manualRecheck() triggered")
         _urlErrorMessage.value = null
         repository.recheckNow(forceFetch = true)
     }
@@ -70,6 +80,7 @@ class ForceUpdateViewModel(application: Application) : AndroidViewModel(applicat
     fun dismissOptionalUpdate() {
         val current = repository.updateState.value
         if (current is UpdateUiState.OptionalUpdate) {
+            Log.i(TAG, "Optional update dismissed for session (latestVersionCode=${current.config.latestVersionCode})")
             dismissedOptionalVersionCode.value = current.config.latestVersionCode
             _urlErrorMessage.value = null
         }
@@ -97,7 +108,12 @@ class ForceUpdateViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     override fun onCleared() {
+        Log.i(TAG, "ForceUpdateViewModel.onCleared() -> stopping listener")
         repository.stopListening()
         super.onCleared()
+    }
+
+    companion object {
+        private const val TAG = "LocalCastForceUpdate"
     }
 }

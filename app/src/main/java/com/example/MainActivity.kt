@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.util.Log
 import android.view.WindowManager
 import android.widget.Toast
 import coil.Coil
@@ -167,6 +168,14 @@ class MainActivity : ComponentActivity() {
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
+            }
+
+            LaunchedEffect(updateState) {
+                Log.i(
+                    "LocalCastForceUpdate",
+                    "MainActivity Compose updateState observed -> ${updateState.javaClass.simpleName} | " +
+                        "dialogVisible=${updateState !is UpdateUiState.UpToDate}"
+                )
             }
 
             MyApplicationTheme(darkTheme = true, dynamicColor = false) {
