@@ -15,12 +15,14 @@ import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
+import com.example.localcast.transfer.TvTurboTransferServer
 
 class LocalCastTvBackgroundService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var remoteServer: TvRemoteServer? = null
+    private var turboTransferServer: TvTurboTransferServer? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -72,23 +74,42 @@ class LocalCastTvBackgroundService : Service() {
     @Synchronized
     private fun ensureRemoteServerRunning() {
         val current = remoteServer
-        if (current != null && current.isAlive) return
-        try {
-            current?.stop()
-        } catch (_: Exception) {}
-        try {
-            remoteServer = TvRemoteServer(
-                context = applicationContext,
-                port = 8088,
-                onCommandReceived = { cmd ->
-                    onCommandListener?.invoke(cmd)
+        if (current == null || !current.isAlive) {
+            try {
+                current?.stop()
+            } catch (_: Exception) {}
+            try {
+                remoteServer = TvRemoteServer(
+                    context = applicationContext,
+                    port = 8088,
+                    onCommandReceived = { cmd ->
+                        onCommandListener?.invoke(cmd)
+                    }
+                ).apply {
+                    start()
                 }
-            ).apply {
-                start()
+                Log.i(TAG, "TvRemoteServer started on port 8088 in background service")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to start TvRemoteServer: ${e.message}")
             }
-            Log.i(TAG, "TvRemoteServer started on port 8088 in background service")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to start TvRemoteServer: ${e.message}")
+        }
+
+        val currentTurbo = turboTransferServer
+        if (currentTurbo == null || !currentTurbo.isAlive) {
+            try {
+                currentTurbo?.stop()
+            } catch (_: Exception) {}
+            try {
+                turboTransferServer = TvTurboTransferServer(
+                    context = applicationContext,
+                    port = TvTurboTransferServer.DEFAULT_TURBO_PORT
+                ).apply {
+                    start()
+                }
+                Log.i(TAG, "TvTurboTransferServer started on port ${TvTurboTransferServer.DEFAULT_TURBO_PORT} for high-speed Wi-Fi sharing")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to start TvTurboTransferServer: ${e.message}")
+            }
         }
     }
 
@@ -106,6 +127,9 @@ class LocalCastTvBackgroundService : Service() {
         }
         try {
             remoteServer?.stop()
+        } catch (_: Exception) {}
+        try {
+            turboTransferServer?.stop()
         } catch (_: Exception) {}
 
         try {

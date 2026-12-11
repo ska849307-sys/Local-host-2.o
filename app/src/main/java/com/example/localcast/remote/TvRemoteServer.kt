@@ -17,6 +17,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLDecoder
 
+import android.view.InputDevice
 import android.view.KeyEvent
 
 class TvRemoteServer(
@@ -39,16 +40,13 @@ class TvRemoteServer(
         }
     }
 
-    private fun dispatchSystemKeyEvent(keyCode: Int) {
-        serverScope.launch(Dispatchers.IO) {
-            try {
-                Runtime.getRuntime().exec(arrayOf("input", "keyevent", keyCode.toString()))
-            } catch (_: Exception) {}
-        }
-        try {
-            audioManager?.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-            audioManager?.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
-        } catch (_: Exception) {}
+    private fun dispatchGamepadKeyViaIme(
+        keyCode: Int,
+        cmd: TvRemoteCommand,
+        source: Int = InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_KEYBOARD
+    ): Boolean {
+        val ime = LocalCastGamepadImeService.instance ?: return false
+        return ime.dispatchGamepadKey(keyCode, cmd.eventType, source)
     }
 
     private val _lastReceivedCommand = MutableStateFlow<TvRemoteCommand?>(null)
@@ -81,11 +79,15 @@ class TvRemoteServer(
                 val volPercent = if (maxVol > 0) (currentVol * 100) / maxVol else 50
 
                 val a11y = LocalCastTvAccessibilityService.instance
+                val imeEnabled = TvBackgroundPermissionManager.isGamepadImeEnabled(context)
+                val imeSelected = TvBackgroundPermissionManager.isGamepadImeSelected(context)
                 val json = JSONObject().apply {
                     put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
                     put("model", Build.MODEL)
                     put("isAccessibilityEnabled", LocalCastTvAccessibilityService.isRunning || TvBackgroundPermissionManager.isAccessibilityServiceEnabled(context))
                     put("isBatteryOptimizationIgnored", TvBackgroundPermissionManager.isBatteryOptimizationIgnored(context))
+                    put("isGamepadImeEnabled", imeEnabled)
+                    put("isGamepadImeSelected", imeSelected)
                     put("activeApp", a11y?.getForegroundAppLabel() ?: "LocalCast")
                     put("volumePercent", volPercent)
                     put("apiLevel", Build.VERSION.SDK_INT)
@@ -110,8 +112,9 @@ class TvRemoteServer(
                     val resp = newFixedLengthResponse(
                         Response.Status.OK,
                         "application/json",
-                        """{"success":true,"action":"${cmd.action.code}"}"""
+                        """{"success":true,"action":"${cmd.action.code}","eventType":"${cmd.eventType.code}"}"""
                     )
+                    resp.setKeepAlive(true)
                     addCors(resp)
                     resp
                 } else {
@@ -318,70 +321,149 @@ class TvRemoteServer(
             TvRemoteAction.DPAD_LEFT,
             TvRemoteAction.DPAD_RIGHT,
             TvRemoteAction.DPAD_OK -> {
-                val a11yResult = a11y?.dispatchDpad(cmd.action) ?: DpadDispatchResult.NOT_HANDLED
-                // If native GLOBAL_ACTION_DPAD_* handled it on API 33+, the active app (including LocalCast)
-                // already received the real system D-Pad key event — skip duplicate in-app event.
-                if (a11yResult != DpadDispatchResult.HANDLED_BY_GLOBAL_KEY) {
-                    if (a11y == null || a11y.isPackageInForeground(context.packageName)) {
-                        onCommandReceived?.invoke(cmd)
+                val dpadKeyCode = when (cmd.action) {
+                    TvRemoteAction.DPAD_UP -> KeyEvent.KEYCODE_DPAD_UP
+                    TvRemoteAction.DPAD_DOWN -> KeyEvent.KEYCODE_DPAD_DOWN
+                    TvRemoteAction.DPAD_LEFT -> KeyEvent.KEYCODE_DPAD_LEFT
+                    TvRemoteAction.DPAD_RIGHT -> KeyEvent.KEYCODE_DPAD_RIGHT
+                    else -> KeyEvent.KEYCODE_DPAD_CENTER
+                }
+                val isPspSource = cmd.param.equals("psp", ignoreCase = true)
+                if (isPspSource) {
+                    val imeHandled = dispatchGamepadKeyViaIme(
+                        keyCode = dpadKeyCode,
+                        cmd = cmd,
+                        source = InputDevice.SOURCE_DPAD or InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_KEYBOARD
+                    )
+                    if (imeHandled) return
+                }
+                // Fallback for standard TV remote or when Gamepad IME is not active (skip UP to avoid double taps)
+                if (cmd.eventType != TvRemoteEventType.UP) {
+                    val a11yResult = a11y?.dispatchDpad(cmd.action) ?: DpadDispatchResult.NOT_HANDLED
+                    if (a11yResult == DpadDispatchResult.NOT_HANDLED && !isPspSource) {
+                        if (dispatchGamepadKeyViaIme(dpadKeyCode, cmd, InputDevice.SOURCE_DPAD or InputDevice.SOURCE_KEYBOARD)) {
+                            return
+                        }
+                    }
+                    if (a11yResult != DpadDispatchResult.HANDLED_BY_GLOBAL_KEY) {
+                        if (a11y == null || a11y.isPackageInForeground(context.packageName)) {
+                            onCommandReceived?.invoke(cmd)
+                        }
+                    }
+                }
+            }
+
+            TvRemoteAction.ANALOG_UP,
+            TvRemoteAction.ANALOG_DOWN,
+            TvRemoteAction.ANALOG_LEFT,
+            TvRemoteAction.ANALOG_RIGHT -> {
+                // Dedicated WASD keys so PPSSPP Control Mapping binds Analog Stick separately from D-Pad
+                val analogKeyCode = when (cmd.action) {
+                    TvRemoteAction.ANALOG_UP -> KeyEvent.KEYCODE_W
+                    TvRemoteAction.ANALOG_DOWN -> KeyEvent.KEYCODE_S
+                    TvRemoteAction.ANALOG_LEFT -> KeyEvent.KEYCODE_A
+                    else -> KeyEvent.KEYCODE_D
+                }
+                val imeHandled = dispatchGamepadKeyViaIme(
+                    keyCode = analogKeyCode,
+                    cmd = cmd,
+                    source = InputDevice.SOURCE_KEYBOARD
+                )
+                if (!imeHandled && cmd.eventType != TvRemoteEventType.UP) {
+                    // Fallback to TV D-Pad navigation when Gamepad IME isn't active yet
+                    val fallbackDir = when (cmd.action) {
+                        TvRemoteAction.ANALOG_UP -> TvRemoteAction.DPAD_UP
+                        TvRemoteAction.ANALOG_DOWN -> TvRemoteAction.DPAD_DOWN
+                        TvRemoteAction.ANALOG_LEFT -> TvRemoteAction.DPAD_LEFT
+                        else -> TvRemoteAction.DPAD_RIGHT
+                    }
+                    val a11yResult = a11y?.dispatchDpad(fallbackDir) ?: DpadDispatchResult.NOT_HANDLED
+                    if (a11yResult != DpadDispatchResult.HANDLED_BY_GLOBAL_KEY) {
+                        onCommandReceived?.invoke(cmd.copy(action = fallbackDir))
                     }
                 }
             }
 
             TvRemoteAction.GAME_CROSS -> {
-                val a11yResult = a11y?.dispatchDpad(TvRemoteAction.DPAD_OK) ?: DpadDispatchResult.NOT_HANDLED
-                if (a11yResult != DpadDispatchResult.HANDLED_BY_GLOBAL_KEY) {
-                    dispatchSystemKeyEvent(KeyEvent.KEYCODE_BUTTON_A)
-                    onCommandReceived?.invoke(cmd)
+                if (!dispatchGamepadKeyViaIme(KeyEvent.KEYCODE_BUTTON_A, cmd)) {
+                    if (cmd.eventType != TvRemoteEventType.UP) {
+                        val a11yResult = a11y?.dispatchDpad(TvRemoteAction.DPAD_OK) ?: DpadDispatchResult.NOT_HANDLED
+                        if (a11yResult != DpadDispatchResult.HANDLED_BY_GLOBAL_KEY) {
+                            onCommandReceived?.invoke(cmd)
+                        }
+                    }
                 }
             }
 
             TvRemoteAction.GAME_CIRCLE -> {
-                val handled = a11y?.dispatchBack() ?: false
-                if (!handled) {
-                    dispatchSystemKeyEvent(KeyEvent.KEYCODE_BUTTON_B)
-                    onCommandReceived?.invoke(cmd)
+                // Critical: When Gamepad IME is active (PPSSPP), send real KEYCODE_BUTTON_B instead of System Back!
+                if (!dispatchGamepadKeyViaIme(KeyEvent.KEYCODE_BUTTON_B, cmd)) {
+                    if (cmd.eventType != TvRemoteEventType.UP) {
+                        val handled = a11y?.dispatchBack() ?: false
+                        if (!handled) {
+                            onCommandReceived?.invoke(cmd)
+                        }
+                    }
                 }
             }
 
             TvRemoteAction.GAME_SQUARE -> {
-                dispatchSystemKeyEvent(KeyEvent.KEYCODE_BUTTON_X)
-                onCommandReceived?.invoke(cmd)
+                if (!dispatchGamepadKeyViaIme(KeyEvent.KEYCODE_BUTTON_X, cmd) && cmd.eventType != TvRemoteEventType.UP) {
+                    onCommandReceived?.invoke(cmd)
+                }
             }
 
             TvRemoteAction.GAME_TRIANGLE -> {
-                dispatchSystemKeyEvent(KeyEvent.KEYCODE_BUTTON_Y)
-                onCommandReceived?.invoke(cmd)
+                if (!dispatchGamepadKeyViaIme(KeyEvent.KEYCODE_BUTTON_Y, cmd) && cmd.eventType != TvRemoteEventType.UP) {
+                    onCommandReceived?.invoke(cmd)
+                }
             }
 
             TvRemoteAction.GAME_L1 -> {
-                dispatchSystemKeyEvent(KeyEvent.KEYCODE_BUTTON_L1)
-                onCommandReceived?.invoke(cmd)
+                if (!dispatchGamepadKeyViaIme(KeyEvent.KEYCODE_BUTTON_L1, cmd) && cmd.eventType != TvRemoteEventType.UP) {
+                    onCommandReceived?.invoke(cmd)
+                }
             }
 
             TvRemoteAction.GAME_R1 -> {
-                dispatchSystemKeyEvent(KeyEvent.KEYCODE_BUTTON_R1)
-                onCommandReceived?.invoke(cmd)
+                if (!dispatchGamepadKeyViaIme(KeyEvent.KEYCODE_BUTTON_R1, cmd) && cmd.eventType != TvRemoteEventType.UP) {
+                    onCommandReceived?.invoke(cmd)
+                }
             }
 
             TvRemoteAction.GAME_L2 -> {
-                dispatchSystemKeyEvent(KeyEvent.KEYCODE_BUTTON_L2)
-                onCommandReceived?.invoke(cmd)
+                if (!dispatchGamepadKeyViaIme(KeyEvent.KEYCODE_BUTTON_L2, cmd) && cmd.eventType != TvRemoteEventType.UP) {
+                    onCommandReceived?.invoke(cmd)
+                }
             }
 
             TvRemoteAction.GAME_R2 -> {
-                dispatchSystemKeyEvent(KeyEvent.KEYCODE_BUTTON_R2)
-                onCommandReceived?.invoke(cmd)
+                if (!dispatchGamepadKeyViaIme(KeyEvent.KEYCODE_BUTTON_R2, cmd) && cmd.eventType != TvRemoteEventType.UP) {
+                    onCommandReceived?.invoke(cmd)
+                }
             }
 
             TvRemoteAction.GAME_SELECT -> {
-                dispatchSystemKeyEvent(KeyEvent.KEYCODE_BUTTON_SELECT)
-                onCommandReceived?.invoke(cmd)
+                if (!dispatchGamepadKeyViaIme(KeyEvent.KEYCODE_BUTTON_SELECT, cmd) && cmd.eventType != TvRemoteEventType.UP) {
+                    onCommandReceived?.invoke(cmd)
+                }
             }
 
             TvRemoteAction.GAME_START -> {
-                dispatchSystemKeyEvent(KeyEvent.KEYCODE_BUTTON_START)
-                onCommandReceived?.invoke(cmd)
+                if (!dispatchGamepadKeyViaIme(KeyEvent.KEYCODE_BUTTON_START, cmd) && cmd.eventType != TvRemoteEventType.UP) {
+                    onCommandReceived?.invoke(cmd)
+                }
+            }
+
+            TvRemoteAction.GAME_SKIP -> {
+                // KEYCODE_TAB is PPSSPP's built-in Fast-Forward / Skip key and also binds cleanly in Control Mapping as kbd.Tab
+                if (!dispatchGamepadKeyViaIme(KeyEvent.KEYCODE_TAB, cmd, InputDevice.SOURCE_KEYBOARD) && cmd.eventType != TvRemoteEventType.UP) {
+                    onCommandReceived?.invoke(cmd)
+                }
+            }
+
+            TvRemoteAction.GAME_RELEASE_ALL -> {
+                LocalCastGamepadImeService.instance?.releaseAllHeldKeys()
             }
 
             TvRemoteAction.MOUSE_CLICK -> {
@@ -403,7 +485,10 @@ class TvRemoteServer(
 
             TvRemoteAction.INPUT_TEXT -> {
                 if (cmd.text.isNotEmpty()) {
-                    a11y?.setInputText(cmd.text)
+                    val committedByIme = LocalCastGamepadImeService.instance?.commitInputText(cmd.text) == true
+                    if (!committedByIme) {
+                        a11y?.setInputText(cmd.text)
+                    }
                 }
                 onCommandReceived?.invoke(cmd)
             }
@@ -482,8 +567,40 @@ class TvRemoteServer(
                     context.startActivity(intent)
                 }
 
+                "bluetooth", "bluetooth_settings" -> {
+                    val btIntent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    try {
+                        context.startActivity(btIntent)
+                    } catch (_: Exception) {
+                        val fallback = Intent(Settings.ACTION_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(fallback)
+                    }
+                }
+
                 "accessibility", "accessibility_settings" -> {
                     TvBackgroundPermissionManager.openAccessibilitySettings(context)
+                }
+
+                "ime_settings", "gamepad_ime", "keyboard_settings" -> {
+                    TvBackgroundPermissionManager.openInputMethodSettings(context)
+                }
+
+                "ime_picker", "select_gamepad_ime" -> {
+                    TvBackgroundPermissionManager.showInputMethodPicker(context)
+                }
+
+                "ppsspp" -> {
+                    val pkg = listOf("org.ppsspp.ppssppgold", "org.ppsspp.ppsspp")
+                        .firstOrNull { isPackageInstalled(it) }
+                    if (pkg != null) {
+                        val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+                        intent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        if (intent != null) context.startActivity(intent)
+                    }
                 }
 
                 "battery", "battery_settings" -> {

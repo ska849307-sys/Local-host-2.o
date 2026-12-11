@@ -77,6 +77,7 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -104,7 +105,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.BluetoothConnected
+import com.example.localcast.remote.LocalCastBluetoothGamepad
 import com.example.localcast.remote.TvRemoteAction
+import com.example.localcast.remote.TvRemoteEventType
 import com.example.localcast.viewmodel.GamepadCustomization
 import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.ui.theme.AmberPending
@@ -170,6 +175,7 @@ fun MobileTvRemoteScreen(
     val tvStatus by viewModel.tvStatusInfo.collectAsState()
     val gamepadCustom by viewModel.gamepadCustomization.collectAsState()
     val pspHudState by viewModel.pspHudState.collectAsState()
+    val btGamepadState by LocalCastBluetoothGamepad.state.collectAsState()
 
     val firstConnectedIp = serverInfo.connectedClients.firstOrNull()?.ipAddress.orEmpty()
     val effectiveIp = remember(targetTvIp, tvHost, firstConnectedIp) {
@@ -180,6 +186,7 @@ fun MobileTvRemoteScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var isPspFullScreen by remember { mutableStateOf(false) }
     var startInHudEditMode by remember { mutableStateOf(false) }
+    var showBtGamepadDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(effectiveIp) {
         if (effectiveIp.isNotBlank() && effectiveIp != "127.0.0.1") {
@@ -187,8 +194,15 @@ fun MobileTvRemoteScreen(
         }
     }
 
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == 1 && LocalCastBluetoothGamepad.hasBluetoothPermissions(context)) {
+            LocalCastBluetoothGamepad.ensureInitializedAndRegistered(context)
+        }
+    }
+
     fun send(
         action: TvRemoteAction,
+        eventType: TvRemoteEventType = TvRemoteEventType.TAP,
         param: String = "",
         dx: Float = 0f,
         dy: Float = 0f,
@@ -198,13 +212,17 @@ fun MobileTvRemoteScreen(
         strong: Boolean = false,
         haptic: Boolean = true
     ) {
-        if (haptic) {
+        if (action == TvRemoteAction.GAME_RELEASE_ALL) {
+            LocalCastBluetoothGamepad.releaseAllInputs()
+        }
+        if (haptic && eventType != TvRemoteEventType.UP) {
             triggerHapticTap(context, strong)
         }
         val destination = ipDraft.trim().ifBlank { effectiveIp }
         viewModel.sendRemoteCommand(
             tvIp = destination,
             action = action,
+            eventType = eventType,
             param = param,
             dx = dx,
             dy = dy,
@@ -214,8 +232,42 @@ fun MobileTvRemoteScreen(
         )
     }
 
+    fun sendPspKey(action: TvRemoteAction, eventType: TvRemoteEventType, haptic: Boolean = true) {
+        if (haptic && eventType != TvRemoteEventType.UP) {
+            triggerHapticTap(context, false)
+        }
+        // Primary path: Hardware Bluetooth HID Gamepad (100% native PPSSPP Control Mapping & Gameplay!)
+        if (LocalCastBluetoothGamepad.handlePspAction(action, eventType)) {
+            return
+        }
+        // Fallback path when Bluetooth Gamepad isn't connected yet: Wi-Fi remote
+        send(
+            action = action,
+            eventType = eventType,
+            param = "psp",
+            haptic = false
+        )
+    }
+
+    fun sendPspAnalog(normX: Float, normY: Float) {
+        LocalCastBluetoothGamepad.sendAnalogAxes(normX, normY)
+    }
+
+    val isWifiTvConnected = latency != null || tvStatus != null
+
+    if (showBtGamepadDialog) {
+        BluetoothGamepadConnectDialog(
+            isWifiTvConnected = isWifiTvConnected,
+            onOpenTvBluetoothSettings = {
+                send(TvRemoteAction.LAUNCH_APP, param = "bluetooth_settings", strong = true)
+            },
+            onDismiss = { showBtGamepadDialog = false }
+        )
+    }
+
     if (isPspFullScreen && selectedTab == 1) {
         val statusSubtitle = when {
+            btGamepadState.isConnected -> "BT: ${btGamepadState.connectedDeviceName}"
             tvStatus != null -> tvStatus?.deviceName.orEmpty().ifBlank { effectiveIp }
             latency != null -> "${latency}ms • $effectiveIp"
             else -> effectiveIp
@@ -224,15 +276,30 @@ fun MobileTvRemoteScreen(
             hudState = pspHudState,
             initialEditMode = startInHudEditMode,
             statusSubtitle = statusSubtitle,
-            isConnected = latency != null || tvStatus != null,
+            isConnected = isWifiTvConnected,
+            isBtGamepadConnected = btGamepadState.isConnected,
+            btDeviceName = btGamepadState.connectedDeviceName,
+            onOpenBtGamepadDialog = { showBtGamepadDialog = true },
+            isGamepadImeSelected = tvStatus?.isGamepadImeSelected == true,
+            isGamepadImeEnabled = tvStatus?.isGamepadImeEnabled == true,
+            onSetupGamepadImeOnTv = {
+                val target = if (tvStatus?.isGamepadImeEnabled == true) "ime_picker" else "ime_settings"
+                send(TvRemoteAction.LAUNCH_APP, param = target, strong = true)
+            },
             onSelectPreset = { preset -> viewModel.selectPspHudPreset(preset) },
             onSaveHudState = { updatedState -> viewModel.savePspHudState(updatedState) },
             onExitFullScreen = {
                 isPspFullScreen = false
                 startInHudEditMode = false
+                val dest = ipDraft.trim().ifBlank { effectiveIp }
+                if (dest.isNotBlank() && dest != "127.0.0.1") {
+                    viewModel.checkTvStatus(dest)
+                }
             },
             onAction = { act -> send(act) },
-            onJoystickDirection = { act -> send(act, haptic = false) }
+            onGamepadKeyEvent = { act, ev -> sendPspKey(act, ev, haptic = true) },
+            onJoystickKeyEvent = { act, ev -> sendPspKey(act, ev, haptic = false) },
+            onAnalogMove = { nx, ny -> sendPspAnalog(nx, ny) }
         )
         return
     }
@@ -429,6 +496,98 @@ fun MobileTvRemoteScreen(
             }
         }
 
+        // Hardware Bluetooth HID Gamepad Banner (makes ALL PSP buttons work natively in PPSSPP!)
+        if (selectedTab == 1) {
+            if (!btGamepadState.isConnected) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CyanAccent.copy(alpha = 0.12f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .border(1.dp, CyanAccent.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Bluetooth,
+                            contentDescription = "Bluetooth Gamepad",
+                            tint = CyanAccent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "PPSSPP Control Mapping: Connect Bluetooth Gamepad",
+                                color = CyanAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Bluetooth HID connect karein — TV par real physical PSP controller ban jayega aur ✕ ○ □ △ L1 R1 L2 R2 SELECT START SKIP & Analog sab kam karenge.",
+                                color = TextSecondary,
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp
+                            )
+                        }
+                        Button(
+                            onClick = { showBtGamepadDialog = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("psp_connect_bt_gamepad_button")
+                        ) {
+                            Text("Connect BT", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(NeonEmerald.copy(alpha = 0.14f))
+                        .border(1.dp, NeonEmerald.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .clickable { showBtGamepadDialog = true }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                        .testTag("psp_bt_connected_strip"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.BluetoothConnected,
+                            contentDescription = "Bluetooth Connected",
+                            tint = NeonEmerald,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "BT Gamepad Connected: ${btGamepadState.connectedDeviceName} • PPSSPP Ready ✓",
+                            color = NeonEmerald,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = "Manage",
+                        color = CyanAccent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+        }
+
         // Tabs: D-Pad | PSP Gamepad | Apps & Text
         TabRow(
             selectedTabIndex = selectedTab,
@@ -449,7 +608,13 @@ fun MobileTvRemoteScreen(
             )
             Tab(
                 selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
+                onClick = {
+                    selectedTab = 1
+                    val dest = ipDraft.trim().ifBlank { effectiveIp }
+                    if (dest.isNotBlank() && dest != "127.0.0.1") {
+                        viewModel.checkTvStatus(dest)
+                    }
+                },
                 text = { Text("PSP Gamepad", fontWeight = FontWeight.SemiBold, maxLines = 1) },
                 icon = { Icon(Icons.Default.Gamepad, contentDescription = null, modifier = Modifier.size(18.dp)) }
             )
@@ -467,6 +632,7 @@ fun MobileTvRemoteScreen(
                 1 -> RemotePspGamepadTab(
                     custom = gamepadCustom,
                     activePresetLabel = pspHudState.activePreset.label,
+                    isBtGamepadConnected = btGamepadState.isConnected,
                     onCyclePreset = { viewModel.selectPspHudPreset(pspHudState.activePreset.next()) },
                     onOpenHudEditor = {
                         startInHudEditMode = true
@@ -477,7 +643,9 @@ fun MobileTvRemoteScreen(
                         isPspFullScreen = true
                     },
                     onAction = { act -> send(act) },
-                    onJoystickDirection = { act -> send(act, haptic = false) }
+                    onGamepadKeyEvent = { act, ev -> sendPspKey(act, ev, haptic = true) },
+                    onJoystickKeyEvent = { act, ev -> sendPspKey(act, ev, haptic = false) },
+                    onAnalogMove = { nx, ny -> sendPspAnalog(nx, ny) }
                 )
                 else -> RemoteAppsAndTextTab(
                     onAction = { act, param, dx, dy, txt ->
@@ -665,12 +833,21 @@ private fun RemoteDpadTab(
 private fun RemotePspGamepadTab(
     custom: GamepadCustomization,
     activePresetLabel: String,
+    isBtGamepadConnected: Boolean = false,
     onCyclePreset: () -> Unit,
     onOpenHudEditor: () -> Unit,
     onEnterFullScreen: () -> Unit,
     onAction: (TvRemoteAction) -> Unit,
-    onJoystickDirection: (TvRemoteAction) -> Unit = onAction
+    onGamepadKeyEvent: (TvRemoteAction, TvRemoteEventType) -> Unit,
+    onJoystickKeyEvent: (TvRemoteAction, TvRemoteEventType) -> Unit = onGamepadKeyEvent,
+    onAnalogMove: (Float, Float) -> Unit = { _, _ -> }
 ) {
+    DisposableEffect(Unit) {
+        onDispose {
+            onAction(TvRemoteAction.GAME_RELEASE_ALL)
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isShortViewport = maxHeight < 340.dp
         val bodyScrollModifier = if (isShortViewport) {
@@ -696,7 +873,8 @@ private fun RemotePspGamepadTab(
             ) {
                 PspShoulderButton(
                     label = "L1",
-                    onClick = { onAction(TvRemoteAction.GAME_L1) },
+                    onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_L1, TvRemoteEventType.DOWN) },
+                    onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_L1, TvRemoteEventType.UP) },
                     modifier = Modifier.weight(1f)
                 )
                 Button(
@@ -732,7 +910,8 @@ private fun RemotePspGamepadTab(
                 }
                 PspShoulderButton(
                     label = "R1",
-                    onClick = { onAction(TvRemoteAction.GAME_R1) },
+                    onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_R1, TvRemoteEventType.DOWN) },
+                    onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_R1, TvRemoteEventType.UP) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -747,7 +926,8 @@ private fun RemotePspGamepadTab(
             ) {
                 PspShoulderButton(
                     label = "L2",
-                    onClick = { onAction(TvRemoteAction.GAME_L2) },
+                    onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_L2, TvRemoteEventType.DOWN) },
+                    onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_L2, TvRemoteEventType.UP) },
                     modifier = Modifier.weight(1f).height(34.dp)
                 )
                 Box(
@@ -769,7 +949,8 @@ private fun RemotePspGamepadTab(
                 }
                 PspShoulderButton(
                     label = "R2",
-                    onClick = { onAction(TvRemoteAction.GAME_R2) },
+                    onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_R2, TvRemoteEventType.DOWN) },
+                    onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_R2, TvRemoteEventType.UP) },
                     modifier = Modifier.weight(1f).height(34.dp)
                 )
             }
@@ -794,58 +975,97 @@ private fun RemotePspGamepadTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                    // Left Wing: D-Pad + Analog Stick
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceEvenly,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        PspDpadControl(
-                            scale = custom.dpadScale,
-                            onDirection = onAction
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        PspAnalogJoystick(
-                            scale = custom.stickScale,
-                            onDirection = onJoystickDirection
-                        )
-                    }
+                        // Left Wing: D-Pad + Analog Stick
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceEvenly,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            PspDpadControl(
+                                scale = custom.dpadScale,
+                                onKeyEvent = onGamepadKeyEvent
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            PspAnalogJoystick(
+                                scale = custom.stickScale,
+                                isBtGamepadConnected = isBtGamepadConnected,
+                                onKeyEvent = onJoystickKeyEvent,
+                                onAnalogMove = onAnalogMove
+                            )
+                        }
 
-                    // Center mini OK/Back pill
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    ) {
+                        // Center mini OK + PPSSPP Skip (Fast-Forward) pills
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        ) {
+                            var okPressed by remember { mutableStateOf(false) }
+                            Box(
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(CircleShape)
+                                    .background(if (okPressed) CyanAccent.copy(alpha = 0.3f) else DarkSurfaceVariant)
+                                    .border(1.dp, CyanAccent.copy(alpha = if (okPressed) 1f else 0.6f), CircleShape)
+                                    .pspHoldGesture(
+                                        enabled = true,
+                                        onPressedChange = { okPressed = it },
+                                        onDown = { onGamepadKeyEvent(TvRemoteAction.DPAD_OK, TvRemoteEventType.DOWN) },
+                                        onUp = { onGamepadKeyEvent(TvRemoteAction.DPAD_OK, TvRemoteEventType.UP) }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("OK", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+
+                            var skipPressed by remember { mutableStateOf(false) }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (skipPressed) AmberPending.copy(alpha = 0.36f) else PspDpadSlate)
+                                    .border(
+                                        width = if (skipPressed) 2.dp else 1.2.dp,
+                                        color = AmberPending.copy(alpha = if (skipPressed) 1f else 0.7f),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .pspHoldGesture(
+                                        enabled = true,
+                                        onPressedChange = { skipPressed = it },
+                                        onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_SKIP, TvRemoteEventType.DOWN) },
+                                        onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_SKIP, TvRemoteEventType.UP) }
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    .testTag("psp_portrait_skip_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "SKIP »»",
+                                    color = if (skipPressed) Color.White else AmberPending,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+
+                        // Right Wing: Triangle / Circle / Cross / Square
                         Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(CircleShape)
-                                .background(DarkSurfaceVariant)
-                                .border(1.dp, CyanAccent.copy(alpha = 0.6f), CircleShape)
-                                .clickable { onAction(TvRemoteAction.DPAD_OK) },
+                            modifier = Modifier.weight(1f),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("OK", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            PspActionCluster(
+                                scale = custom.actionScale,
+                                onKeyEvent = onGamepadKeyEvent
+                            )
                         }
                     }
 
-                    // Right Wing: Triangle / Circle / Cross / Square
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        PspActionCluster(
-                            scale = custom.actionScale,
-                            onAction = onAction
-                        )
-                    }
+                    // Bottom Ribbon: SELECT | HOME | START
+                    PspBottomRibbon(
+                        onGamepadKeyEvent = onGamepadKeyEvent,
+                        onHome = { onAction(TvRemoteAction.HOME) }
+                    )
                 }
-
-                // Bottom Ribbon: SELECT | HOME | START
-                PspBottomRibbon(onAction = onAction)
             }
-        }
         }
     }
 }
@@ -853,16 +1073,23 @@ private fun RemotePspGamepadTab(
 @Composable
 private fun PspShoulderButton(
     label: String,
-    onClick: () -> Unit,
+    onDown: () -> Unit,
+    onUp: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var isPressed by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
             .height(44.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(PspDpadSlate)
-            .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
+            .background(if (isPressed) CyanAccent.copy(alpha = 0.32f) else PspDpadSlate)
+            .border(1.dp, if (isPressed) CyanAccent else DarkBorder, RoundedCornerShape(14.dp))
+            .pspHoldGesture(
+                enabled = true,
+                onPressedChange = { isPressed = it },
+                onDown = onDown,
+                onUp = onUp
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -876,31 +1103,53 @@ private fun PspShoulderButton(
 @Composable
 private fun PspDpadControl(
     scale: Float,
-    onDirection: (TvRemoteAction) -> Unit
+    onKeyEvent: (TvRemoteAction, TvRemoteEventType) -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.scale(scale)
     ) {
-        PspSmallDirBtn("▲") { onDirection(TvRemoteAction.DPAD_UP) }
+        PspSmallDirBtn(
+            label = "▲",
+            onDown = { onKeyEvent(TvRemoteAction.DPAD_UP, TvRemoteEventType.DOWN) },
+            onUp = { onKeyEvent(TvRemoteAction.DPAD_UP, TvRemoteEventType.UP) }
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            PspSmallDirBtn("◀") { onDirection(TvRemoteAction.DPAD_LEFT) }
-            PspSmallDirBtn("▶") { onDirection(TvRemoteAction.DPAD_RIGHT) }
+            PspSmallDirBtn(
+                label = "◀",
+                onDown = { onKeyEvent(TvRemoteAction.DPAD_LEFT, TvRemoteEventType.DOWN) },
+                onUp = { onKeyEvent(TvRemoteAction.DPAD_LEFT, TvRemoteEventType.UP) }
+            )
+            PspSmallDirBtn(
+                label = "▶",
+                onDown = { onKeyEvent(TvRemoteAction.DPAD_RIGHT, TvRemoteEventType.DOWN) },
+                onUp = { onKeyEvent(TvRemoteAction.DPAD_RIGHT, TvRemoteEventType.UP) }
+            )
         }
-        PspSmallDirBtn("▼") { onDirection(TvRemoteAction.DPAD_DOWN) }
+        PspSmallDirBtn(
+            label = "▼",
+            onDown = { onKeyEvent(TvRemoteAction.DPAD_DOWN, TvRemoteEventType.DOWN) },
+            onUp = { onKeyEvent(TvRemoteAction.DPAD_DOWN, TvRemoteEventType.UP) }
+        )
     }
 }
 
 @Composable
-private fun PspSmallDirBtn(label: String, onClick: () -> Unit) {
+private fun PspSmallDirBtn(label: String, onDown: () -> Unit, onUp: () -> Unit) {
+    var isPressed by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .size(38.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(PspDpadSlate)
-            .border(1.dp, PspDpadPressed, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
+            .background(if (isPressed) CyanAccent.copy(alpha = 0.35f) else PspDpadSlate)
+            .border(1.dp, if (isPressed) CyanAccent else PspDpadPressed, RoundedCornerShape(10.dp))
+            .pspHoldGesture(
+                enabled = true,
+                onPressedChange = { isPressed = it },
+                onDown = onDown,
+                onUp = onUp
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(label, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -910,20 +1159,37 @@ private fun PspSmallDirBtn(label: String, onClick: () -> Unit) {
 @Composable
 private fun PspAnalogJoystick(
     scale: Float,
-    onDirection: (TvRemoteAction) -> Unit
+    isBtGamepadConnected: Boolean = false,
+    onKeyEvent: (TvRemoteAction, TvRemoteEventType) -> Unit,
+    onAnalogMove: (Float, Float) -> Unit = { _, _ -> }
 ) {
     var knobOffset by remember { mutableStateOf(Offset.Zero) }
-    var activeDir by remember { mutableStateOf<TvRemoteAction?>(null) }
-    val latestOnDirection by rememberUpdatedState(onDirection)
+    var activeDirs by remember { mutableStateOf<Set<TvRemoteAction>>(emptySet()) }
+    var isStickEngaged by remember { mutableStateOf(false) }
+    val latestOnKeyEvent by rememberUpdatedState(onKeyEvent)
+    val latestOnAnalogMove by rememberUpdatedState(onAnalogMove)
+    val latestIsBtConnected by rememberUpdatedState(isBtGamepadConnected)
 
-    // Continuous auto-repeat while holding joystick Left/Right/Up/Down (just like holding a TV remote button)
-    LaunchedEffect(activeDir) {
-        val dir = activeDir ?: return@LaunchedEffect
-        latestOnDirection(dir)
-        delay(240L)
-        while (true) {
-            latestOnDirection(dir)
-            delay(110L)
+    fun syncDirections(nextDirs: Set<TvRemoteAction>) {
+        val prev = activeDirs
+        if (prev == nextDirs) return
+        for (dir in prev - nextDirs) {
+            latestOnKeyEvent(dir, TvRemoteEventType.UP)
+        }
+        for (dir in nextDirs - prev) {
+            latestOnKeyEvent(dir, TvRemoteEventType.DOWN)
+        }
+        activeDirs = nextDirs
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            for (dir in activeDirs) {
+                latestOnKeyEvent(dir, TvRemoteEventType.UP)
+            }
+            if (latestIsBtConnected) {
+                latestOnAnalogMove(0f, 0f)
+            }
         }
     }
 
@@ -934,14 +1200,14 @@ private fun PspAnalogJoystick(
             .clip(CircleShape)
             .background(DarkBackground)
             .border(
-                width = if (activeDir != null) 2.dp else 1.5.dp,
-                color = if (activeDir != null) CyanAccent.copy(alpha = 0.85f) else DarkBorder,
+                width = if (isStickEngaged || activeDirs.isNotEmpty()) 2.dp else 1.5.dp,
+                color = if (isStickEngaged || activeDirs.isNotEmpty()) CyanAccent.copy(alpha = 0.85f) else DarkBorder,
                 shape = CircleShape
             )
             .pointerInput(Unit) {
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val maxRadius = 26.dp.toPx().coerceAtLeast(1f)
-                val deadZone = maxRadius * 0.38f
+                val deadZone = maxRadius * 0.34f
 
                 fun updateFromPosition(pos: Offset) {
                     val delta = pos - center
@@ -952,12 +1218,25 @@ private fun PspAnalogJoystick(
                         delta
                     }
                     knobOffset = clamped
-                    activeDir = when {
-                        abs(clamped.x) >= abs(clamped.y) && clamped.x > deadZone -> TvRemoteAction.DPAD_RIGHT
-                        abs(clamped.x) >= abs(clamped.y) && clamped.x < -deadZone -> TvRemoteAction.DPAD_LEFT
-                        clamped.y > deadZone -> TvRemoteAction.DPAD_DOWN
-                        clamped.y < -deadZone -> TvRemoteAction.DPAD_UP
-                        else -> null
+                    val normX = (clamped.x / maxRadius).coerceIn(-1f, 1f)
+                    val normY = (clamped.y / maxRadius).coerceIn(-1f, 1f)
+                    val radialMag = hypot(normX, normY)
+                    isStickEngaged = radialMag > 0.12f
+
+                    if (latestIsBtConnected) {
+                        if (radialMag > 0.12f) {
+                            latestOnAnalogMove(normX, normY)
+                        } else {
+                            latestOnAnalogMove(0f, 0f)
+                        }
+                    } else {
+                        val next = buildSet {
+                            if (clamped.x > deadZone) add(TvRemoteAction.ANALOG_RIGHT)
+                            else if (clamped.x < -deadZone) add(TvRemoteAction.ANALOG_LEFT)
+                            if (clamped.y > deadZone) add(TvRemoteAction.ANALOG_DOWN)
+                            else if (clamped.y < -deadZone) add(TvRemoteAction.ANALOG_UP)
+                        }
+                        syncDirections(next)
                     }
                 }
 
@@ -965,16 +1244,23 @@ private fun PspAnalogJoystick(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     updateFromPosition(down.position)
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                        if (change == null || !change.pressed) {
-                            knobOffset = Offset.Zero
-                            activeDir = null
-                            break
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed) {
+                                break
+                            }
+                            change.consume()
+                            updateFromPosition(change.position)
                         }
-                        change.consume()
-                        updateFromPosition(change.position)
+                    } finally {
+                        knobOffset = Offset.Zero
+                        isStickEngaged = false
+                        syncDirections(emptySet())
+                        if (latestIsBtConnected) {
+                            latestOnAnalogMove(0f, 0f)
+                        }
                     }
                 }
             },
@@ -985,7 +1271,7 @@ private fun PspAnalogJoystick(
                 .offset { IntOffset(knobOffset.x.roundToInt(), knobOffset.y.roundToInt()) }
                 .size(42.dp)
                 .clip(CircleShape)
-                .background(if (activeDir != null) CyanAccent.copy(alpha = 0.35f) else PspDpadPressed)
+                .background(if (isStickEngaged || activeDirs.isNotEmpty()) CyanAccent.copy(alpha = 0.35f) else PspDpadPressed)
                 .border(1.5.dp, CyanAccent, CircleShape)
         )
     }
@@ -994,36 +1280,62 @@ private fun PspAnalogJoystick(
 @Composable
 private fun PspActionCluster(
     scale: Float,
-    onAction: (TvRemoteAction) -> Unit
+    onKeyEvent: (TvRemoteAction, TvRemoteEventType) -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.scale(scale)
     ) {
-        PspActionButton("△", PspTriangleGreen) { onAction(TvRemoteAction.GAME_TRIANGLE) }
+        PspActionButton(
+            symbol = "△",
+            color = PspTriangleGreen,
+            onDown = { onKeyEvent(TvRemoteAction.GAME_TRIANGLE, TvRemoteEventType.DOWN) },
+            onUp = { onKeyEvent(TvRemoteAction.GAME_TRIANGLE, TvRemoteEventType.UP) }
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-            PspActionButton("□", PspSquarePink) { onAction(TvRemoteAction.GAME_SQUARE) }
-            PspActionButton("○", PspCircleRed) { onAction(TvRemoteAction.GAME_CIRCLE) }
+            PspActionButton(
+                symbol = "□",
+                color = PspSquarePink,
+                onDown = { onKeyEvent(TvRemoteAction.GAME_SQUARE, TvRemoteEventType.DOWN) },
+                onUp = { onKeyEvent(TvRemoteAction.GAME_SQUARE, TvRemoteEventType.UP) }
+            )
+            PspActionButton(
+                symbol = "○",
+                color = PspCircleRed,
+                onDown = { onKeyEvent(TvRemoteAction.GAME_CIRCLE, TvRemoteEventType.DOWN) },
+                onUp = { onKeyEvent(TvRemoteAction.GAME_CIRCLE, TvRemoteEventType.UP) }
+            )
         }
-        PspActionButton("✕", PspCrossBlue) { onAction(TvRemoteAction.GAME_CROSS) }
+        PspActionButton(
+            symbol = "✕",
+            color = PspCrossBlue,
+            onDown = { onKeyEvent(TvRemoteAction.GAME_CROSS, TvRemoteEventType.DOWN) },
+            onUp = { onKeyEvent(TvRemoteAction.GAME_CROSS, TvRemoteEventType.UP) }
+        )
     }
 }
 
 @Composable
-private fun PspActionButton(symbol: String, color: Color, onClick: () -> Unit) {
+private fun PspActionButton(symbol: String, color: Color, onDown: () -> Unit, onUp: () -> Unit) {
+    var isPressed by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .size(44.dp)
             .clip(CircleShape)
-            .background(DarkBackground)
-            .border(2.dp, color, CircleShape)
-            .clickable(onClick = onClick),
+            .background(if (isPressed) color.copy(alpha = 0.34f) else DarkBackground)
+            .border(if (isPressed) 3.dp else 2.dp, color, CircleShape)
+            .pspHoldGesture(
+                enabled = true,
+                onPressedChange = { isPressed = it },
+                onDown = onDown,
+                onUp = onUp
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = symbol,
-            color = color,
+            color = if (isPressed) Color.White else color,
             fontSize = 18.sp,
             fontWeight = FontWeight.ExtraBold
         )
@@ -1031,29 +1343,56 @@ private fun PspActionButton(symbol: String, color: Color, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PspBottomRibbon(onAction: (TvRemoteAction) -> Unit) {
+private fun PspBottomRibbon(
+    onGamepadKeyEvent: (TvRemoteAction, TvRemoteEventType) -> Unit,
+    onHome: () -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly
     ) {
-        PspBottomButton("SELECT") { onAction(TvRemoteAction.GAME_SELECT) }
-        PspBottomButton("HOME") { onAction(TvRemoteAction.HOME) }
-        PspBottomButton("START") { onAction(TvRemoteAction.GAME_START) }
+        PspBottomButton(
+            label = "SELECT",
+            onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_SELECT, TvRemoteEventType.DOWN) },
+            onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_SELECT, TvRemoteEventType.UP) }
+        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(PspDpadSlate)
+                .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
+                .clickable(onClick = onHome)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("HOME", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+        PspBottomButton(
+            label = "START",
+            onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_START, TvRemoteEventType.DOWN) },
+            onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_START, TvRemoteEventType.UP) }
+        )
     }
 }
 
 @Composable
-private fun PspBottomButton(label: String, onClick: () -> Unit) {
+private fun PspBottomButton(label: String, onDown: () -> Unit, onUp: () -> Unit) {
+    var isPressed by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(PspDpadSlate)
-            .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .background(if (isPressed) CyanAccent.copy(alpha = 0.28f) else PspDpadSlate)
+            .border(1.dp, if (isPressed) CyanAccent else DarkBorder, RoundedCornerShape(12.dp))
+            .pspHoldGesture(
+                enabled = true,
+                onPressedChange = { isPressed = it },
+                onDown = onDown,
+                onUp = onUp
+            )
             .padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = if (isPressed) TextPrimary else TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
     }
 }
 

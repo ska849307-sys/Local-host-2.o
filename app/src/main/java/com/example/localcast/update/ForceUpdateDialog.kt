@@ -77,8 +77,10 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VibrantOrange
 
 /**
- * Full-screen blocking gate rendered instead of the main application whenever a Force Update
- * is active, preventing any access or Back navigation until the required version is installed.
+ * Full-screen blocking gate rendered directly in the root activity surface instead of the main
+ * application whenever a Force Update is active. Rendering directly inside this full-screen root
+ * Box (rather than a nested Dialog window) avoids OEM/Edge-to-Edge dialog-window suppression on
+ * real Android phones while remaining 100% non-dismissible with Back completely disabled.
  */
 @Composable
 fun ForceUpdateBlockingScreen(
@@ -88,7 +90,7 @@ fun ForceUpdateBlockingScreen(
     onUpdateNow: (String) -> Unit,
     onRecheck: () -> Unit
 ) {
-    // Intercept hardware/gesture Back press on the root screen as well.
+    // Intercept hardware/gesture Back press on the root screen so the gate cannot be bypassed.
     BackHandler(enabled = true) {
         // Intentionally disabled during Force Update.
     }
@@ -105,7 +107,7 @@ fun ForceUpdateBlockingScreen(
             .testTag("force_update_blocking_screen"),
         contentAlignment = Alignment.Center
     ) {
-        ForceUpdateDialog(
+        ForceUpdateCardContent(
             isForceUpdate = true,
             config = state.config,
             installedVersion = state.installedVersion,
@@ -120,8 +122,8 @@ fun ForceUpdateBlockingScreen(
 }
 
 /**
- * Premium Material 3 Jetpack Compose update dialog supporting both mandatory Force Updates
- * (non-dismissible, no Later button, Back disabled) and Optional Updates (Update Now + Later).
+ * Premium Material 3 Jetpack Compose update dialog supporting optional updates (Update Now + Later)
+ * and reusable modal presentation when needed.
  */
 @Composable
 fun ForceUpdateDialog(
@@ -135,8 +137,6 @@ fun ForceUpdateDialog(
     onLater: (() -> Unit)?,
     onRecheck: (() -> Unit)? = null
 ) {
-    val updateButtonFocusRequester = remember { FocusRequester() }
-
     Dialog(
         onDismissRequest = {
             if (!isForceUpdate) {
@@ -155,20 +155,48 @@ fun ForceUpdateDialog(
             }
         }
 
-        LaunchedEffect(isForceUpdate, config.latestVersionCode, installedVersion.versionCode) {
-            Log.i(
-                "LocalCastForceUpdate",
-                "ForceUpdateDialog VISIBLE | isForceUpdate=$isForceUpdate | " +
-                    "installed=${installedVersion.versionName}(${installedVersion.versionCode}) | " +
-                    "latest=${config.latestVersionName}(${config.latestVersionCode}) | " +
-                    "minSupported=${config.minimumSupportedVersionCode}"
-            )
-            try {
-                updateButtonFocusRequester.requestFocus()
-            } catch (_: Exception) {
-                // Safe no-op on touch-only devices where initial focus isn't needed.
-            }
+        ForceUpdateCardContent(
+            isForceUpdate = isForceUpdate,
+            config = config,
+            installedVersion = installedVersion,
+            isOfflineEnforcement = isOfflineEnforcement,
+            isChecking = isChecking,
+            urlErrorMessage = urlErrorMessage,
+            onUpdateNow = onUpdateNow,
+            onLater = onLater,
+            onRecheck = onRecheck
+        )
+    }
+}
+
+@Composable
+private fun ForceUpdateCardContent(
+    isForceUpdate: Boolean,
+    config: AppUpdateConfig,
+    installedVersion: InstalledAppVersion,
+    isOfflineEnforcement: Boolean,
+    isChecking: Boolean,
+    urlErrorMessage: String?,
+    onUpdateNow: () -> Unit,
+    onLater: (() -> Unit)?,
+    onRecheck: (() -> Unit)? = null
+) {
+    val updateButtonFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(isForceUpdate, config.latestVersionCode, installedVersion.versionCode) {
+        Log.i(
+            "LocalCastForceUpdate",
+            "ForceUpdate UI VISIBLE | isForceUpdate=$isForceUpdate | " +
+                "installed=${installedVersion.versionName}(${installedVersion.versionCode}) | " +
+                "latest=${config.latestVersionName}(${config.latestVersionCode}) | " +
+                "minSupported=${config.minimumSupportedVersionCode}"
+        )
+        try {
+            updateButtonFocusRequester.requestFocus()
+        } catch (_: Exception) {
+            // Safe no-op on touch-only devices where initial focus isn't needed.
         }
+    }
 
         val accentGradient = if (isForceUpdate) {
             Brush.horizontalGradient(listOf(CoralWarning, VibrantOrange, ElectricBlue))
@@ -531,5 +559,4 @@ fun ForceUpdateDialog(
                 }
             }
         }
-    }
 }

@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 class TvRemoteClient {
 
     private val client = OkHttpClient.Builder()
+        .connectionPool(okhttp3.ConnectionPool(4, 30, TimeUnit.SECONDS))
         .connectTimeout(1500, TimeUnit.MILLISECONDS)
         .readTimeout(1500, TimeUnit.MILLISECONDS)
         .writeTimeout(1500, TimeUnit.MILLISECONDS)
@@ -43,7 +44,7 @@ class TvRemoteClient {
                 }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Command ${command.action} to $cleanIp failed: ${e.message}")
+            Log.w(TAG, "Command ${command.action} (${command.eventType}) to $cleanIp failed: ${e.message}")
             Result.failure(e)
         }
     }
@@ -86,6 +87,8 @@ class TvRemoteClient {
                         isBackgroundActive = true,
                         isAccessibilityEnabled = json.optBoolean("isAccessibilityEnabled", false),
                         isBatteryOptimizationIgnored = json.optBoolean("isBatteryOptimizationIgnored", false),
+                        isGamepadImeEnabled = json.optBoolean("isGamepadImeEnabled", false),
+                        isGamepadImeSelected = json.optBoolean("isGamepadImeSelected", false),
                         activeAppOrScreen = json.optString("activeApp", "Android TV"),
                         volumeLevel = json.optInt("volumePercent", 50)
                     )

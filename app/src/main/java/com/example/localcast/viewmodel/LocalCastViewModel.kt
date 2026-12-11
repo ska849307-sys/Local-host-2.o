@@ -32,12 +32,14 @@ import com.example.localcast.network.LocalCastClient
 import com.example.localcast.network.LocalCastHostForegroundService
 import com.example.localcast.network.LocalNanoHttpServer
 import com.example.localcast.network.LocalNetworkManager
+import com.example.localcast.remote.LocalCastGamepadImeService
 import com.example.localcast.remote.LocalCastTvAccessibilityService
 import com.example.localcast.remote.LocalCastTvBackgroundService
 import com.example.localcast.remote.TvBackgroundPermissionManager
 import com.example.localcast.remote.TvRemoteAction
 import com.example.localcast.remote.TvRemoteClient
 import com.example.localcast.remote.TvRemoteCommand
+import com.example.localcast.remote.TvRemoteEventType
 import com.example.localcast.remote.TvRemoteServer
 import com.example.localcast.remote.TvStatusInfo
 import com.example.localcast.storage.DownloadStorageOption
@@ -58,6 +60,7 @@ import com.example.localcast.transfer.TvIncomingTransferProgress
 import com.example.localcast.transfer.TvReceivedFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -402,6 +405,29 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _isTvBackgroundServiceRunning = MutableStateFlow(false)
     val isTvBackgroundServiceRunning: StateFlow<Boolean> = _isTvBackgroundServiceRunning.asStateFlow()
+
+    private val _isTvGamepadImeEnabled = MutableStateFlow(false)
+    val isTvGamepadImeEnabled: StateFlow<Boolean> = _isTvGamepadImeEnabled.asStateFlow()
+
+    private val _isTvGamepadImeSelected = MutableStateFlow(false)
+    val isTvGamepadImeSelected: StateFlow<Boolean> = _isTvGamepadImeSelected.asStateFlow()
+
+    // Strict FIFO queue guarantees DOWN always reaches Android TV before UP (no stuck PPSSPP keys)
+    private val remoteCommandQueue = Channel<Pair<String, TvRemoteCommand>>(Channel.UNLIMITED)
+    private val remoteCommandConsumer: Job = viewModelScope.launch(Dispatchers.IO) {
+        for ((cleanIp, cmd) in remoteCommandQueue) {
+            val start = System.currentTimeMillis()
+            if (cleanIp == "127.0.0.1" || cleanIp == _serverInfo.value.ipAddress) {
+                onTvRemoteCommand(cmd)
+                _remoteLatency.value = 1L
+            } else {
+                val res = tvRemoteClient.sendCommand(cleanIp, 8088, cmd)
+                if (res.isSuccess) {
+                    _remoteLatency.value = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                }
+            }
+        }
+    }
 
     private val _gamepadCustomization = MutableStateFlow(
         GamepadCustomization(
@@ -1580,6 +1606,7 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     fun sendRemoteCommand(
         tvIp: String,
         action: TvRemoteAction,
+        eventType: TvRemoteEventType = TvRemoteEventType.TAP,
         param: String = "",
         dx: Float = 0f,
         dy: Float = 0f,
@@ -1587,20 +1614,18 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         y: Float = 0f,
         text: String = ""
     ) {
-        val cmd = TvRemoteCommand(action = action, param = param, dx = dx, dy = dy, x = x, y = y, text = text)
+        val cmd = TvRemoteCommand(
+            action = action,
+            eventType = eventType,
+            param = param,
+            dx = dx,
+            dy = dy,
+            x = x,
+            y = y,
+            text = text
+        )
         val cleanIp = tvIp.trim().ifBlank { _targetTvIp.value.ifBlank { "127.0.0.1" } }
-        viewModelScope.launch {
-            val start = System.currentTimeMillis()
-            if (cleanIp == "127.0.0.1" || cleanIp == _serverInfo.value.ipAddress) {
-                onTvRemoteCommand(cmd)
-                _remoteLatency.value = 1L
-            } else {
-                val res = tvRemoteClient.sendCommand(cleanIp, 8088, cmd)
-                if (res.isSuccess) {
-                    _remoteLatency.value = (System.currentTimeMillis() - start).coerceAtLeast(1L)
-                }
-            }
-        }
+        remoteCommandQueue.trySend(cleanIp to cmd)
     }
 
     fun pingConnectedTv(ipOverride: String = "") {
@@ -1650,10 +1675,21 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
             LocalCastTvAccessibilityService.isRunning || TvBackgroundPermissionManager.isAccessibilityServiceEnabled(context)
         _isTvBatteryOptIgnored.value = TvBackgroundPermissionManager.isBatteryOptimizationIgnored(context)
         _isTvBackgroundServiceRunning.value = LocalCastTvBackgroundService.instance != null
+        _isTvGamepadImeEnabled.value = TvBackgroundPermissionManager.isGamepadImeEnabled(context)
+        _isTvGamepadImeSelected.value =
+            LocalCastGamepadImeService.isRunning || TvBackgroundPermissionManager.isGamepadImeSelected(context)
     }
 
     fun openTvAccessibilitySettings(context: Context) {
         TvBackgroundPermissionManager.openAccessibilitySettings(context)
+    }
+
+    fun openTvInputMethodSettings(context: Context) {
+        TvBackgroundPermissionManager.openInputMethodSettings(context)
+    }
+
+    fun showTvInputMethodPicker(context: Context) {
+        TvBackgroundPermissionManager.showInputMethodPicker(context)
     }
 
     fun requestTvBatteryOptimization(context: Context) {

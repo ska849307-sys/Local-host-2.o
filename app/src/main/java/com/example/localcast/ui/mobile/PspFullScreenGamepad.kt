@@ -72,6 +72,7 @@ import com.example.localcast.model.PspHudDefaults
 import com.example.localcast.model.PspHudPreset
 import com.example.localcast.model.PspHudState
 import com.example.localcast.remote.TvRemoteAction
+import com.example.localcast.remote.TvRemoteEventType
 import com.example.ui.theme.AmberPending
 import com.example.ui.theme.CoralWarning
 import com.example.ui.theme.CyanAccent
@@ -115,6 +116,7 @@ private fun baseMetricsFor(id: PspHudButtonId): ButtonBaseMetrics = when (id) {
     PspHudButtonId.R2 -> ButtonBaseMetrics(82.dp, 38.dp)
     PspHudButtonId.SELECT,
     PspHudButtonId.START -> ButtonBaseMetrics(78.dp, 34.dp)
+    PspHudButtonId.SKIP -> ButtonBaseMetrics(86.dp, 38.dp)
 }
 
 /**
@@ -129,11 +131,21 @@ fun FullScreenHorizontalPspGamepad(
     initialEditMode: Boolean = false,
     statusSubtitle: String,
     isConnected: Boolean,
+    isBtGamepadConnected: Boolean = false,
+    btDeviceName: String = "",
+    onOpenBtGamepadDialog: () -> Unit = {},
+    isGamepadImeSelected: Boolean = false,
+    isGamepadImeEnabled: Boolean = false,
+    onSetupGamepadImeOnTv: () -> Unit = {},
     onSelectPreset: (PspHudPreset) -> Unit,
     onSaveHudState: (PspHudState) -> Unit,
     onExitFullScreen: () -> Unit,
     onAction: (TvRemoteAction) -> Unit,
-    onJoystickDirection: (TvRemoteAction) -> Unit = onAction
+    onGamepadKeyEvent: (TvRemoteAction, TvRemoteEventType) -> Unit = { act, ev ->
+        if (ev != TvRemoteEventType.UP) onAction(act)
+    },
+    onJoystickKeyEvent: (TvRemoteAction, TvRemoteEventType) -> Unit = onGamepadKeyEvent,
+    onAnalogMove: (Float, Float) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findHostActivity() }
@@ -153,6 +165,19 @@ fun FullScreenHorizontalPspGamepad(
         if (hudToastMessage != null) {
             delay(1800L)
             hudToastMessage = null
+        }
+    }
+
+    // Ensure no keys remain stuck on TV when entering Edit Mode or closing full-screen gamepad
+    LaunchedEffect(isEditMode) {
+        if (isEditMode) {
+            onAction(TvRemoteAction.GAME_RELEASE_ALL)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onAction(TvRemoteAction.GAME_RELEASE_ALL)
         }
     }
 
@@ -335,8 +360,10 @@ fun FullScreenHorizontalPspGamepad(
                         width = finalW,
                         height = finalH,
                         isPlayInteractive = !isEditMode,
-                        onAction = onAction,
-                        onJoystickDirection = onJoystickDirection
+                        isBtGamepadConnected = isBtGamepadConnected,
+                        onGamepadKeyEvent = onGamepadKeyEvent,
+                        onJoystickKeyEvent = onJoystickKeyEvent,
+                        onAnalogMove = onAnalogMove
                     )
                 }
 
@@ -445,15 +472,41 @@ fun FullScreenHorizontalPspGamepad(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(if (isConnected) NeonEmerald else CyanAccent)
+                        .background(if (isBtGamepadConnected || isConnected) NeonEmerald else CyanAccent)
                 )
                 Text(
-                    text = statusSubtitle,
+                    text = if (isBtGamepadConnected && btDeviceName.isNotBlank()) btDeviceName else statusSubtitle,
                     color = TextSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )
+
+                // Hardware Bluetooth HID Gamepad status / 1-tap connect pill (works directly in PPSSPP!)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isBtGamepadConnected) NeonEmerald.copy(alpha = 0.18f)
+                            else AmberPending.copy(alpha = 0.22f)
+                        )
+                        .border(
+                            1.dp,
+                            if (isBtGamepadConnected) NeonEmerald.copy(alpha = 0.75f)
+                            else AmberPending.copy(alpha = 0.85f),
+                            RoundedCornerShape(8.dp)
+                        )
+                        .clickable { onOpenBtGamepadDialog() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .testTag("psp_fs_bt_gamepad_pill")
+                ) {
+                    Text(
+                        text = if (isBtGamepadConnected) "BT Gamepad ✓" else "Connect BT",
+                        color = if (isBtGamepadConnected) NeonEmerald else AmberPending,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
 
                 // Quick Preset Switcher Pill (HUD 1 / HUD 2 / HUD 3)
                 Box(
@@ -564,8 +617,10 @@ private fun PspHudControlContent(
     width: Dp,
     height: Dp,
     isPlayInteractive: Boolean,
-    onAction: (TvRemoteAction) -> Unit,
-    onJoystickDirection: (TvRemoteAction) -> Unit
+    isBtGamepadConnected: Boolean,
+    onGamepadKeyEvent: (TvRemoteAction, TvRemoteEventType) -> Unit,
+    onJoystickKeyEvent: (TvRemoteAction, TvRemoteEventType) -> Unit,
+    onAnalogMove: (Float, Float) -> Unit
 ) {
     val scaleRatio = (width / baseMetricsFor(id).widthDp).coerceIn(0.35f, 1.85f)
 
@@ -574,27 +629,57 @@ private fun PspHudControlContent(
             val cellSize = (width * 0.34f).coerceAtLeast(12.dp)
             val fontSp = (14f * scaleRatio).coerceIn(8f, 24f).sp
             Box(modifier = Modifier.fillMaxSize()) {
-                HudDirArm("▲", cellSize, fontSp, isPlayInteractive, Modifier.align(Alignment.TopCenter)) {
-                    onAction(TvRemoteAction.DPAD_UP)
-                }
-                HudDirArm("▼", cellSize, fontSp, isPlayInteractive, Modifier.align(Alignment.BottomCenter)) {
-                    onAction(TvRemoteAction.DPAD_DOWN)
-                }
-                HudDirArm("◀", cellSize, fontSp, isPlayInteractive, Modifier.align(Alignment.CenterStart)) {
-                    onAction(TvRemoteAction.DPAD_LEFT)
-                }
-                HudDirArm("▶", cellSize, fontSp, isPlayInteractive, Modifier.align(Alignment.CenterEnd)) {
-                    onAction(TvRemoteAction.DPAD_RIGHT)
-                }
+                HudDirArm(
+                    symbol = "▲",
+                    size = cellSize,
+                    fontSp = fontSp,
+                    isPlayInteractive = isPlayInteractive,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    onDown = { onGamepadKeyEvent(TvRemoteAction.DPAD_UP, TvRemoteEventType.DOWN) },
+                    onUp = { onGamepadKeyEvent(TvRemoteAction.DPAD_UP, TvRemoteEventType.UP) }
+                )
+                HudDirArm(
+                    symbol = "▼",
+                    size = cellSize,
+                    fontSp = fontSp,
+                    isPlayInteractive = isPlayInteractive,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    onDown = { onGamepadKeyEvent(TvRemoteAction.DPAD_DOWN, TvRemoteEventType.DOWN) },
+                    onUp = { onGamepadKeyEvent(TvRemoteAction.DPAD_DOWN, TvRemoteEventType.UP) }
+                )
+                HudDirArm(
+                    symbol = "◀",
+                    size = cellSize,
+                    fontSp = fontSp,
+                    isPlayInteractive = isPlayInteractive,
+                    modifier = Modifier.align(Alignment.CenterStart),
+                    onDown = { onGamepadKeyEvent(TvRemoteAction.DPAD_LEFT, TvRemoteEventType.DOWN) },
+                    onUp = { onGamepadKeyEvent(TvRemoteAction.DPAD_LEFT, TvRemoteEventType.UP) }
+                )
+                HudDirArm(
+                    symbol = "▶",
+                    size = cellSize,
+                    fontSp = fontSp,
+                    isPlayInteractive = isPlayInteractive,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    onDown = { onGamepadKeyEvent(TvRemoteAction.DPAD_RIGHT, TvRemoteEventType.DOWN) },
+                    onUp = { onGamepadKeyEvent(TvRemoteAction.DPAD_RIGHT, TvRemoteEventType.UP) }
+                )
                 // Center pivot
+                var centerPressed by remember { mutableStateOf(false) }
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .size(cellSize * 0.72f)
                         .clip(CircleShape)
-                        .background(DarkSurfaceVariant)
-                        .border(1.dp, CyanAccent.copy(alpha = 0.45f), CircleShape)
-                        .then(if (isPlayInteractive) Modifier.clickable { onAction(TvRemoteAction.DPAD_OK) } else Modifier)
+                        .background(if (centerPressed) CyanAccent.copy(alpha = 0.35f) else DarkSurfaceVariant)
+                        .border(1.dp, CyanAccent.copy(alpha = if (centerPressed) 0.9f else 0.45f), CircleShape)
+                        .pspHoldGesture(
+                            enabled = isPlayInteractive,
+                            onPressedChange = { centerPressed = it },
+                            onDown = { onGamepadKeyEvent(TvRemoteAction.DPAD_OK, TvRemoteEventType.DOWN) },
+                            onUp = { onGamepadKeyEvent(TvRemoteAction.DPAD_OK, TvRemoteEventType.UP) }
+                        )
                 )
             }
         }
@@ -603,7 +688,9 @@ private fun PspHudControlContent(
             HudAnalogStickControl(
                 outerSize = minOf(width, height),
                 isPlayInteractive = isPlayInteractive,
-                onDirection = onJoystickDirection
+                isBtGamepadConnected = isBtGamepadConnected,
+                onJoystickKeyEvent = onJoystickKeyEvent,
+                onAnalogMove = onAnalogMove
             )
         }
 
@@ -612,7 +699,8 @@ private fun PspHudControlContent(
             color = PspCrossBlue,
             fontSp = (20f * scaleRatio).coerceIn(9f, 36f).sp,
             isPlayInteractive = isPlayInteractive,
-            onClick = { onAction(TvRemoteAction.GAME_CROSS) }
+            onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_CROSS, TvRemoteEventType.DOWN) },
+            onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_CROSS, TvRemoteEventType.UP) }
         )
 
         PspHudButtonId.CIRCLE -> HudFaceButtonControl(
@@ -620,7 +708,8 @@ private fun PspHudControlContent(
             color = PspCircleRed,
             fontSp = (20f * scaleRatio).coerceIn(9f, 36f).sp,
             isPlayInteractive = isPlayInteractive,
-            onClick = { onAction(TvRemoteAction.GAME_CIRCLE) }
+            onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_CIRCLE, TvRemoteEventType.DOWN) },
+            onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_CIRCLE, TvRemoteEventType.UP) }
         )
 
         PspHudButtonId.SQUARE -> HudFaceButtonControl(
@@ -628,7 +717,8 @@ private fun PspHudControlContent(
             color = PspSquarePink,
             fontSp = (20f * scaleRatio).coerceIn(9f, 36f).sp,
             isPlayInteractive = isPlayInteractive,
-            onClick = { onAction(TvRemoteAction.GAME_SQUARE) }
+            onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_SQUARE, TvRemoteEventType.DOWN) },
+            onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_SQUARE, TvRemoteEventType.UP) }
         )
 
         PspHudButtonId.TRIANGLE -> HudFaceButtonControl(
@@ -636,7 +726,8 @@ private fun PspHudControlContent(
             color = PspTriangleGreen,
             fontSp = (20f * scaleRatio).coerceIn(9f, 36f).sp,
             isPlayInteractive = isPlayInteractive,
-            onClick = { onAction(TvRemoteAction.GAME_TRIANGLE) }
+            onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_TRIANGLE, TvRemoteEventType.DOWN) },
+            onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_TRIANGLE, TvRemoteEventType.UP) }
         )
 
         PspHudButtonId.L1 -> HudShoulderControl(
@@ -644,7 +735,8 @@ private fun PspHudControlContent(
             accent = CyanAccent,
             fontSp = (14f * scaleRatio).coerceIn(8f, 24f).sp,
             isPlayInteractive = isPlayInteractive,
-            onClick = { onAction(TvRemoteAction.GAME_L1) }
+            onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_L1, TvRemoteEventType.DOWN) },
+            onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_L1, TvRemoteEventType.UP) }
         )
 
         PspHudButtonId.R1 -> HudShoulderControl(
@@ -652,7 +744,8 @@ private fun PspHudControlContent(
             accent = CyanAccent,
             fontSp = (14f * scaleRatio).coerceIn(8f, 24f).sp,
             isPlayInteractive = isPlayInteractive,
-            onClick = { onAction(TvRemoteAction.GAME_R1) }
+            onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_R1, TvRemoteEventType.DOWN) },
+            onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_R1, TvRemoteEventType.UP) }
         )
 
         PspHudButtonId.L2 -> HudShoulderControl(
@@ -660,7 +753,8 @@ private fun PspHudControlContent(
             accent = AmberPending,
             fontSp = (13f * scaleRatio).coerceIn(8f, 22f).sp,
             isPlayInteractive = isPlayInteractive,
-            onClick = { onAction(TvRemoteAction.GAME_L2) }
+            onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_L2, TvRemoteEventType.DOWN) },
+            onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_L2, TvRemoteEventType.UP) }
         )
 
         PspHudButtonId.R2 -> HudShoulderControl(
@@ -668,22 +762,84 @@ private fun PspHudControlContent(
             accent = AmberPending,
             fontSp = (13f * scaleRatio).coerceIn(8f, 22f).sp,
             isPlayInteractive = isPlayInteractive,
-            onClick = { onAction(TvRemoteAction.GAME_R2) }
+            onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_R2, TvRemoteEventType.DOWN) },
+            onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_R2, TvRemoteEventType.UP) }
         )
 
         PspHudButtonId.SELECT -> HudPillControl(
             label = "SELECT",
             fontSp = (11f * scaleRatio).coerceIn(7f, 18f).sp,
             isPlayInteractive = isPlayInteractive,
-            onClick = { onAction(TvRemoteAction.GAME_SELECT) }
+            onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_SELECT, TvRemoteEventType.DOWN) },
+            onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_SELECT, TvRemoteEventType.UP) }
         )
 
         PspHudButtonId.START -> HudPillControl(
             label = "START",
             fontSp = (11f * scaleRatio).coerceIn(7f, 18f).sp,
             isPlayInteractive = isPlayInteractive,
-            onClick = { onAction(TvRemoteAction.GAME_START) }
+            onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_START, TvRemoteEventType.DOWN) },
+            onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_START, TvRemoteEventType.UP) }
         )
+
+        PspHudButtonId.SKIP -> HudShoulderControl(
+            label = "SKIP »»",
+            accent = AmberPending,
+            fontSp = (12f * scaleRatio).coerceIn(7f, 20f).sp,
+            isPlayInteractive = isPlayInteractive,
+            onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_SKIP, TvRemoteEventType.DOWN) },
+            onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_SKIP, TvRemoteEventType.UP) }
+        )
+    }
+}
+
+@Composable
+internal fun Modifier.pspHoldGesture(
+    enabled: Boolean,
+    onPressedChange: (Boolean) -> Unit,
+    onDown: () -> Unit,
+    onUp: () -> Unit
+): Modifier {
+    val latestOnDown by rememberUpdatedState(onDown)
+    val latestOnUp by rememberUpdatedState(onUp)
+    val latestOnPressed by rememberUpdatedState(onPressedChange)
+    var currentlyHeld by remember { mutableStateOf(false) }
+
+    DisposableEffect(enabled) {
+        onDispose {
+            if (currentlyHeld) {
+                currentlyHeld = false
+                latestOnPressed(false)
+                latestOnUp()
+            }
+        }
+    }
+
+    if (!enabled) return this
+    return this.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            down.consume()
+            currentlyHeld = true
+            latestOnPressed(true)
+            latestOnDown()
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                    if (change == null || !change.pressed) {
+                        break
+                    }
+                    change.consume()
+                }
+            } finally {
+                if (currentlyHeld) {
+                    currentlyHeld = false
+                    latestOnPressed(false)
+                    latestOnUp()
+                }
+            }
+        }
     }
 }
 
@@ -694,15 +850,22 @@ private fun HudDirArm(
     fontSp: androidx.compose.ui.unit.TextUnit,
     isPlayInteractive: Boolean,
     modifier: Modifier,
-    onClick: () -> Unit
+    onDown: () -> Unit,
+    onUp: () -> Unit
 ) {
+    var isPressed by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(10.dp))
-            .background(PspDpadSlate)
-            .border(1.dp, PspDpadPressed, RoundedCornerShape(10.dp))
-            .then(if (isPlayInteractive) Modifier.clickable(onClick = onClick) else Modifier),
+            .background(if (isPressed) CyanAccent.copy(alpha = 0.35f) else PspDpadSlate)
+            .border(1.dp, if (isPressed) CyanAccent else PspDpadPressed, RoundedCornerShape(10.dp))
+            .pspHoldGesture(
+                enabled = isPlayInteractive,
+                onPressedChange = { isPressed = it },
+                onDown = onDown,
+                onUp = onUp
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(symbol, color = TextPrimary, fontSize = fontSp, fontWeight = FontWeight.Bold)
@@ -713,29 +876,49 @@ private fun HudDirArm(
 private fun HudAnalogStickControl(
     outerSize: Dp,
     isPlayInteractive: Boolean,
-    onDirection: (TvRemoteAction) -> Unit
+    isBtGamepadConnected: Boolean,
+    onJoystickKeyEvent: (TvRemoteAction, TvRemoteEventType) -> Unit,
+    onAnalogMove: (Float, Float) -> Unit
 ) {
     var knobOffset by remember { mutableStateOf(Offset.Zero) }
-    var activeDir by remember { mutableStateOf<TvRemoteAction?>(null) }
-    val latestOnDirection by rememberUpdatedState(onDirection)
+    var activeDirs by remember { mutableStateOf<Set<TvRemoteAction>>(emptySet()) }
+    var isStickEngaged by remember { mutableStateOf(false) }
+    val latestOnKeyEvent by rememberUpdatedState(onJoystickKeyEvent)
+    val latestOnAnalogMove by rememberUpdatedState(onAnalogMove)
+    val latestIsBtConnected by rememberUpdatedState(isBtGamepadConnected)
 
-    // Reset active stick state if entering Edit Mode
+    fun syncDirections(nextDirs: Set<TvRemoteAction>) {
+        val prev = activeDirs
+        if (prev == nextDirs) return
+        for (dir in prev - nextDirs) {
+            latestOnKeyEvent(dir, TvRemoteEventType.UP)
+        }
+        for (dir in nextDirs - prev) {
+            latestOnKeyEvent(dir, TvRemoteEventType.DOWN)
+        }
+        activeDirs = nextDirs
+    }
+
+    // Release active stick directions if entering Edit Mode or disposing
     LaunchedEffect(isPlayInteractive) {
         if (!isPlayInteractive) {
             knobOffset = Offset.Zero
-            activeDir = null
+            isStickEngaged = false
+            syncDirections(emptySet())
+            if (latestIsBtConnected) {
+                latestOnAnalogMove(0f, 0f)
+            }
         }
     }
 
-    // Continuous auto-repeat while holding joystick Left/Right/Up/Down (just like holding a TV remote button)
-    LaunchedEffect(activeDir, isPlayInteractive) {
-        if (!isPlayInteractive) return@LaunchedEffect
-        val dir = activeDir ?: return@LaunchedEffect
-        latestOnDirection(dir)
-        delay(240L)
-        while (true) {
-            latestOnDirection(dir)
-            delay(110L)
+    DisposableEffect(Unit) {
+        onDispose {
+            for (dir in activeDirs) {
+                latestOnKeyEvent(dir, TvRemoteEventType.UP)
+            }
+            if (latestIsBtConnected) {
+                latestOnAnalogMove(0f, 0f)
+            }
         }
     }
 
@@ -745,8 +928,8 @@ private fun HudAnalogStickControl(
             .clip(CircleShape)
             .background(DarkBackground.copy(alpha = 0.88f))
             .border(
-                width = if (activeDir != null) 2.dp else 1.5.dp,
-                color = if (activeDir != null) CyanAccent else CyanAccent.copy(alpha = 0.45f),
+                width = if (isStickEngaged || activeDirs.isNotEmpty()) 2.dp else 1.5.dp,
+                color = if (isStickEngaged || activeDirs.isNotEmpty()) CyanAccent else CyanAccent.copy(alpha = 0.45f),
                 shape = CircleShape
             )
             .then(
@@ -754,7 +937,7 @@ private fun HudAnalogStickControl(
                     Modifier.pointerInput(outerSize) {
                         val center = Offset(size.width / 2f, size.height / 2f)
                         val maxRadius = (outerSize * 0.30f).toPx().coerceAtLeast(1f)
-                        val deadZone = maxRadius * 0.38f
+                        val deadZone = maxRadius * 0.34f
 
                         fun updateFromPosition(pos: Offset) {
                             val delta = pos - center
@@ -765,12 +948,25 @@ private fun HudAnalogStickControl(
                                 delta
                             }
                             knobOffset = clamped
-                            activeDir = when {
-                                abs(clamped.x) >= abs(clamped.y) && clamped.x > deadZone -> TvRemoteAction.DPAD_RIGHT
-                                abs(clamped.x) >= abs(clamped.y) && clamped.x < -deadZone -> TvRemoteAction.DPAD_LEFT
-                                clamped.y > deadZone -> TvRemoteAction.DPAD_DOWN
-                                clamped.y < -deadZone -> TvRemoteAction.DPAD_UP
-                                else -> null
+                            val normX = (clamped.x / maxRadius).coerceIn(-1f, 1f)
+                            val normY = (clamped.y / maxRadius).coerceIn(-1f, 1f)
+                            val radialMag = hypot(normX, normY)
+                            isStickEngaged = radialMag > 0.12f
+
+                            if (latestIsBtConnected) {
+                                if (radialMag > 0.12f) {
+                                    latestOnAnalogMove(normX, normY)
+                                } else {
+                                    latestOnAnalogMove(0f, 0f)
+                                }
+                            } else {
+                                val next = buildSet {
+                                    if (clamped.x > deadZone) add(TvRemoteAction.ANALOG_RIGHT)
+                                    else if (clamped.x < -deadZone) add(TvRemoteAction.ANALOG_LEFT)
+                                    if (clamped.y > deadZone) add(TvRemoteAction.ANALOG_DOWN)
+                                    else if (clamped.y < -deadZone) add(TvRemoteAction.ANALOG_UP)
+                                }
+                                syncDirections(next)
                             }
                         }
 
@@ -778,16 +974,23 @@ private fun HudAnalogStickControl(
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
                             updateFromPosition(down.position)
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                if (change == null || !change.pressed) {
-                                    knobOffset = Offset.Zero
-                                    activeDir = null
-                                    break
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null || !change.pressed) {
+                                        break
+                                    }
+                                    change.consume()
+                                    updateFromPosition(change.position)
                                 }
-                                change.consume()
-                                updateFromPosition(change.position)
+                            } finally {
+                                knobOffset = Offset.Zero
+                                isStickEngaged = false
+                                syncDirections(emptySet())
+                                if (latestIsBtConnected) {
+                                    latestOnAnalogMove(0f, 0f)
+                                }
                             }
                         }
                     }
@@ -800,7 +1003,7 @@ private fun HudAnalogStickControl(
                 .offset { IntOffset(knobOffset.x.roundToInt(), knobOffset.y.roundToInt()) }
                 .size(outerSize * 0.50f)
                 .clip(CircleShape)
-                .background(if (activeDir != null) CyanAccent.copy(alpha = 0.35f) else PspDpadPressed)
+                .background(if (isStickEngaged || activeDirs.isNotEmpty()) CyanAccent.copy(alpha = 0.35f) else PspDpadPressed)
                 .border(1.5.dp, CyanAccent, CircleShape)
         )
     }
@@ -812,20 +1015,27 @@ private fun HudFaceButtonControl(
     color: Color,
     fontSp: androidx.compose.ui.unit.TextUnit,
     isPlayInteractive: Boolean,
-    onClick: () -> Unit
+    onDown: () -> Unit,
+    onUp: () -> Unit
 ) {
+    var isPressed by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .fillMaxSize()
             .clip(CircleShape)
-            .background(DarkBackground.copy(alpha = 0.88f))
-            .border(2.dp, color, CircleShape)
-            .then(if (isPlayInteractive) Modifier.clickable(onClick = onClick) else Modifier),
+            .background(if (isPressed) color.copy(alpha = 0.34f) else DarkBackground.copy(alpha = 0.88f))
+            .border(if (isPressed) 3.dp else 2.dp, color, CircleShape)
+            .pspHoldGesture(
+                enabled = isPlayInteractive,
+                onPressedChange = { isPressed = it },
+                onDown = onDown,
+                onUp = onUp
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = symbol,
-            color = color,
+            color = if (isPressed) Color.White else color,
             fontSize = fontSp,
             fontWeight = FontWeight.ExtraBold
         )
@@ -838,15 +1048,22 @@ private fun HudShoulderControl(
     accent: Color,
     fontSp: androidx.compose.ui.unit.TextUnit,
     isPlayInteractive: Boolean,
-    onClick: () -> Unit
+    onDown: () -> Unit,
+    onUp: () -> Unit
 ) {
+    var isPressed by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(14.dp))
-            .background(PspDpadSlate.copy(alpha = 0.92f))
-            .border(1.5.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-            .then(if (isPlayInteractive) Modifier.clickable(onClick = onClick) else Modifier),
+            .background(if (isPressed) accent.copy(alpha = 0.32f) else PspDpadSlate.copy(alpha = 0.92f))
+            .border(if (isPressed) 2.dp else 1.5.dp, accent.copy(alpha = if (isPressed) 0.95f else 0.5f), RoundedCornerShape(14.dp))
+            .pspHoldGesture(
+                enabled = isPlayInteractive,
+                onPressedChange = { isPressed = it },
+                onDown = onDown,
+                onUp = onUp
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -863,20 +1080,27 @@ private fun HudPillControl(
     label: String,
     fontSp: androidx.compose.ui.unit.TextUnit,
     isPlayInteractive: Boolean,
-    onClick: () -> Unit
+    onDown: () -> Unit,
+    onUp: () -> Unit
 ) {
+    var isPressed by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(12.dp))
-            .background(PspDpadSlate.copy(alpha = 0.92f))
-            .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
-            .then(if (isPlayInteractive) Modifier.clickable(onClick = onClick) else Modifier),
+            .background(if (isPressed) CyanAccent.copy(alpha = 0.28f) else PspDpadSlate.copy(alpha = 0.92f))
+            .border(1.dp, if (isPressed) CyanAccent else DarkBorder, RoundedCornerShape(12.dp))
+            .pspHoldGesture(
+                enabled = isPlayInteractive,
+                onPressedChange = { isPressed = it },
+                onDown = onDown,
+                onUp = onUp
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            color = TextSecondary,
+            color = if (isPressed) TextPrimary else TextSecondary,
             fontSize = fontSp,
             fontWeight = FontWeight.Bold
         )

@@ -153,7 +153,7 @@ class LocalNetworkAndStreamingTest {
     fun pspHudState_supportsAll12ButtonsPresetsClampingAndPersistenceRoundTrip() {
         val initial = com.example.localcast.model.PspHudState()
         assertEquals(com.example.localcast.model.PspHudPreset.HUD_1, initial.activePreset)
-        assertEquals(12, com.example.localcast.model.PspHudButtonId.entries.size)
+        assertEquals(13, com.example.localcast.model.PspHudButtonId.entries.size)
 
         // Customize Cross, L2, and Analog in HUD 2 (including out-of-range clamping check)
         val editedHud2 = initial.layoutFor(com.example.localcast.model.PspHudPreset.HUD_2)

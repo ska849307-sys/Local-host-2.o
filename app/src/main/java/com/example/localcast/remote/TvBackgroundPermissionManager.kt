@@ -1,13 +1,17 @@
 package com.example.localcast.remote
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
+import android.view.inputmethod.InputMethodManager
 
 object TvBackgroundPermissionManager {
 
@@ -82,6 +86,80 @@ object TvBackgroundPermissionManager {
                 }
                 context.startActivity(intent)
             } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Check if LocalCast PSP Gamepad IME is enabled in Android TV Keyboard settings.
+     */
+    fun isGamepadImeEnabled(context: Context): Boolean {
+        if (LocalCastGamepadImeService.isRunning) return true
+        return try {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return false
+            val targetClass = LocalCastGamepadImeService::class.java.name
+            imm.enabledInputMethodList.any { info ->
+                info.packageName == context.packageName &&
+                    (info.serviceName == targetClass || info.id.contains("LocalCastGamepadImeService"))
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Check if LocalCast PSP Gamepad IME is currently selected as the active input method on TV.
+     */
+    fun isGamepadImeSelected(context: Context): Boolean {
+        if (LocalCastGamepadImeService.isRunning) return true
+        return try {
+            val defaultIme = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.DEFAULT_INPUT_METHOD
+            ).orEmpty()
+            val expectedFlat = ComponentName(context, LocalCastGamepadImeService::class.java).flattenToShortString()
+            defaultIme == expectedFlat ||
+                (defaultIme.contains(context.packageName) && defaultIme.contains("LocalCastGamepadImeService"))
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Open Android TV Keyboard / Manage Keyboards Settings so user can toggle ON "LocalCast PSP Gamepad".
+     */
+    fun openInputMethodSettings(context: Context) {
+        Handler(Looper.getMainLooper()).post {
+            try {
+                val intent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                try {
+                    val fallback = Intent(Settings.ACTION_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(fallback)
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    /**
+     * Open Android TV "Choose Keyboard" picker dialog so user can select "LocalCast PSP Gamepad".
+     */
+    fun showInputMethodPicker(context: Context) {
+        Handler(Looper.getMainLooper()).post {
+            try {
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                if (imm != null) {
+                    imm.showInputMethodPicker()
+                } else {
+                    openInputMethodSettings(context)
+                }
+            } catch (_: Exception) {
+                openInputMethodSettings(context)
+            }
         }
     }
 

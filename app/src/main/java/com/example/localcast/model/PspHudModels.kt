@@ -14,7 +14,8 @@ enum class PspHudButtonId(val key: String, val displayName: String) {
     L2("L2", "L2 Trigger"),
     R2("R2", "R2 Trigger"),
     SELECT("SELECT", "Select"),
-    START("START", "Start");
+    START("START", "Start"),
+    SKIP("SKIP", "Skip »»");
 
     companion object {
         fun fromKey(key: String): PspHudButtonId? = entries.firstOrNull { it.key == key }
@@ -250,6 +251,7 @@ object PspHudDefaults {
                 PspHudButtonId.CROSS -> PspButtonConfig(id, 0.84f, 0.75f, 100, 95, true)
                 PspHudButtonId.SELECT -> PspButtonConfig(id, 0.44f, 0.88f, 95, 88, true)
                 PspHudButtonId.START -> PspButtonConfig(id, 0.56f, 0.88f, 95, 88, true)
+                PspHudButtonId.SKIP -> PspButtonConfig(id, 0.50f, 0.72f, 95, 92, true)
             }
 
             PspHudPreset.HUD_2 -> when (id) {
@@ -266,6 +268,7 @@ object PspHudDefaults {
                 PspHudButtonId.CROSS -> PspButtonConfig(id, 0.83f, 0.78f, 116, 98, true)
                 PspHudButtonId.SELECT -> PspButtonConfig(id, 0.45f, 0.89f, 88, 82, true)
                 PspHudButtonId.START -> PspButtonConfig(id, 0.55f, 0.89f, 88, 82, true)
+                PspHudButtonId.SKIP -> PspButtonConfig(id, 0.50f, 0.73f, 95, 88, true)
             }
 
             PspHudPreset.HUD_3 -> when (id) {
@@ -282,6 +285,7 @@ object PspHudDefaults {
                 PspHudButtonId.CROSS -> PspButtonConfig(id, 0.85f, 0.76f, 92, 80, true)
                 PspHudButtonId.SELECT -> PspButtonConfig(id, 0.44f, 0.90f, 82, 70, true)
                 PspHudButtonId.START -> PspButtonConfig(id, 0.56f, 0.90f, 82, 70, true)
+                PspHudButtonId.SKIP -> PspButtonConfig(id, 0.50f, 0.74f, 86, 75, true)
             }
         }
     }

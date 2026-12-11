@@ -96,26 +96,42 @@ jobs:
           echo "Active signing keystore source: ${KEYSTORE_SOURCE}"
           keytool -list -v -keystore debug.keystore -storepass android | grep -E "Alias name:|SHA256:" || true
 
+      - name: Resolve App Version Name
+        id: resolve_version
+        env:
+          CUSTOM_VERSION: ${{ inputs.custom_version_name }}
+        run: |
+          if [ -n "$CUSTOM_VERSION" ]; then
+            APP_VERSION_NAME="$CUSTOM_VERSION"
+          else
+            APP_VERSION_NAME=$(grep -m1 'val baseVersionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+            if [ -z "$APP_VERSION_NAME" ]; then
+              APP_VERSION_NAME="1.0.40"
+            fi
+          fi
+          echo "APP_VERSION_NAME=${APP_VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "Resolved LocalCast versionName: ${APP_VERSION_NAME}"
+
       - name: Build Signed APK with Gradle
         env:
           BUILD_NUMBER: ${{ github.run_number }}
-          VERSION_NAME: ${{ inputs.custom_version_name || format('1.0.{0}', github.run_number) }}
+          VERSION_NAME: ${{ env.APP_VERSION_NAME }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'android' }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'androiddebugkey' }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'android' }}
         run: |
           chmod +x gradlew 2>/dev/null || true
 
-          echo "Running Gradle assemble tasks for release and debug..."
+          echo "Running Gradle assemble tasks for release and debug (v${VERSION_NAME}, build #${BUILD_NUMBER})..."
           if [ -f "./gradlew" ]; then
             ./gradlew :app:assembleRelease :app:assembleDebug \
               -PversionCode=${{ github.run_number }} \
-              -PversionName=${{ inputs.custom_version_name || format('1.0.{0}', github.run_number) }} \
+              -PversionName=${VERSION_NAME} \
               --no-daemon --stacktrace
           else
             gradle :app:assembleRelease :app:assembleDebug \
               -PversionCode=${{ github.run_number }} \
-              -PversionName=${{ inputs.custom_version_name || format('1.0.{0}', github.run_number) }} \
+              -PversionName=${VERSION_NAME} \
               --no-daemon --stacktrace
           fi
 
@@ -151,7 +167,7 @@ jobs:
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: LocalCast-v1.0.${{ github.run_number }}-build
+          name: LocalCast-v${{ env.APP_VERSION_NAME }}-build-${{ github.run_number }}
           path: |
             release/LocalCast-app-release.apk
             release/LocalCast-app-debug.apk
@@ -161,8 +177,8 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: "v1.0.${{ github.run_number }}"
-          name: "LocalCast v1.0.${{ github.run_number }} (Build #${{ github.run_number }})"
+          tag_name: "v${{ env.APP_VERSION_NAME }}-b${{ github.run_number }}"
+          name: "LocalCast v${{ env.APP_VERSION_NAME }} (Build #${{ github.run_number }})"
           body: |
             ## 📱 LocalCast Android APK Update
 
@@ -170,8 +186,8 @@ jobs:
 
             ### 📋 Build Details:
             - **Application ID:** `com.aistudio.localcast.stream`
-            - **Version Code:** `10000 + ${{ github.run_number }}` (strictly incremented)
-            - **Version Name:** `${{ inputs.custom_version_name || format('1.0.{0}', github.run_number) }}`
+            - **Version Name:** `${{ env.APP_VERSION_NAME }}`
+            - **Build Number:** `#${{ github.run_number }}`
             - **Target SDK:** 36
             - **Signed With:** Permanent Keystore (v1, v2, and v3 schemes)
 

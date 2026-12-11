@@ -143,16 +143,18 @@ class MainActivity : ComponentActivity() {
             val updateUrlError by forceUpdateVm.urlErrorMessage.collectAsStateWithLifecycle()
             val context = LocalContext.current
             val lifecycleOwner = LocalLifecycleOwner.current
-            var hasResumedOnce by remember { mutableStateOf(false) }
-
             DisposableEffect(lifecycleOwner, forceUpdateVm) {
                 val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_RESUME) {
-                        if (hasResumedOnce) {
-                            forceUpdateVm.recheckOnResume()
-                        } else {
-                            hasResumedOnce = true
+                    when (event) {
+                        Lifecycle.Event.ON_START -> {
+                            Log.i("LocalCastForceUpdate", "MainActivity ON_START -> verifying Force Update check is active")
+                            forceUpdateVm.ensureStarted()
                         }
+                        Lifecycle.Event.ON_RESUME -> {
+                            Log.i("LocalCastForceUpdate", "MainActivity ON_RESUME -> rechecking Force Update state")
+                            forceUpdateVm.recheckOnResume()
+                        }
+                        else -> {}
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)

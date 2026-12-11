@@ -2,6 +2,10 @@ package com.example.localcast.update
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -16,23 +20,28 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Lifecycle-safe repository that synchronizes the `appUpdate` node from Firebase Realtime Database
- * using:
+ * on real Android phones, Android TVs, and emulators using:
  * 1) A single live Firebase RTDB ValueEventListener (real-time updates, zero duplicates),
- * 2) An immediate SDK `get()` fetch, and
- * 3) A direct HTTPS REST fallback (`<firebaseDatabaseUrl>/appUpdate.json`) so devices with
- *    stalled WebSockets or missing Play Services still enforce Force Update within milliseconds.
+ * 2) An immediate SDK `get()` fetch (`database.goOnline()`),
+ * 3) A direct HTTPS REST fetch (`<firebaseDatabaseUrl>/appUpdate.json`, `CacheControl.FORCE_NETWORK`)
+ *    with automatic retry/backoff so devices with stalled WebSockets, slow cellular wake-up, or
+ *    missing Google Play Services still enforce Force Update reliably, and
+ * 4) A ConnectivityManager NetworkCallback that automatically rechecks as soon as internet returns.
  */
 class ForceUpdateRepository(context: Context) {
 
@@ -40,9 +49,10 @@ class ForceUpdateRepository(context: Context) {
     private val cache = ForceUpdateCache(appContext)
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
-        .callTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.UpToDate)
@@ -53,8 +63,12 @@ class ForceUpdateRepository(context: Context) {
 
     private val isListening = AtomicBoolean(false)
     private val isRestFetchInFlight = AtomicBoolean(false)
+    private val hasVerifiedServerResponse = AtomicBoolean(false)
+    private val lastRestSuccessElapsedMs = AtomicLong(0L)
+
     private var activeRef: DatabaseReference? = null
     private var activeListener: ValueEventListener? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastManualFetchElapsedMs: Long = 0L
 
     init {
@@ -62,8 +76,11 @@ class ForceUpdateRepository(context: Context) {
         Log.i(
             TAG,
             "Init ForceUpdateRepository | package=${appContext.packageName} | " +
-                "installedVersionName='${installed.versionName}' | installedVersionCode=${installed.versionCode}"
+                "installedVersionName='${installed.versionName}' | installedVersionCode=${installed.versionCode} | " +
+                "device=${Build.MANUFACTURER} ${Build.MODEL} (SDK ${Build.VERSION.SDK_INT})"
         )
+        logGoogleServicesDiagnostics()
+        logConnectivityDiagnostics("init")
         evaluateCachedPolicy(isOfflineFallback = false)
     }
 
@@ -71,22 +88,27 @@ class ForceUpdateRepository(context: Context) {
         val installed = readInstalledVersion()
         Log.i(
             TAG,
-            "startListening() called on launch | installedVersionName='${installed.versionName}' | " +
+            "startListening() | installedVersionName='${installed.versionName}' | " +
                 "installedVersionCode=${installed.versionCode}"
         )
-
-        if (!isListening.compareAndSet(false, true)) {
-            Log.d(TAG, "startListening() skipped: listener already active")
-            return
-        }
+        logConnectivityDiagnostics("startListening")
+        registerNetworkCallbackIfNeeded()
 
         val resolvedDbUrl = resolveDatabaseUrl()
         Log.i(TAG, "Resolved Firebase Database URL='$resolvedDbUrl' | target path='$NODE_APP_UPDATE'")
 
-        // Always kick off direct HTTPS REST fetch on launch as well so Force Update triggers immediately
-        // even if Firebase RTDB WebSocket handshake is slow or blocked on the user's network/TV box.
+        if (!isListening.compareAndSet(false, true)) {
+            Log.d(TAG, "startListening(): SDK listener already active; verifying fresh fetch")
+            if (!hasVerifiedServerResponse.get() && !resolvedDbUrl.isNullOrBlank()) {
+                fetchViaRestWithRetry(resolvedDbUrl, reason = "start_retry")
+            }
+            return
+        }
+
+        // Kick off direct HTTPS REST fetch with retry immediately so Force Update appears fast
+        // on real devices even if RTDB WebSockets stall or cellular network is waking up.
         if (!resolvedDbUrl.isNullOrBlank()) {
-            fetchViaRestFallback(resolvedDbUrl, reason = "app_launch")
+            fetchViaRestWithRetry(resolvedDbUrl, reason = "app_launch")
         }
 
         val ref = resolveAppUpdateReference(resolvedDbUrl)
@@ -119,7 +141,7 @@ class ForceUpdateRepository(context: Context) {
                     "Firebase appUpdate listener cancelled: code=${error.code}, message='${error.message}', details='${error.details}'"
                 )
                 if (!resolvedDbUrl.isNullOrBlank()) {
-                    fetchViaRestFallback(resolvedDbUrl, reason = "listener_cancelled")
+                    fetchViaRestWithRetry(resolvedDbUrl, reason = "listener_cancelled")
                 } else {
                     enforceCachedIfUnsupported()
                 }
@@ -130,7 +152,6 @@ class ForceUpdateRepository(context: Context) {
         activeListener = listener
         try {
             ref.addValueEventListener(listener)
-            // Also run an immediate one-shot SDK get() on launch to force fresh server read.
             ref.get()
                 .addOnSuccessListener { snapshot ->
                     Log.i(
@@ -141,9 +162,9 @@ class ForceUpdateRepository(context: Context) {
                     handleSnapshot(snapshot, source = "RTDB_LaunchGet")
                 }
                 .addOnFailureListener { err ->
-                    Log.w(TAG, "Launch ref.get() failed: ${err.message}")
+                    Log.w(TAG, "Launch ref.get() failed: ${err.javaClass.simpleName}: ${err.message}")
                     if (!resolvedDbUrl.isNullOrBlank()) {
-                        fetchViaRestFallback(resolvedDbUrl, reason = "launch_get_failed")
+                        fetchViaRestWithRetry(resolvedDbUrl, reason = "launch_get_failed")
                     } else {
                         _isChecking.value = false
                         enforceCachedIfUnsupported()
@@ -156,7 +177,7 @@ class ForceUpdateRepository(context: Context) {
             activeListener = null
             Log.w(TAG, "Failed to attach Firebase appUpdate listener", t)
             if (!resolvedDbUrl.isNullOrBlank()) {
-                fetchViaRestFallback(resolvedDbUrl, reason = "attach_exception")
+                fetchViaRestWithRetry(resolvedDbUrl, reason = "attach_exception")
             } else {
                 enforceCachedIfUnsupported()
             }
@@ -164,7 +185,7 @@ class ForceUpdateRepository(context: Context) {
     }
 
     fun stopListening() {
-        Log.i(TAG, "stopListening() removing Firebase listener and cancelling background scope")
+        Log.i(TAG, "stopListening() removing Firebase listener, network callback, and cancelling scope")
         val ref = activeRef
         val listener = activeListener
         activeRef = null
@@ -177,20 +198,22 @@ class ForceUpdateRepository(context: Context) {
                 Log.w(TAG, "Failed to remove Firebase appUpdate listener", t)
             }
         }
+        unregisterNetworkCallback()
         repoScope.cancel()
     }
 
     /**
      * Re-verifies the currently installed app version and fetches fresh Firebase data
-     * (e.g., when returning from the update website or tapping "Check Again").
+     * (e.g., on app launch, returning from the update website, network restoration, or "Check Again").
      */
     fun recheckNow(forceFetch: Boolean = false) {
         val installed = readInstalledVersion()
         Log.i(
             TAG,
             "recheckNow(forceFetch=$forceFetch) | installedVersionName='${installed.versionName}' | " +
-                "installedVersionCode=${installed.versionCode}"
+                "installedVersionCode=${installed.versionCode} | hasVerifiedServer=${hasVerifiedServerResponse.get()}"
         )
+        logConnectivityDiagnostics("recheckNow")
 
         // Immediately re-evaluate current installed version against cached policy.
         // If user already installed the new version, this unlocks right away.
@@ -201,7 +224,8 @@ class ForceUpdateRepository(context: Context) {
         }
 
         val now = SystemClock.elapsedRealtime()
-        if (!forceFetch && (now - lastManualFetchElapsedMs) < MIN_RECHECK_INTERVAL_MS) {
+        val shouldBypassThrottle = forceFetch || !hasVerifiedServerResponse.get()
+        if (!shouldBypassThrottle && (now - lastManualFetchElapsedMs) < MIN_RECHECK_INTERVAL_MS) {
             Log.d(TAG, "recheckNow() throttled (${now - lastManualFetchElapsedMs}ms since last fetch)")
             return
         }
@@ -209,7 +233,10 @@ class ForceUpdateRepository(context: Context) {
 
         val resolvedDbUrl = resolveDatabaseUrl()
         if (!resolvedDbUrl.isNullOrBlank()) {
-            fetchViaRestFallback(resolvedDbUrl, reason = if (forceFetch) "manual_recheck" else "resume_recheck")
+            fetchViaRestWithRetry(
+                resolvedDbUrl,
+                reason = if (forceFetch) "manual_recheck" else "resume_recheck"
+            )
         }
 
         val ref = activeRef ?: resolveAppUpdateReference(resolvedDbUrl) ?: run {
@@ -232,7 +259,7 @@ class ForceUpdateRepository(context: Context) {
                 }
                 .addOnFailureListener { err ->
                     _isChecking.value = false
-                    Log.w(TAG, "Firebase appUpdate manual fetch failed: ${err.message}")
+                    Log.w(TAG, "Firebase appUpdate manual fetch failed: ${err.javaClass.simpleName}: ${err.message}")
                     if (resolvedDbUrl.isNullOrBlank()) {
                         enforceCachedIfUnsupported()
                     }
@@ -294,54 +321,39 @@ class ForceUpdateRepository(context: Context) {
         )
 
         val config = parseConfig(snapshot)
-        applyVerifiedConfig(config, installed, source)
+        applyVerifiedConfig(config, installed, source, fromRest = false)
     }
 
-    private fun fetchViaRestFallback(databaseUrl: String, reason: String) {
+    private fun fetchViaRestWithRetry(databaseUrl: String, reason: String) {
         if (!isRestFetchInFlight.compareAndSet(false, true)) {
-            Log.d(TAG, "REST fallback skipped (already in-flight) | reason=$reason")
+            Log.d(TAG, "REST fetch skipped (already in-flight) | reason=$reason")
             return
         }
 
         val cleanBase = databaseUrl.trim().trimEnd('/')
         val restUrl = "$cleanBase/$NODE_APP_UPDATE.json"
-        Log.i(TAG, "[REST:$reason] Fetching Firebase RTDB JSON from '$restUrl'")
+        Log.i(TAG, "[REST:$reason] Starting direct HTTPS GET to '$restUrl'")
 
         repoScope.launch {
             try {
-                val request = Request.Builder()
-                    .url(restUrl)
-                    .get()
-                    .header("Accept", "application/json")
-                    .header("Cache-Control", "no-cache")
-                    .build()
-
-                httpClient.newCall(request).execute().use { response ->
-                    val code = response.code
-                    val body = response.body?.string()?.trim().orEmpty()
-                    Log.i(TAG, "[REST:$reason] HTTP $code | body=$body")
-
-                    if (!response.isSuccessful || body.isEmpty() || body == "null") {
-                        Log.w(TAG, "[REST:$reason] Unsuccessful or empty Firebase REST response (HTTP $code)")
-                        _isChecking.value = false
-                        enforceCachedIfUnsupported()
-                        return@use
+                val backoffDelaysMs = longArrayOf(0L, 1_500L, 3_500L)
+                for (attempt in backoffDelaysMs.indices) {
+                    val waitMs = backoffDelaysMs[attempt]
+                    if (waitMs > 0L) {
+                        Log.i(TAG, "[REST:$reason] Retrying attempt ${attempt + 1}/${backoffDelaysMs.size} after ${waitMs}ms")
+                        delay(waitMs)
+                    }
+                    if (attempt > 0 && hasVerifiedServerResponse.get()) {
+                        Log.d(TAG, "[REST:$reason] Skipping retry because fresh server config already arrived")
+                        return@launch
                     }
 
-                    val config = parseJsonConfig(body)
-                    if (config == null) {
-                        Log.w(TAG, "[REST:$reason] Failed to parse JSON body into AppUpdateConfig")
-                        _isChecking.value = false
-                        enforceCachedIfUnsupported()
-                        return@use
+                    val succeeded = executeSingleRestRequest(restUrl, "$reason#${attempt + 1}")
+                    if (succeeded) {
+                        return@launch
                     }
-
-                    val installed = readInstalledVersion()
-                    _isChecking.value = false
-                    applyVerifiedConfig(config, installed, source = "RTDB_REST_$reason")
                 }
-            } catch (t: Throwable) {
-                Log.w(TAG, "[REST:$reason] Network/REST fetch failed: ${t.javaClass.simpleName}: ${t.message}")
+                Log.w(TAG, "[REST:$reason] All ${backoffDelaysMs.size} REST attempts failed; checking cached policy")
                 _isChecking.value = false
                 enforceCachedIfUnsupported()
             } finally {
@@ -350,10 +362,57 @@ class ForceUpdateRepository(context: Context) {
         }
     }
 
+    private fun executeSingleRestRequest(restUrl: String, tagReason: String): Boolean {
+        return try {
+            val request = Request.Builder()
+                .url(restUrl)
+                .get()
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Accept", "application/json")
+                .header("Cache-Control", "no-cache, no-store")
+                .build()
+
+            httpClient.newCall(request).execute().use { response ->
+                val code = response.code
+                val body = response.body?.string()?.trim().orEmpty()
+                Log.i(TAG, "[REST:$tagReason] HTTP $code | body=$body")
+
+                if (code == 401 || code == 403) {
+                    Log.e(
+                        TAG,
+                        "[REST:$tagReason] PERMISSION DENIED (HTTP $code)! Verify Firebase Realtime Database Rules allow public .read on 'appUpdate'."
+                    )
+                    return true // Do not retry permission error
+                }
+
+                if (!response.isSuccessful || body.isEmpty() || body == "null") {
+                    Log.w(TAG, "[REST:$tagReason] Unsuccessful or empty Firebase REST response (HTTP $code)")
+                    return false
+                }
+
+                val config = parseJsonConfig(body)
+                if (config == null) {
+                    Log.w(TAG, "[REST:$tagReason] Failed to parse JSON body into AppUpdateConfig")
+                    return false
+                }
+
+                val installed = readInstalledVersion()
+                _isChecking.value = false
+                lastRestSuccessElapsedMs.set(SystemClock.elapsedRealtime())
+                applyVerifiedConfig(config, installed, source = "RTDB_REST_$tagReason", fromRest = true)
+                true
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "[REST:$tagReason] Network/REST fetch failed: ${t.javaClass.simpleName}: ${t.message}")
+            false
+        }
+    }
+
     private fun applyVerifiedConfig(
         config: AppUpdateConfig,
         installed: InstalledAppVersion,
-        source: String
+        source: String,
+        fromRest: Boolean
     ) {
         Log.i(
             TAG,
@@ -372,6 +431,25 @@ class ForceUpdateRepository(context: Context) {
             return
         }
 
+        // Prevent a stale local RTDB SDK cache event within 2s of a fresh FORCE_NETWORK REST fetch
+        // from temporarily downgrading a newly received ForceUpdate state.
+        if (!fromRest) {
+            val restAgeMs = SystemClock.elapsedRealtime() - lastRestSuccessElapsedMs.get()
+            val current = _updateState.value
+            if (lastRestSuccessElapsedMs.get() > 0L && restAgeMs in 0L..2_000L && current is UpdateUiState.ForceUpdate) {
+                val candidate = UpdatePolicyEvaluator.evaluate(config, installed, false)
+                if (candidate !is UpdateUiState.ForceUpdate && config.latestVersionCode < current.config.latestVersionCode) {
+                    Log.w(
+                        TAG,
+                        "[$source] Ignoring stale SDK snapshot (latest=${config.latestVersionCode}) " +
+                            "because fresh REST fetch ${restAgeMs}ms ago returned newer ForceUpdate (latest=${current.config.latestVersionCode})"
+                    )
+                    return
+                }
+            }
+        }
+
+        hasVerifiedServerResponse.set(true)
         cache.save(config)
         val evaluated = UpdatePolicyEvaluator.evaluate(
             config = config,
@@ -430,6 +508,108 @@ class ForceUpdateRepository(context: Context) {
         }
     }
 
+    private fun registerNetworkCallbackIfNeeded() {
+        if (networkCallback != null) return
+        try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    Log.i(TAG, "NetworkCallback.onAvailable -> checking update if needed (hasVerified=${hasVerifiedServerResponse.get()})")
+                    if (!hasVerifiedServerResponse.get()) {
+                        recheckNow(forceFetch = true)
+                    }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    if (validated && !hasVerifiedServerResponse.get()) {
+                        Log.i(TAG, "NetworkCallback.onCapabilitiesChanged (VALIDATED internet gained) -> triggering update check")
+                        recheckNow(forceFetch = true)
+                    }
+                }
+            }
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(request, callback)
+            networkCallback = callback
+            Log.d(TAG, "Registered ConnectivityManager.NetworkCallback for automatic internet recovery")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Unable to register NetworkCallback: ${t.message}")
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(cb)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Unable to unregister NetworkCallback: ${t.message}")
+        }
+    }
+
+    private fun logGoogleServicesDiagnostics() {
+        val appId = readStringResource("google_app_id")
+        val projectId = readStringResource("project_id")
+        val dbUrlRes = readStringResource("firebase_database_url")
+        val firebaseApps = try {
+            FirebaseApp.getApps(appContext)
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        Log.i(
+            TAG,
+            "google-services.json check -> " +
+                "google_app_id_present=${!appId.isNullOrBlank()}, " +
+                "project_id='${projectId.orEmpty()}', " +
+                "firebase_database_url_res='${dbUrlRes.orEmpty()}', " +
+                "initializedFirebaseApps=${firebaseApps.size}"
+        )
+        if (appId.isNullOrBlank() && firebaseApps.isEmpty()) {
+            Log.e(
+                TAG,
+                "CRITICAL: google_app_id resource is missing and FirebaseApp is empty! " +
+                    "This APK was built WITHOUT app/google-services.json."
+            )
+        }
+    }
+
+    private fun logConnectivityDiagnostics(stage: String) {
+        try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (cm == null) {
+                Log.w(TAG, "[$stage] ConnectivityManager unavailable")
+                return
+            }
+            val active = cm.activeNetwork
+            val caps = if (active != null) cm.getNetworkCapabilities(active) else null
+            val hasInternet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            val isValidated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+            val transport = when {
+                caps == null -> "NONE"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "CELLULAR"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ETHERNET"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+                else -> "OTHER"
+            }
+            Log.i(TAG, "[$stage] Connectivity -> transport=$transport, hasInternet=$hasInternet, validated=$isValidated")
+        } catch (t: Throwable) {
+            Log.w(TAG, "[$stage] Connectivity diagnostics error: ${t.message}")
+        }
+    }
+
+    private fun readStringResource(name: String): String? {
+        return try {
+            val resId = appContext.resources.getIdentifier(name, "string", appContext.packageName)
+            if (resId != 0) appContext.getString(resId).trim().takeIf { it.isNotEmpty() } else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun resolveDatabaseUrl(): String? {
         return try {
             val app = FirebaseApp.getApps(appContext).firstOrNull()
@@ -442,28 +622,25 @@ class ForceUpdateRepository(context: Context) {
             }
 
             // Fallback to google-services generated string resource `firebase_database_url`
-            val resId = appContext.resources.getIdentifier(
-                "firebase_database_url",
-                "string",
-                appContext.packageName
-            )
-            if (resId != 0) {
-                val fromRes = appContext.getString(resId).trim()
-                if (fromRes.isNotEmpty()) {
-                    Log.d(TAG, "Database URL resolved from R.string.firebase_database_url: $fromRes")
-                    return fromRes
-                }
+            val fromRes = readStringResource("firebase_database_url")
+            if (!fromRes.isNullOrBlank()) {
+                Log.d(TAG, "Database URL resolved from R.string.firebase_database_url: $fromRes")
+                return fromRes
             }
 
-            // Fallback from FirebaseOptions.projectId if google-services.json omitted firebase_url
-            val projectId = app?.options?.projectId?.trim().orEmpty()
-            if (projectId.isNotEmpty()) {
+            // Fallback from FirebaseOptions.projectId or project_id resource if google-services.json omitted firebase_url
+            val projectId = app?.options?.projectId?.trim()?.takeIf { it.isNotEmpty() }
+                ?: readStringResource("project_id")
+            if (!projectId.isNullOrBlank()) {
                 val derived = "https://$projectId-default-rtdb.firebaseio.com"
-                Log.d(TAG, "Database URL derived from FirebaseOptions.projectId: $derived")
+                Log.d(TAG, "Database URL derived from projectId='$projectId': $derived")
                 return derived
             }
 
-            Log.w(TAG, "Unable to resolve Firebase Database URL: FirebaseApp not initialized and no firebase_database_url resource found")
+            Log.e(
+                TAG,
+                "Unable to resolve Firebase Database URL: FirebaseApp not initialized and no firebase_database_url/project_id resource found"
+            )
             null
         } catch (t: Throwable) {
             Log.w(TAG, "Error resolving Firebase Database URL: ${t.message}")
@@ -484,6 +661,10 @@ class ForceUpdateRepository(context: Context) {
                 FirebaseDatabase.getInstance(app, resolvedDbUrl)
             } else {
                 FirebaseDatabase.getInstance(app)
+            }
+            try {
+                database.goOnline()
+            } catch (_: Throwable) {
             }
             val ref = database.reference.child(NODE_APP_UPDATE)
             Log.d(TAG, "Firebase DatabaseReference created: $ref")

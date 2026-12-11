@@ -9,6 +9,27 @@ import org.junit.Test
 class UpdatePolicyEvaluatorTest {
 
     @Test
+    fun installed1039_withFirebase40AndForceTrue_returnsForceUpdate() {
+        val config = AppUpdateConfig(
+            latestVersionCode = 40,
+            latestVersionName = "1.0.40",
+            updateUrl = "https://example.com/update",
+            updateMessage = "New features and bug fixes are ready. Please update LocalCast.",
+            forceUpdate = true,
+            minimumSupportedVersionCode = 40
+        )
+        val installedNormal = InstalledAppVersion(versionCode = 10039, versionName = "1.0.39")
+        val installedCiInflated = InstalledAppVersion(versionCode = 10111, versionName = "1.0.39")
+        val installedUpdated = InstalledAppVersion(versionCode = 10040, versionName = "1.0.40")
+        val installedUpdatedHighCode = InstalledAppVersion(versionCode = 10112, versionName = "1.0.40")
+
+        assertTrue(UpdatePolicyEvaluator.evaluate(config, installedNormal) is UpdateUiState.ForceUpdate)
+        assertTrue(UpdatePolicyEvaluator.evaluate(config, installedCiInflated) is UpdateUiState.ForceUpdate)
+        assertEquals(UpdateUiState.UpToDate, UpdatePolicyEvaluator.evaluate(config, installedUpdated))
+        assertEquals(UpdateUiState.UpToDate, UpdatePolicyEvaluator.evaluate(config, installedUpdatedHighCode))
+    }
+
+    @Test
     fun installed1038_withFirebase39AndForceTrue_returnsForceUpdate() {
         val config = AppUpdateConfig(
             latestVersionCode = 39,

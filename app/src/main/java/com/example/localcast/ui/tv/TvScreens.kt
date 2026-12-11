@@ -5484,6 +5484,8 @@ fun TvSettingsScreen(
             val isBatteryOptIgnored by viewModel.isTvBatteryOptIgnored.collectAsState()
             val isAccessibilityEnabled by viewModel.isTvAccessibilityEnabled.collectAsState()
             val isBackgroundServiceRunning by viewModel.isTvBackgroundServiceRunning.collectAsState()
+            val isGamepadImeEnabled by viewModel.isTvGamepadImeEnabled.collectAsState()
+            val isGamepadImeSelected by viewModel.isTvGamepadImeSelected.collectAsState()
 
             LaunchedEffect(Unit) {
                 viewModel.checkTvBackgroundPermissions(context)
@@ -5653,6 +5655,56 @@ fun TvSettingsScreen(
                             },
                             isPrimary = !isBackgroundServiceRunning
                         )
+                    }
+
+                    HorizontalDivider(color = DarkBorder)
+
+                    // Permission 4: PSP / PPSSPP Gamepad Virtual Input Method (Keyboard)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "4. PPSSPP / PSP Gamepad Input (Virtual Keyboard)",
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = when {
+                                        isGamepadImeSelected -> "Active for PPSSPP ✓"
+                                        isGamepadImeEnabled -> "Select as Current Keyboard"
+                                        else -> "Disabled"
+                                    },
+                                    color = if (isGamepadImeSelected) NeonEmerald else AmberPending,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = "Required for PPSSPP Emulator Control Mapping & all PSP buttons (X, O, □, △, L1/R1, L2/R2, Analog, Start, Select). Enable & select 'LocalCast PSP Gamepad' in TV Keyboard settings.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextMuted
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TvButton(
+                                text = if (isGamepadImeEnabled) "Keyboard Settings" else "1. Enable Gamepad",
+                                onClick = {
+                                    viewModel.openTvInputMethodSettings(context)
+                                },
+                                isPrimary = !isGamepadImeEnabled
+                            )
+                            TvButton(
+                                text = if (isGamepadImeSelected) "Selected ✓" else "2. Select Gamepad",
+                                onClick = {
+                                    viewModel.showTvInputMethodPicker(context)
+                                },
+                                isPrimary = isGamepadImeEnabled && !isGamepadImeSelected
+                            )
+                        }
                     }
                 }
             }

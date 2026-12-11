@@ -65,6 +65,10 @@ class ForceUpdateViewModel(application: Application) : AndroidViewModel(applicat
         repository.startListening()
     }
 
+    fun ensureStarted() {
+        repository.startListening()
+    }
+
     fun recheckOnResume() {
         Log.i(TAG, "ForceUpdateViewModel.recheckOnResume() triggered")
         _urlErrorMessage.value = null

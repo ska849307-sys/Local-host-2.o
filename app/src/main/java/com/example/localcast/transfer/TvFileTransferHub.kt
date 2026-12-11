@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.content.FileProvider
@@ -18,14 +19,22 @@ import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Thread-safe singleton bridge between TvRemoteServer (running in LocalCastTvBackgroundService)
- * and the Android TV UI. Streams incoming files directly to TV Downloads storage with zero RAM
- * buffering so multi-gigabyte videos, APKs, photos, and documents transfer reliably.
+ * Thread-safe singleton bridge between TvRemoteServer / TvTurboTransferServer
+ * and the Android TV UI. Uses pipelined async disk writing and parallel positional
+ * FileChannel writes so multi-gigabyte videos and APKs transfer at full Wi-Fi speed.
  */
 object TvFileTransferHub {
 
@@ -34,7 +43,44 @@ object TvFileTransferHub {
     private const val KEY_FILES_JSON = "received_files_json"
     private const val FOLDER_SUBDIR = "LocalCast"
     private const val BUFFER_SIZE = 512 * 1024
-    private const val DISK_WRITE_BUFFER_SIZE = 1024 * 1024
+    private const val DISK_WRITE_BUFFER_SIZE = 2 * 1024 * 1024
+    private const val PIPELINE_QUEUE_DEPTH = 8
+
+    private class PipelinedChunk(val data: ByteArray, val length: Int) {
+        companion object {
+            val EOF = PipelinedChunk(ByteArray(0), -1)
+        }
+    }
+
+    private class MultiStreamSession(
+        val id: String,
+        val safeName: String,
+        val resolvedMime: String,
+        val category: SharedFileCategory,
+        val senderName: String,
+        val expectedSizeBytes: Long,
+        val savedLabel: String,
+        val mediaStoreUri: Uri?,
+        val directFile: File?,
+        val pfd: ParcelFileDescriptor?,
+        val raf: RandomAccessFile?,
+        val channel: FileChannel,
+        val startTimeMs: Long = System.currentTimeMillis()
+    ) {
+        val receivedBytes = AtomicLong(0L)
+        val lastUiEmitMs = AtomicLong(0L)
+        val lastWindowTimeMs = AtomicLong(startTimeMs)
+        val lastWindowBytes = AtomicLong(0L)
+
+        fun closeQuietly() {
+            try { channel.force(false) } catch (_: Exception) {}
+            try { channel.close() } catch (_: Exception) {}
+            try { pfd?.close() } catch (_: Exception) {}
+            try { raf?.close() } catch (_: Exception) {}
+        }
+    }
+
+    private val multiSessions = ConcurrentHashMap<String, MultiStreamSession>()
 
     private val _receivedFiles = MutableStateFlow<List<TvReceivedFile>>(emptyList())
     val receivedFiles: StateFlow<List<TvReceivedFile>> = _receivedFiles.asStateFlow()
@@ -227,24 +273,64 @@ object TvFileTransferHub {
             var totalRead = 0L
             val startTime = System.currentTimeMillis()
             var lastUiEmit = 0L
-            val buffer = ByteArray(BUFFER_SIZE)
+            var windowStartMs = startTime
+            var windowStartBytes = 0L
 
-            BufferedOutputStream(outputStream, DISK_WRITE_BUFFER_SIZE).use { out ->
+            // Decouple network reading from TV disk/FUSE writing using a bounded 4MB async pipeline
+            val writeQueue = ArrayBlockingQueue<PipelinedChunk>(PIPELINE_QUEUE_DEPTH)
+            val freePool = ArrayBlockingQueue<ByteArray>(PIPELINE_QUEUE_DEPTH + 2).apply {
+                repeat(PIPELINE_QUEUE_DEPTH + 2) { offer(ByteArray(BUFFER_SIZE)) }
+            }
+            val writeError = AtomicReference<Throwable?>(null)
+
+            val writerThread = Thread({
+                try {
+                    BufferedOutputStream(outputStream, DISK_WRITE_BUFFER_SIZE).use { out ->
+                        while (true) {
+                            val chunk = writeQueue.take()
+                            if (chunk === PipelinedChunk.EOF) break
+                            out.write(chunk.data, 0, chunk.length)
+                            freePool.offer(chunk.data)
+                        }
+                        out.flush()
+                    }
+                } catch (t: Throwable) {
+                    writeError.compareAndSet(null, t)
+                    try { outputStream.close() } catch (_: Exception) {}
+                }
+            }, "LocalCast-DiskWriter").apply {
+                isDaemon = true
+                start()
+            }
+
+            try {
                 if (expectedSizeBytes > 0L) {
                     var remaining = expectedSizeBytes
                     while (remaining > 0L) {
-                        val toRead = minOf(buffer.size.toLong(), remaining).toInt()
-                        val read = inputStream.read(buffer, 0, toRead)
-                        if (read == -1) break
-                        out.write(buffer, 0, read)
+                        writeError.get()?.let { throw it }
+                        val buf = freePool.poll() ?: ByteArray(BUFFER_SIZE)
+                        val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                        val read = inputStream.read(buf, 0, toRead)
+                        if (read == -1) {
+                            freePool.offer(buf)
+                            break
+                        }
+                        writeQueue.put(PipelinedChunk(buf, read))
                         totalRead += read
                         remaining -= read
 
                         val now = System.currentTimeMillis()
                         if (now - lastUiEmit >= 160L) {
                             lastUiEmit = now
-                            val elapsedSec = ((now - startTime).coerceAtLeast(1L)) / 1000.0
-                            val speed = (totalRead / elapsedSec).toLong()
+                            val winDt = (now - windowStartMs).coerceAtLeast(1L)
+                            val speed = if (winDt >= 400L) {
+                                val s = ((totalRead - windowStartBytes) * 1000L) / winDt
+                                windowStartMs = now
+                                windowStartBytes = totalRead
+                                s
+                            } else {
+                                (totalRead * 1000L) / (now - startTime).coerceAtLeast(1L)
+                            }
                             _incomingTransfer.value = TvIncomingTransferProgress(
                                 id = transferId,
                                 fileName = safeName,
@@ -258,16 +344,20 @@ object TvFileTransferHub {
                     }
                 } else {
                     while (true) {
-                        val read = inputStream.read(buffer)
-                        if (read == -1) break
-                        out.write(buffer, 0, read)
+                        writeError.get()?.let { throw it }
+                        val buf = freePool.poll() ?: ByteArray(BUFFER_SIZE)
+                        val read = inputStream.read(buf)
+                        if (read == -1) {
+                            freePool.offer(buf)
+                            break
+                        }
+                        writeQueue.put(PipelinedChunk(buf, read))
                         totalRead += read
 
                         val now = System.currentTimeMillis()
-                        if (now - lastUiEmit >= 120L) {
+                        if (now - lastUiEmit >= 160L) {
                             lastUiEmit = now
-                            val elapsedSec = ((now - startTime).coerceAtLeast(1L)) / 1000.0
-                            val speed = (totalRead / elapsedSec).toLong()
+                            val speed = (totalRead * 1000L) / (now - startTime).coerceAtLeast(1L)
                             _incomingTransfer.value = TvIncomingTransferProgress(
                                 id = transferId,
                                 fileName = safeName,
@@ -280,8 +370,11 @@ object TvFileTransferHub {
                         }
                     }
                 }
-                out.flush()
+            } finally {
+                writeQueue.put(PipelinedChunk.EOF)
+                writerThread.join()
             }
+            writeError.get()?.let { throw it }
 
             if (totalRead <= 0L) {
                 cleanupFailedDestination(appCtx, mediaStoreUri, directFile)
@@ -365,6 +458,295 @@ object TvFileTransferHub {
                 errorMessage = e.message ?: "Receive failed"
             )
             Result.failure(e)
+        }
+    }
+
+    /**
+     * Opens a random-access FileChannel session so 3 parallel TCP streams can write
+     * disjoint file ranges simultaneously via thread-safe positional FileChannel.write().
+     * Returns sessionId on success, or null if random-access destination isn't supported.
+     */
+    fun beginMultiStreamSession(
+        context: Context,
+        rawFileName: String,
+        expectedSizeBytes: Long,
+        mimeType: String,
+        senderName: String
+    ): String? {
+        if (expectedSizeBytes <= 0L) return null
+        val appCtx = context.applicationContext
+        ensureLoaded(appCtx)
+
+        val safeName = sanitizeFileName(rawFileName)
+        val resolvedMime = mimeType.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+            ?: guessMimeType(safeName)
+        val category = SharedFileCategory.detect(safeName, resolvedMime)
+        val sessionId = "ms_${System.currentTimeMillis()}_${safeName.hashCode()}"
+
+        var mediaStoreUri: Uri? = null
+        var directFile: File? = null
+        var pfd: ParcelFileDescriptor? = null
+        var raf: RandomAccessFile? = null
+        var savedLabel = "Downloads/LocalCast"
+
+        return try {
+            val channel: FileChannel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val created = createPublicDownloadMediaStorePfd(appCtx, safeName, resolvedMime)
+                if (created != null) {
+                    mediaStoreUri = created.first
+                    pfd = created.second
+                    savedLabel = "Downloads/LocalCast"
+                    FileOutputStream(pfd.fileDescriptor).channel
+                } else {
+                    val fallback = allocateUniqueFile(getAppDownloadsDir(appCtx), safeName)
+                    directFile = fallback
+                    savedLabel = "App Downloads/LocalCast"
+                    raf = RandomAccessFile(fallback, "rw").apply { setLength(expectedSizeBytes) }
+                    raf.channel
+                }
+            } else {
+                val pubDir = try {
+                    File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        FOLDER_SUBDIR
+                    ).apply { mkdirs() }
+                } catch (_: Exception) {
+                    null
+                }
+                val chosenDir = if (pubDir != null && pubDir.exists() && pubDir.canWrite()) {
+                    savedLabel = "Downloads/LocalCast"
+                    pubDir
+                } else {
+                    savedLabel = "App Downloads/LocalCast"
+                    getAppDownloadsDir(appCtx)
+                }
+                val dest = allocateUniqueFile(chosenDir, safeName)
+                directFile = dest
+                raf = RandomAccessFile(dest, "rw").apply { setLength(expectedSizeBytes) }
+                raf.channel
+            }
+
+            val session = MultiStreamSession(
+                id = sessionId,
+                safeName = safeName,
+                resolvedMime = resolvedMime,
+                category = category,
+                senderName = senderName.ifBlank { "Mobile Phone" },
+                expectedSizeBytes = expectedSizeBytes,
+                savedLabel = savedLabel,
+                mediaStoreUri = mediaStoreUri,
+                directFile = directFile,
+                pfd = pfd,
+                raf = raf,
+                channel = channel
+            )
+            multiSessions[sessionId] = session
+            _incomingTransfer.value = TvIncomingTransferProgress(
+                id = sessionId,
+                fileName = safeName,
+                senderName = session.senderName,
+                category = category,
+                receivedBytes = 0L,
+                totalBytes = expectedSizeBytes,
+                speedBytesPerSec = 0L
+            )
+            Log.i(TAG, "Started Multi-Stream Turbo session $sessionId for '$safeName' (${formatFileSizeBytes(expectedSizeBytes)})")
+            sessionId
+        } catch (e: Exception) {
+            Log.w(TAG, "Multi-stream session init fell back to single stream: ${e.message}")
+            try { pfd?.close() } catch (_: Exception) {}
+            try { raf?.close() } catch (_: Exception) {}
+            cleanupFailedDestination(appCtx, mediaStoreUri, directFile)
+            null
+        }
+    }
+
+    /**
+     * Streams a chunk of exact [length] bytes from [inputStream] into [sessionId] starting at [offset].
+     * Thread-safe across concurrent worker sockets via positional FileChannel.write(buf, pos).
+     */
+    fun receiveMultiStreamChunk(
+        sessionId: String,
+        inputStream: InputStream,
+        offset: Long,
+        length: Long
+    ): Result<Long> {
+        val session = multiSessions[sessionId]
+            ?: return Result.failure(IllegalStateException("Unknown or expired transfer session"))
+        if (offset < 0L || length < 0L) {
+            return Result.failure(IllegalArgumentException("Invalid chunk offset/length"))
+        }
+
+        return try {
+            val buffer = ByteArray(BUFFER_SIZE)
+            var remaining = length
+            var filePos = offset
+            var chunkWritten = 0L
+
+            while (remaining > 0L) {
+                val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                val read = inputStream.read(buffer, 0, toRead)
+                if (read == -1) {
+                    throw IOException("Unexpected EOF while receiving chunk at offset $filePos (remaining=$remaining)")
+                }
+
+                val bb = ByteBuffer.wrap(buffer, 0, read)
+                while (bb.hasRemaining()) {
+                    val w = session.channel.write(bb, filePos)
+                    if (w <= 0) throw IOException("FileChannel wrote 0 bytes at $filePos")
+                    filePos += w
+                }
+                chunkWritten += read
+                remaining -= read
+
+                val totalSoFar = session.receivedBytes.addAndGet(read.toLong())
+                val now = System.currentTimeMillis()
+                val prevEmit = session.lastUiEmitMs.get()
+                if (now - prevEmit >= 160L && session.lastUiEmitMs.compareAndSet(prevEmit, now)) {
+                    val winStart = session.lastWindowTimeMs.get()
+                    val winDt = (now - winStart).coerceAtLeast(1L)
+                    val speed = if (winDt >= 450L && session.lastWindowTimeMs.compareAndSet(winStart, now)) {
+                        val prevBytes = session.lastWindowBytes.getAndSet(totalSoFar)
+                        ((totalSoFar - prevBytes).coerceAtLeast(0L) * 1000L) / winDt
+                    } else {
+                        (totalSoFar * 1000L) / (now - session.startTimeMs).coerceAtLeast(1L)
+                    }
+                    _incomingTransfer.value = TvIncomingTransferProgress(
+                        id = session.id,
+                        fileName = session.safeName,
+                        senderName = session.senderName,
+                        category = session.category,
+                        receivedBytes = totalSoFar.coerceAtMost(session.expectedSizeBytes),
+                        totalBytes = session.expectedSizeBytes,
+                        speedBytesPerSec = speed
+                    )
+                }
+            }
+            Result.success(chunkWritten)
+        } catch (e: Exception) {
+            Log.w(TAG, "Chunk receive failed for session $sessionId at offset $offset: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    fun commitMultiStreamSession(context: Context, sessionId: String): Result<TvReceivedFile> {
+        val appCtx = context.applicationContext
+        val session = multiSessions.remove(sessionId)
+            ?: return Result.failure(IllegalStateException("Transfer session not found"))
+
+        return try {
+            session.closeQuietly()
+            val totalReceived = session.receivedBytes.get()
+            if (totalReceived <= 0L) {
+                cleanupFailedDestination(appCtx, session.mediaStoreUri, session.directFile)
+                return Result.failure(IllegalStateException("Empty file received"))
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && session.mediaStoreUri != null) {
+                try {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.IS_PENDING, 0)
+                    }
+                    appCtx.contentResolver.update(session.mediaStoreUri, values, null, null)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not clear IS_PENDING on multi-stream file: ${e.message}")
+                }
+            }
+
+            val finalUriStr = session.mediaStoreUri?.toString()
+                ?: Uri.fromFile(session.directFile!!).toString()
+            val finalPath = session.directFile?.absolutePath ?: ""
+            val finalName = session.directFile?.name ?: session.safeName
+
+            val received = TvReceivedFile(
+                id = session.id,
+                name = finalName,
+                sizeBytes = totalReceived,
+                mimeType = session.resolvedMime,
+                category = session.category,
+                contentUri = finalUriStr,
+                filePath = finalPath,
+                savedLocationLabel = session.savedLabel,
+                senderName = session.senderName,
+                receivedAt = System.currentTimeMillis()
+            )
+
+            val updatedList = listOf(received) + _receivedFiles.value.filter { it.id != received.id }
+            _receivedFiles.value = updatedList
+            persistList(appCtx, updatedList)
+
+            val elapsedSec = ((System.currentTimeMillis() - session.startTimeMs).coerceAtLeast(1L)) / 1000.0
+            val avgSpeed = (totalReceived / elapsedSec).toLong()
+            _incomingTransfer.value = TvIncomingTransferProgress(
+                id = session.id,
+                fileName = finalName,
+                senderName = session.senderName,
+                category = session.category,
+                receivedBytes = totalReceived,
+                totalBytes = totalReceived,
+                speedBytesPerSec = avgSpeed,
+                isCompleted = true,
+                receivedFile = received
+            )
+
+            Log.i(
+                TAG,
+                "Multi-Stream Turbo received '$finalName' (${formatFileSizeBytes(totalReceived)}) @ ${formatFileSizeBytes(avgSpeed)}/s -> ${session.savedLabel}"
+            )
+            Result.success(received)
+        } catch (e: Exception) {
+            cleanupFailedDestination(appCtx, session.mediaStoreUri, session.directFile)
+            Result.failure(e)
+        }
+    }
+
+    fun abortMultiStreamSession(context: Context, sessionId: String) {
+        val session = multiSessions.remove(sessionId) ?: return
+        session.closeQuietly()
+        cleanupFailedDestination(context.applicationContext, session.mediaStoreUri, session.directFile)
+        _incomingTransfer.value = TvIncomingTransferProgress(
+            id = session.id,
+            fileName = session.safeName,
+            senderName = session.senderName,
+            category = session.category,
+            receivedBytes = session.receivedBytes.get(),
+            totalBytes = session.expectedSizeBytes,
+            speedBytesPerSec = 0L,
+            isFailed = true,
+            errorMessage = "Transfer cancelled"
+        )
+    }
+
+    fun abortAllMultiStreamSessions(context: Context) {
+        val ids = multiSessions.keys.toList()
+        ids.forEach { abortMultiStreamSession(context, it) }
+    }
+
+    private fun createPublicDownloadMediaStorePfd(
+        context: Context,
+        fileName: String,
+        mimeType: String
+    ): Pair<Uri, ParcelFileDescriptor>? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        return try {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER_SUBDIR")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: return null
+            val pfd = context.contentResolver.openFileDescriptor(uri, "rw")
+            if (pfd == null) {
+                context.contentResolver.delete(uri, null, null)
+                null
+            } else {
+                uri to pfd
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "MediaStore.Downloads rw PFD fallback: ${e.message}")
+            null
         }
     }
 

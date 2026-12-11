@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">LocalCast</string>
     <string name="tv_remote_accessibility_description">LocalCast Smart TV Remote Control Accessibility Service</string>
+    <string name="psp_gamepad_ime_label">LocalCast PSP Gamepad</string>
     <string name="update_force_title">Force Update Required</string>
     <string name="update_optional_title">Update Available</string>
     <string name="update_required_badge">REQUIRED UPDATE</string>

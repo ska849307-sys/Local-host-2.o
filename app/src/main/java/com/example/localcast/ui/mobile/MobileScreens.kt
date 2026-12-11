@@ -2675,9 +2675,9 @@ fun MobileSettingsScreen(
     var portInput by remember(serverInfo.port) { mutableStateOf(serverInfo.port.toString()) }
     val appVersionName = remember(context) {
         try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.28"
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.40"
         } catch (_: Exception) {
-            "1.0.28"
+            "1.0.40"
         }
     }
 
