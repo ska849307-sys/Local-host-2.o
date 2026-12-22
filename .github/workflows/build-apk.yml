@@ -29,6 +29,7 @@ jobs:
         with:
           distribution: 'zulu'
           java-version: '21'
+          cache: 'gradle'
 
       - name: Configure Permanent Signing Keystore
         env:
@@ -164,15 +165,6 @@ jobs:
             echo "- **\`$APK\`**: \`$PKG_LINE\` | \`$SHA256\`" >> "$GITHUB_STEP_SUMMARY"
           done
 
-      - name: Upload APK Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: LocalCast-v${{ env.APP_VERSION_NAME }}-build-${{ github.run_number }}
-          path: |
-            release/LocalCast-app-release.apk
-            release/LocalCast-app-debug.apk
-          retention-days: 30
-
       - name: Publish GitHub Release
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         uses: softprops/action-gh-release@v2
@@ -198,3 +190,12 @@ jobs:
             release/LocalCast-app-debug.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload APK Artifacts (Optional Backup)
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalCast-v${{ env.APP_VERSION_NAME }}-build-${{ github.run_number }}
+          path: release/LocalCast-app-release.apk
+          retention-days: 3
+          compression-level: 9
