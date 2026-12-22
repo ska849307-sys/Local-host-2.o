@@ -107,6 +107,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
+import com.example.localcast.remote.BtHidMode
 import com.example.localcast.remote.LocalCastBluetoothGamepad
 import com.example.localcast.remote.TvRemoteAction
 import com.example.localcast.remote.TvRemoteEventType
@@ -195,8 +196,11 @@ fun MobileTvRemoteScreen(
     }
 
     LaunchedEffect(selectedTab) {
-        if (selectedTab == 1 && LocalCastBluetoothGamepad.hasBluetoothPermissions(context)) {
-            LocalCastBluetoothGamepad.ensureInitializedAndRegistered(context)
+        if (selectedTab == 1) {
+            LocalCastBluetoothGamepad.refreshState(context)
+            if (LocalCastBluetoothGamepad.hasBluetoothPermissions(context)) {
+                LocalCastBluetoothGamepad.ensureInitializedAndRegistered(context)
+            }
         }
     }
 
@@ -266,8 +270,9 @@ fun MobileTvRemoteScreen(
     }
 
     if (isPspFullScreen && selectedTab == 1) {
+        val btModeShort = if (btGamepadState.hidMode == BtHidMode.KEYBOARD) "BT Keyboard" else "BT Gamepad"
         val statusSubtitle = when {
-            btGamepadState.isConnected -> "BT: ${btGamepadState.connectedDeviceName}"
+            btGamepadState.isConnected -> "$btModeShort: ${btGamepadState.connectedDeviceName}"
             tvStatus != null -> tvStatus?.deviceName.orEmpty().ifBlank { effectiveIp }
             latency != null -> "${latency}ms • $effectiveIp"
             else -> effectiveIp
@@ -279,6 +284,8 @@ fun MobileTvRemoteScreen(
             isConnected = isWifiTvConnected,
             isBtGamepadConnected = btGamepadState.isConnected,
             btDeviceName = btGamepadState.connectedDeviceName,
+            btHidModeLabel = btModeShort,
+            btPacketsSent = btGamepadState.packetsSent,
             onOpenBtGamepadDialog = { showBtGamepadDialog = true },
             isGamepadImeSelected = tvStatus?.isGamepadImeSelected == true,
             isGamepadImeEnabled = tvStatus?.isGamepadImeEnabled == true,
@@ -500,12 +507,12 @@ fun MobileTvRemoteScreen(
         if (selectedTab == 1) {
             if (!btGamepadState.isConnected) {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = CyanAccent.copy(alpha = 0.12f)),
+                    colors = CardDefaults.cardColors(containerColor = AmberPending.copy(alpha = 0.14f)),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 4.dp)
-                        .border(1.dp, CyanAccent.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                        .border(1.dp, AmberPending.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
                 ) {
                     Row(
                         modifier = Modifier
@@ -517,18 +524,18 @@ fun MobileTvRemoteScreen(
                         Icon(
                             imageVector = Icons.Default.Bluetooth,
                             contentDescription = "Bluetooth Gamepad",
-                            tint = CyanAccent,
+                            tint = AmberPending,
                             modifier = Modifier.size(20.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "PPSSPP Control Mapping: Connect Bluetooth Gamepad",
-                                color = CyanAccent,
+                                text = "Wi-Fi Only (TV UI only — NOT PPSSPP)",
+                                color = AmberPending,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Bluetooth HID connect karein — TV par real physical PSP controller ban jayega aur ✕ ○ □ △ L1 R1 L2 R2 SELECT START SKIP & Analog sab kam karenge.",
+                                text = "PPSSPP me sab buttons chalane ke liye Connect BT karein (Default: ${btGamepadState.hidMode.label}). Pehle se paired ho to TV se 1 baar Forget/Unpair karke dubara pair karein.",
                                 color = TextSecondary,
                                 fontSize = 11.sp,
                                 lineHeight = 14.sp
@@ -545,13 +552,16 @@ fun MobileTvRemoteScreen(
                     }
                 }
             } else {
+                val hasTxFailure = btGamepadState.lastReportOk == false
+                val stripColor = if (hasTxFailure) CoralWarning else NeonEmerald
+                val modeTag = if (btGamepadState.hidMode == BtHidMode.KEYBOARD) "Keyboard" else "Gamepad"
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 4.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(NeonEmerald.copy(alpha = 0.14f))
-                        .border(1.dp, NeonEmerald.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .background(stripColor.copy(alpha = 0.14f))
+                        .border(1.dp, stripColor.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
                         .clickable { showBtGamepadDialog = true }
                         .padding(horizontal = 12.dp, vertical = 7.dp)
                         .testTag("psp_bt_connected_strip"),
@@ -566,12 +576,16 @@ fun MobileTvRemoteScreen(
                         Icon(
                             imageVector = Icons.Default.BluetoothConnected,
                             contentDescription = "Bluetooth Connected",
-                            tint = NeonEmerald,
+                            tint = stripColor,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "BT Gamepad Connected: ${btGamepadState.connectedDeviceName} • PPSSPP Ready ✓",
-                            color = NeonEmerald,
+                            text = if (hasTxFailure) {
+                                "BT $modeTag • TX Failed (${btGamepadState.packetsFailed}) — Tap to test/switch"
+                            } else {
+                                "BT $modeTag ✓ ${btGamepadState.connectedDeviceName} • TX OK: ${btGamepadState.packetsSent}"
+                            },
+                            color = stripColor,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,

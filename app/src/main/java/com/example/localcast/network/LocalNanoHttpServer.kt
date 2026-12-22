@@ -518,6 +518,20 @@ class LocalNanoHttpServer(
                             }
                         }
                     }
+                    // Extra fallback for Android TV / MediaStore entries whose statSize is temporarily unknown
+                    @Suppress("DEPRECATION")
+                    context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                            if (idx >= 0 && !cursor.isNull(idx)) {
+                                val path = cursor.getString(idx)
+                                if (!path.isNullOrBlank()) {
+                                    val file = java.io.File(path)
+                                    if (file.exists() && file.length() > 0L) return file.length()
+                                }
+                            }
+                        }
+                    }
                 } else if (contentUri.startsWith("file://") || contentUri.startsWith("/")) {
                     val path = if (contentUri.startsWith("file://")) Uri.parse(contentUri).path ?: "" else contentUri
                     val file = java.io.File(path)
@@ -554,10 +568,14 @@ class LocalNanoHttpServer(
 
         val totalLength = resolveMediaLength(mediaItem)
         val mimeType = mediaItem.mimeType.ifEmpty { "video/mp4" }
-        val rangeHeader = session.headers["range"]
+        val rangeHeader = session.headers.entries
+            .firstOrNull { it.key.equals("range", ignoreCase = true) }
+            ?.value
+            ?.trim()
 
         try {
             if (totalLength <= 0L) {
+                android.util.Log.w("LocalCastStream", "Unknown length for '${mediaItem.name}' (${mediaItem.id}); serving non-seekable chunked stream")
                 val stream = if (session.method == Method.GET) {
                     createRangeInputStream(mediaItem, 0L, Long.MAX_VALUE)
                 } else {
@@ -569,9 +587,9 @@ class LocalNanoHttpServer(
                 return resp
             }
 
-            if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
-                // Parse Range: bytes=start-end
-                val rangeSpec = rangeHeader.removePrefix("bytes=").trim()
+            if (rangeHeader != null && rangeHeader.startsWith("bytes=", ignoreCase = true)) {
+                // Parse Range: bytes=start-end (case-insensitive, RFC 7233 single range)
+                val rangeSpec = rangeHeader.substringAfter("=").substringBefore(",").trim()
                 val dashIdx = rangeSpec.indexOf('-')
                 var start = 0L
                 var end = totalLength - 1
@@ -589,7 +607,8 @@ class LocalNanoHttpServer(
                     }
                 }
 
-                if (start > end || start >= totalLength) {
+                if (start < 0L || start > end || start >= totalLength) {
+                    android.util.Log.w("LocalCastStream", "416 Range '$rangeHeader' out of bounds for '${mediaItem.name}' total=$totalLength")
                     val resp = newFixedLengthResponse(Status.RANGE_NOT_SATISFIABLE, "text/plain", null, 0)
                     resp.addHeader("Content-Range", "bytes */$totalLength")
                     resp.setKeepAlive(false)
@@ -627,6 +646,7 @@ class LocalNanoHttpServer(
                 return resp
             }
         } catch (e: Exception) {
+            android.util.Log.w("LocalCastStream", "Stream error for '${mediaItem.name}' range=$rangeHeader total=$totalLength: ${e.message}")
             val errResp = JSONObject().apply {
                 put("error", "Stream Error")
                 put("message", e.message ?: "Could not open media stream")
@@ -638,15 +658,19 @@ class LocalNanoHttpServer(
     private fun skipFully(input: InputStream, targetOffset: Long) {
         if (targetOffset <= 0L) return
         var remaining = targetOffset
-        val discard = ByteArray(16 * 1024)
+        val discard = ByteArray(64 * 1024)
         while (remaining > 0L) {
             val skipped = try { input.skip(remaining) } catch (_: Exception) { 0L }
             if (skipped > 0L) {
                 remaining -= skipped
             } else {
                 val read = input.read(discard, 0, remaining.coerceAtMost(discard.size.toLong()).toInt())
-                if (read <= 0) break
-                remaining -= read
+                if (read < 0) {
+                    throw java.io.EOFException("Stream ended before reaching requested byte offset $targetOffset (remaining=$remaining)")
+                }
+                if (read > 0) {
+                    remaining -= read
+                }
             }
         }
     }
@@ -662,37 +686,54 @@ class LocalNanoHttpServer(
                 if (pfd != null) {
                     val fis = java.io.FileInputStream(pfd.fileDescriptor)
                     if (offset > 0L) {
-                        fis.channel.position(offset)
+                        val channel = fis.channel
+                        channel.position(offset)
+                        val actualPos = channel.position()
+                        if (actualPos != offset) {
+                            throw java.io.IOException("FileChannel seek mismatch: expected=$offset actual=$actualPos")
+                        }
                     }
                     val buffered = java.io.BufferedInputStream(fis, 512 * 1024)
                     return BoundedInputStream(buffered, length, pfd)
                 }
-            } catch (_: Exception) {
+            } catch (seekErr: Exception) {
+                android.util.Log.w("LocalCastStream", "PFD seek fallback for '${item.name}' offset=$offset: ${seekErr.message}")
                 try { pfd?.close() } catch (_: Exception) {}
                 // Secondary stream fallback if PFD is non-seekable or not available
-                try {
-                    val input = context.contentResolver.openInputStream(uri)
-                    if (input != null) {
+                val input = context.contentResolver.openInputStream(uri)
+                if (input != null) {
+                    try {
                         skipFully(input, offset)
                         return BoundedInputStream(java.io.BufferedInputStream(input, 512 * 1024), length)
+                    } catch (skipErr: Exception) {
+                        try { input.close() } catch (_: Exception) {}
+                        throw skipErr
                     }
-                } catch (_: Exception) {}
+                }
             }
         }
 
         // 2. Direct file:// URI or local disk file path
         if (contentUri != null && (contentUri.startsWith("file://") || contentUri.startsWith("/"))) {
-            try {
-                val path = if (contentUri.startsWith("file://")) Uri.parse(contentUri).path ?: "" else contentUri
-                val file = java.io.File(path)
-                if (file.exists()) {
-                    val fis = java.io.FileInputStream(file)
+            val path = if (contentUri.startsWith("file://")) Uri.parse(contentUri).path ?: "" else contentUri
+            val file = java.io.File(path)
+            if (file.exists()) {
+                val fis = java.io.FileInputStream(file)
+                try {
                     if (offset > 0L) {
-                        fis.channel.position(offset)
+                        val channel = fis.channel
+                        channel.position(offset)
+                        val actualPos = channel.position()
+                        if (actualPos != offset) {
+                            throw java.io.IOException("Disk FileChannel seek mismatch: expected=$offset actual=$actualPos")
+                        }
                     }
                     return BoundedInputStream(java.io.BufferedInputStream(fis, 512 * 1024), length)
+                } catch (e: Exception) {
+                    try { fis.close() } catch (_: Exception) {}
+                    throw e
                 }
-            } catch (_: Exception) {}
+            }
         }
 
         // 3. Fallback to asset stream if packaged

@@ -261,6 +261,47 @@ object PlayerFactoryHelper {
         return contentUri
     }
 
+    /**
+     * Summary of video tracks inside the active MediaItem so the TV player can detect
+     * "audio plays, black screen because video codec is unsupported / unselected" cases.
+     */
+    data class VideoTrackStatus(
+        val hasVideoTrack: Boolean,
+        val hasSupportedVideoTrack: Boolean,
+        val hasSelectedVideoTrack: Boolean,
+        val videoCodecSummary: String
+    )
+
+    @OptIn(UnstableApi::class)
+    fun inspectVideoTrackStatus(tracks: androidx.media3.common.Tracks): VideoTrackStatus {
+        var hasVideo = false
+        var hasSupported = false
+        var hasSelected = false
+        val details = mutableListOf<String>()
+
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_VIDEO) continue
+            hasVideo = true
+            if (group.isSupported) hasSupported = true
+            if (group.isSelected) hasSelected = true
+            for (i in 0 until group.length) {
+                val fmt = group.getTrackFormat(i)
+                val mime = fmt.sampleMimeType.orEmpty().ifBlank { "unknown" }
+                val codec = fmt.codecs?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                val res = if (fmt.width > 0 && fmt.height > 0) " ${fmt.width}x${fmt.height}" else ""
+                val sup = if (group.isTrackSupported(i)) "OK" else "UNSUPPORTED"
+                details.add("$mime$codec$res [$sup]")
+            }
+        }
+
+        return VideoTrackStatus(
+            hasVideoTrack = hasVideo,
+            hasSupportedVideoTrack = hasSupported,
+            hasSelectedVideoTrack = hasSelected,
+            videoCodecSummary = details.joinToString(", ")
+        )
+    }
+
     fun isLocalUriReadable(context: Context, uriStr: String): Boolean {
         return try {
             when {

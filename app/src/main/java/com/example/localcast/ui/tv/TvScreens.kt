@@ -148,6 +148,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -186,6 +187,7 @@ import androidx.compose.ui.zIndex
 import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -2677,7 +2679,8 @@ fun TvVideoPlayerScreen(
     var pendingSeekJob by remember { mutableStateOf<Job?>(null) }
     val seekTimingRef = remember { LongArray(1) } // [0] = lastActualSeekAtMs (no recomposition overhead)
     val coroutineScope = rememberCoroutineScope()
-    val savedProgress = remember(activeVideo) { viewModel.getSavedPlayback(activeVideo) }
+    val playbackHistory by viewModel.playbackHistory.collectAsState()
+    val savedProgress = remember(activeVideo?.id, playbackHistory) { viewModel.getSavedPlayback(activeVideo) }
     var hasResumedInitially by remember(activeVideo?.id) { mutableStateOf(false) }
 
     val videoSortOrder by viewModel.videoSortOrder.collectAsState()
@@ -2783,6 +2786,14 @@ fun TvVideoPlayerScreen(
     }
 
     var useNativeFallback by remember(activeVideo?.id) { mutableStateOf(false) }
+    // Default to SurfaceView on Android TV so HEVC/10-bit/HDR/1080p/4K use the hardware video overlay plane
+    var useSurfaceView by remember(activeVideo?.id) { mutableStateOf(true) }
+    var hasRenderedFirstFrame by remember(activeVideo?.id, useNativeFallback, useSurfaceView) { mutableStateOf(false) }
+    var videoCodecWarning by remember(activeVideo?.id) { mutableStateOf<String?>(null) }
+    var blackScreenDialogText by remember(activeVideo?.id) { mutableStateOf<String?>(null) }
+    var seekFallbackTried by remember(activeVideo?.id) { mutableStateOf(false) }
+    var protectSavedResume by remember(activeVideo?.id) { mutableStateOf(false) }
+    var autoVideoFallbackAttempted by remember(activeVideo?.id) { mutableStateOf(false) }
     val nativeHandle = remember(activeVideo?.id) { NativePlayerHandle() }
     var lastKnownPositionMs by remember(activeVideo?.id) { mutableLongStateOf(0L) }
     var pendingResumePositionMs by remember(activeVideo?.id) { mutableStateOf<Long?>(null) }
@@ -2853,20 +2864,76 @@ fun TvVideoPlayerScreen(
         val now = System.currentTimeMillis()
         isSeekBurstActive = true
         pendingSeekJob?.cancel()
-        if (now - seekTimingRef[0] >= 95L) {
-            seekTimingRef[0] = now
-            seekActivePlayer(res.targetPositionMs)
+
+        // If ExoPlayer marks this stream unseekable (common on non-indexed MKV/AVI or chunked HTTP),
+        // avoid restarting at 0:00 — auto-try OEM Native MediaPlayer once at the exact target timestamp.
+        if (!useNativeFallback && !exoPlayer.isCurrentMediaItemSeekable && res.targetPositionMs > 5_000L) {
+            android.util.Log.w(
+                "TvPlayerSeek",
+                "Stream reported non-seekable in ExoPlayer (video=${activeVideo?.name}, target=${res.targetPositionMs}ms, dur=$effectiveDuration)"
+            )
+            protectSavedResume = true
+            if (!seekFallbackTried) {
+                seekFallbackTried = true
+                pendingResumePositionMs = res.targetPositionMs
+                isSeekNoticeSkip = false
+                seekTargetPreviewMs = null
+                seekNoticeText = "Switching to System Player for seek..."
+                seekNoticeSeq++
+                exoPlayer.stop()
+                useNativeFallback = true
+                isSeekBurstActive = false
+                return
+            } else {
+                isSeekNoticeSkip = false
+                seekTargetPreviewMs = null
+                seekNoticeText = "⚠ Seeking not supported for this stream"
+                seekNoticeSeq++
+                isSeekBurstActive = false
+                return
+            }
+        }
+
+        val capturedTarget = res.targetPositionMs
+        val runSeekAndVerify: () -> Unit = {
+            seekTimingRef[0] = System.currentTimeMillis()
+            seekActivePlayer(capturedTarget)
             pendingSeekJob = coroutineScope.launch {
                 delay(180L)
                 isSeekBurstActive = false
+                // Guard against silent snap-back to 0:00 after seeking past 10s
+                if (!useNativeFallback && capturedTarget > 10_000L) {
+                    delay(750L)
+                    val landedPos = exoPlayer.currentPosition
+                    if (exoPlayer.playbackState == Player.STATE_READY && landedPos < 2_500L) {
+                        android.util.Log.w(
+                            "TvPlayerSeek",
+                            "Seek snap-back detected! target=${capturedTarget}ms landed=${landedPos}ms seekable=${exoPlayer.isCurrentMediaItemSeekable} video=${activeVideo?.name}"
+                        )
+                        protectSavedResume = true
+                        if (!seekFallbackTried) {
+                            seekFallbackTried = true
+                            pendingResumePositionMs = capturedTarget
+                            isSeekNoticeSkip = false
+                            seekTargetPreviewMs = null
+                            seekNoticeText = "Switching to System Player for seek..."
+                            seekNoticeSeq++
+                            exoPlayer.stop()
+                            useNativeFallback = true
+                        }
+                    } else if (landedPos > 2_500L) {
+                        protectSavedResume = false
+                    }
+                }
             }
+        }
+
+        if (now - seekTimingRef[0] >= 95L) {
+            runSeekAndVerify()
         } else {
             pendingSeekJob = coroutineScope.launch {
                 delay(75L)
-                seekTimingRef[0] = System.currentTimeMillis()
-                seekActivePlayer(res.targetPositionMs)
-                delay(150L)
-                isSeekBurstActive = false
+                runSeekAndVerify()
             }
         }
     }
@@ -3091,10 +3158,38 @@ fun TvVideoPlayerScreen(
             return@DisposableEffect onDispose {}
         }
 
+        // Capture the video bound to this effect so switching episodes never writes old progress to the next episode
+        val effectVideo = activeVideo
+        val initialSavedResumeMs = if (!hasResumedInitially && savedProgress != null && savedProgress.positionMs > 2000L && !savedProgress.isCompleted) {
+            savedProgress.positionMs
+        } else {
+            0L
+        }
+        val startAtMs = when {
+            (pendingResumePositionMs ?: 0L) > 1000L -> pendingResumePositionMs!!
+            initialSavedResumeMs > 2000L -> initialSavedResumeMs
+            else -> 0L
+        }
+
         playerErrorMessage = null
+        blackScreenDialogText = null
+        hasRenderedFirstFrame = false
         isBuffering = true
         val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                hasRenderedFirstFrame = true
+                blackScreenDialogText = null
+                videoCodecWarning = null
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    android.util.Log.d("TvPlayerVideo", "VideoSize=${videoSize.width}x${videoSize.height} surface=$useSurfaceView")
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
+                android.util.Log.w("TvPlayerVideo", "ExoPlayer error=${error.errorCodeName} msg=${error.message} uri=$streamUri")
                 // 1. If playing a local file and fallback URI exists, try fallback URI first
                 if (attemptIndex == 0 && fallbackStreamUri.isNotBlank() && fallbackStreamUri != streamUri) {
                     attemptIndex = 1
@@ -3134,13 +3229,28 @@ fun TvVideoPlayerScreen(
                     realSubtitleTracks = subs
                     checkAndAutoSelectHindi(audios)
 
-                    // 1. Restore exact timestamp after a seamless auto-reconnect!
+                    val vStatus = PlayerFactoryHelper.inspectVideoTrackStatus(exoPlayer.currentTracks)
+                    if (vStatus.hasVideoTrack && !vStatus.hasSupportedVideoTrack) {
+                        videoCodecWarning = vStatus.videoCodecSummary
+                        android.util.Log.w("TvPlayerVideo", "Unsupported video track detected: ${vStatus.videoCodecSummary}")
+                    } else if (vStatus.hasVideoTrack && vStatus.hasSelectedVideoTrack) {
+                        videoCodecWarning = null
+                    }
+
+                    // 1. Restore exact timestamp after reconnect / fallback if player started near 0:00
                     val restoreTarget = pendingResumePositionMs
                     if (restoreTarget != null && restoreTarget > 1000L) {
                         val safeTarget = if (d != C.TIME_UNSET && d > 2000L) {
                             restoreTarget.coerceAtMost((d - 1500L).coerceAtLeast(0L))
                         } else restoreTarget
-                        exoPlayer.seekTo(safeTarget)
+                        if (exoPlayer.currentPosition < (safeTarget - 4000L).coerceAtLeast(0L)) {
+                            if (exoPlayer.isCurrentMediaItemSeekable) {
+                                exoPlayer.seekTo(safeTarget)
+                            } else {
+                                protectSavedResume = true
+                                android.util.Log.w("TvPlayerSeek", "Cannot restore $safeTarget ms: stream unseekable")
+                            }
+                        }
                         currentPositionMs = safeTarget
                         lastKnownPositionMs = safeTarget
                         pendingResumePositionMs = null
@@ -3153,9 +3263,25 @@ fun TvVideoPlayerScreen(
                         // 2. Auto-resume from saved Continue Watching position!
                         val targetPos = savedProgress.positionMs.coerceAtMost(if (d > 2000L) (d - 2000L).coerceAtLeast(0L) else savedProgress.positionMs)
                         if (targetPos > 0L) {
-                            exoPlayer.seekTo(targetPos)
-                            currentPositionMs = targetPos
-                            lastKnownPositionMs = targetPos
+                            val currentAt = exoPlayer.currentPosition
+                            val alreadyNearResume = currentAt >= (targetPos - 15_000L).coerceAtLeast(2_000L)
+                            if (!alreadyNearResume) {
+                                if (exoPlayer.isCurrentMediaItemSeekable) {
+                                    exoPlayer.seekTo(targetPos)
+                                } else {
+                                    protectSavedResume = true
+                                    android.util.Log.w("TvPlayerSeek", "Resume blocked: stream unseekable (target=$targetPos ms, uri=$streamUri)")
+                                    if (!seekFallbackTried) {
+                                        seekFallbackTried = true
+                                        pendingResumePositionMs = targetPos
+                                        exoPlayer.stop()
+                                        useNativeFallback = true
+                                        return
+                                    }
+                                }
+                            }
+                            currentPositionMs = if (alreadyNearResume) currentAt else targetPos
+                            lastKnownPositionMs = currentPositionMs
                             hasResumedInitially = true
                             isSeekNoticeSkip = false
                             seekTargetPreviewMs = null
@@ -3164,7 +3290,7 @@ fun TvVideoPlayerScreen(
                         }
                     }
                 } else if (state == Player.STATE_ENDED) {
-                    val finished = activeVideo
+                    val finished = effectVideo
                     if (finished != null && durationMs > 0L) {
                         viewModel.savePlaybackPosition(finished, durationMs, durationMs)
                     }
@@ -3195,16 +3321,31 @@ fun TvVideoPlayerScreen(
                 realAudioTracks = audios
                 realSubtitleTracks = subs
                 checkAndAutoSelectHindi(audios)
+                val vStatus = PlayerFactoryHelper.inspectVideoTrackStatus(tracks)
+                if (vStatus.hasVideoTrack && !vStatus.hasSupportedVideoTrack) {
+                    videoCodecWarning = vStatus.videoCodecSummary
+                    android.util.Log.w("TvPlayerVideo", "Track update: unsupported video codec: ${vStatus.videoCodecSummary}")
+                }
             }
         }
 
         exoPlayer.addListener(listener)
         if (streamUri.isNotEmpty()) {
             val exoItem = ExoMediaItem.fromUri(streamUri)
-            exoPlayer.setMediaItem(exoItem)
-            val preSeek = pendingResumePositionMs
-            if (preSeek != null && preSeek > 1000L) {
-                exoPlayer.seekTo(preSeek)
+            if (startAtMs > 1500L) {
+                // Start directly at resume/reconnect position so first HTTP request & frame land at the right spot
+                exoPlayer.setMediaItem(exoItem, startAtMs)
+                currentPositionMs = startAtMs
+                lastKnownPositionMs = startAtMs
+                hasResumedInitially = true
+                if (pendingResumePositionMs == null && initialSavedResumeMs > 2000L) {
+                    isSeekNoticeSkip = false
+                    seekTargetPreviewMs = null
+                    seekNoticeText = "▶ Resumed from ${savedProgress?.formattedPosition ?: ""}".trim()
+                    seekNoticeSeq++
+                }
+            } else {
+                exoPlayer.setMediaItem(exoItem)
             }
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
@@ -3216,10 +3357,11 @@ fun TvVideoPlayerScreen(
         onDispose {
             pendingSeekJob?.cancel()
             TvSeekManager.reset()
-            activeVideo?.let { v ->
+            effectVideo?.let { v ->
                 val finalPos = maxOf(exoPlayer.currentPosition, lastKnownPositionMs)
                 val finalDur = exoPlayer.duration.let { if (it != C.TIME_UNSET && it > 0L) it else durationMs }
-                if (finalPos > 1000L) {
+                val shouldProtect = protectSavedResume && (savedProgress?.positionMs ?: 0L) > 10_000L && finalPos < 10_000L
+                if (finalPos > 1000L && !shouldProtect) {
                     viewModel.savePlaybackPosition(v, finalPos, finalDur)
                 }
             }
@@ -3254,13 +3396,45 @@ fun TvVideoPlayerScreen(
         }
     }
 
+    // Black-Screen / Audio-Only Watchdog:
+    // If audio plays for > 3.2s with zero rendered video frames (e.g. HEVC/10-bit/HDR decoder quirk),
+    // automatically switch to OEM System Player (SurfaceView), and if still black show a clear fix overlay.
+    LaunchedEffect(isPlaying, isBuffering, hasRenderedFirstFrame, useNativeFallback, useSurfaceView, playerErrorMessage, activeVideo?.id, videoCodecWarning) {
+        if (isPlaying && !isBuffering && !hasRenderedFirstFrame && playerErrorMessage == null) {
+            val waitMs = if (videoCodecWarning != null) 900L else 3_200L
+            delay(waitMs)
+            if (isPlaying && !isBuffering && !hasRenderedFirstFrame && playerErrorMessage == null) {
+                val curPos = maxOf(getActivePositionMs(), lastKnownPositionMs)
+                android.util.Log.w(
+                    "TvPlayerVideo",
+                    "Audio playing with NO video frames! native=$useNativeFallback surface=$useSurfaceView codecWarn=$videoCodecWarning pos=$curPos"
+                )
+                if (!useNativeFallback && !autoVideoFallbackAttempted) {
+                    autoVideoFallbackAttempted = true
+                    pendingResumePositionMs = curPos.takeIf { it > 1500L }
+                    useSurfaceView = true
+                    exoPlayer.stop()
+                    useNativeFallback = true
+                    isSeekNoticeSkip = false
+                    seekTargetPreviewMs = null
+                    seekNoticeText = "Fixing video display (System Player)..."
+                    seekNoticeSeq++
+                } else {
+                    val codecMsg = videoCodecWarning?.let { "\nVideo track: $it" }.orEmpty()
+                    blackScreenDialogText = "Audio is playing, but this TV decoder produced no video frames.$codecMsg\nTry switching Video Engine or open in VLC / MX Player."
+                }
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             reconnectJob?.cancel()
             activeVideo?.let { v ->
                 val finalPos = maxOf(getActivePositionMs(), lastKnownPositionMs)
                 val finalDur = getActiveDurationMs()
-                if (finalPos > 1000L) {
+                val shouldProtect = protectSavedResume && (savedProgress?.positionMs ?: 0L) > 10_000L && finalPos < 10_000L
+                if (finalPos > 1000L && !shouldProtect) {
                     viewModel.savePlaybackPosition(v, finalPos, finalDur)
                 }
             }
@@ -3292,7 +3466,8 @@ fun TvVideoPlayerScreen(
                 }
                 tick++
                 // Persist resume checkpoint every 6 seconds (plus always on pause/exit) to reduce TV flash I/O
-                if (tick >= 12 && activeVideo != null && pos > 1000L) {
+                val shouldProtect = protectSavedResume && (savedProgress?.positionMs ?: 0L) > 10_000L && pos < 10_000L
+                if (tick >= 12 && activeVideo != null && pos > 1000L && !shouldProtect) {
                     tick = 0
                     viewModel.savePlaybackPosition(activeVideo!!, pos, dur)
                 }
@@ -3528,6 +3703,7 @@ fun TvVideoPlayerScreen(
                 startPositionMs = nativeStartMs,
                 keepScreenOn = keepAwake,
                 resizeModeIndex = resizeModeIndex,
+                useSurfaceView = useSurfaceView,
                 handle = nativeHandle,
                 onPrepared = { dur ->
                     if (dur > 0L) durationMs = dur
@@ -3537,6 +3713,11 @@ fun TvVideoPlayerScreen(
                 },
                 onPlayingChanged = { playing -> isPlaying = playing },
                 onBufferingChanged = { buf -> isBuffering = buf && !isSeekBurstActive },
+                onVideoFrameRendered = {
+                    hasRenderedFirstFrame = true
+                    blackScreenDialogText = null
+                    videoCodecWarning = null
+                },
                 onCompleted = { isPlaying = false },
                 onError = { nativeErr ->
                     if (isRemotePhoneStream && autoReconnectAttempt < 5) {
@@ -3549,44 +3730,52 @@ fun TvVideoPlayerScreen(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            // Media3 ExoPlayer TextureView (prevents black SurfaceView compositing on TV & Android dialogs)
-            AndroidView(
-                factory = { ctx ->
-                    val view = LayoutInflater.from(ctx).inflate(
-                        R.layout.localcast_texture_player_view,
-                        FrameLayout(ctx),
-                        false
-                    ) as PlayerView
-                    view.apply {
-                        player = exoPlayer
-                        useController = false
-                        isFocusable = false
-                        isFocusableInTouchMode = false
-                        resizeMode = actualResizeMode
-                        keepScreenOn = keepAwake
-                        setKeepContentOnPlayerReset(true)
-                        subtitleView?.apply {
-                            setApplyEmbeddedStyles(false)
-                            setStyle(
-                                androidx.media3.ui.CaptionStyleCompat(
-                                    android.graphics.Color.WHITE,
-                                    android.graphics.Color.TRANSPARENT,
-                                    android.graphics.Color.TRANSPARENT,
-                                    androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                                    android.graphics.Color.BLACK,
-                                    null
-                                )
-                            )
+            // Media3 ExoPlayer: SurfaceView default on TV (dedicated HW video overlay plane fixes black screen on HEVC/10-bit/HDR/1080p)
+            // Switching useSurfaceView cleanly re-inflates the PlayerView with TextureView if user prefers software compositing.
+            key(useSurfaceView) {
+                AndroidView(
+                    factory = { ctx ->
+                        val layoutRes = if (useSurfaceView) {
+                            R.layout.localcast_surface_player_view
+                        } else {
+                            R.layout.localcast_texture_player_view
                         }
-                    }
-                },
-                update = { playerView ->
-                    if (playerView.player !== exoPlayer) playerView.player = exoPlayer
-                    playerView.resizeMode = actualResizeMode
-                    playerView.keepScreenOn = keepAwake
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+                        val view = LayoutInflater.from(ctx).inflate(
+                            layoutRes,
+                            FrameLayout(ctx),
+                            false
+                        ) as PlayerView
+                        view.apply {
+                            player = exoPlayer
+                            useController = false
+                            isFocusable = false
+                            isFocusableInTouchMode = false
+                            resizeMode = actualResizeMode
+                            keepScreenOn = keepAwake
+                            setKeepContentOnPlayerReset(true)
+                            subtitleView?.apply {
+                                setApplyEmbeddedStyles(false)
+                                setStyle(
+                                    androidx.media3.ui.CaptionStyleCompat(
+                                        android.graphics.Color.WHITE,
+                                        android.graphics.Color.TRANSPARENT,
+                                        android.graphics.Color.TRANSPARENT,
+                                        androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                                        android.graphics.Color.BLACK,
+                                        null
+                                    )
+                                )
+                            }
+                        }
+                    },
+                    update = { playerView ->
+                        if (playerView.player !== exoPlayer) playerView.player = exoPlayer
+                        playerView.resizeMode = actualResizeMode
+                        playerView.keepScreenOn = keepAwake
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         // External Subtitle Overlay over TV Video Surface
@@ -3637,6 +3826,64 @@ fun TvVideoPlayerScreen(
                 color = CyanAccent,
                 modifier = Modifier.align(Alignment.Center)
             )
+        }
+
+        blackScreenDialogText?.takeIf { playerErrorMessage == null }?.let { diagMsg ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xEC121722)),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .widthIn(max = 560.dp)
+                    .padding(24.dp)
+                    .border(1.5.dp, AmberPending, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.Warning, contentDescription = null, tint = AmberPending, modifier = Modifier.size(36.dp))
+                    Text("Video Black Screen Detected", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.White)
+                    Text(diagMsg, style = MaterialTheme.typography.bodySmall, color = TextSecondary, textAlign = TextAlign.Center)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TvButton(
+                            text = if (useSurfaceView) "Try Texture" else "Try Surface",
+                            isPrimary = true,
+                            onClick = {
+                                pendingResumePositionMs = maxOf(getActivePositionMs(), lastKnownPositionMs).takeIf { it > 1000L }
+                                blackScreenDialogText = null
+                                hasRenderedFirstFrame = false
+                                useSurfaceView = !useSurfaceView
+                                useNativeFallback = false
+                                retryNonce++
+                            }
+                        )
+                        TvButton(
+                            text = "External Player",
+                            isPrimary = false,
+                            onClick = {
+                                if (streamUri.isNotBlank()) {
+                                    try {
+                                        val extIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                                            setDataAndType(Uri.parse(streamUri), activeVideo?.mimeType?.ifBlank { "video/*" } ?: "video/*")
+                                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(extIntent)
+                                    } catch (_: Exception) {
+                                        Toast.makeText(context, "Install VLC or MX Player on TV to play this codec.", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+                        )
+                        TvButton(
+                            text = "Dismiss",
+                            isPrimary = false,
+                            onClick = { blackScreenDialogText = null }
+                        )
+                    }
+                }
+            }
         }
 
         playerErrorMessage?.let { errMsg ->
@@ -3871,6 +4118,41 @@ fun TvVideoPlayerScreen(
                             ) {
                                 showQuickSubSyncBar = !showQuickSubSyncBar
                             }
+                        }
+                        TvNavPill(
+                            title = when {
+                                useNativeFallback -> "Video: System"
+                                useSurfaceView -> "Video: Surface"
+                                else -> "Video: Texture"
+                            },
+                            icon = Icons.Default.Tv
+                        ) {
+                            val curPos = maxOf(getActivePositionMs(), lastKnownPositionMs).takeIf { it > 1000L }
+                            pendingResumePositionMs = curPos
+                            blackScreenDialogText = null
+                            hasRenderedFirstFrame = false
+                            when {
+                                !useNativeFallback && useSurfaceView -> {
+                                    useSurfaceView = false
+                                    seekNoticeText = "Switched to Texture mode"
+                                }
+                                !useNativeFallback && !useSurfaceView -> {
+                                    useSurfaceView = true
+                                    exoPlayer.stop()
+                                    useNativeFallback = true
+                                    seekNoticeText = "Switched to System Player"
+                                }
+                                else -> {
+                                    useNativeFallback = false
+                                    useSurfaceView = true
+                                    retryNonce++
+                                    seekNoticeText = "Switched to Surface mode"
+                                }
+                            }
+                            isSeekNoticeSkip = false
+                            seekTargetPreviewMs = null
+                            seekNoticeSeq++
+                            hudInteractionSeq++
                         }
                         TvNavPill(
                             title = when (resizeModeIndex) {

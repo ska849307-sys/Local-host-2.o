@@ -133,6 +133,8 @@ fun FullScreenHorizontalPspGamepad(
     isConnected: Boolean,
     isBtGamepadConnected: Boolean = false,
     btDeviceName: String = "",
+    btHidModeLabel: String = "BT Gamepad",
+    btPacketsSent: Long = 0L,
     onOpenBtGamepadDialog: () -> Unit = {},
     isGamepadImeSelected: Boolean = false,
     isGamepadImeEnabled: Boolean = false,
@@ -501,7 +503,11 @@ fun FullScreenHorizontalPspGamepad(
                         .testTag("psp_fs_bt_gamepad_pill")
                 ) {
                     Text(
-                        text = if (isBtGamepadConnected) "BT Gamepad ✓" else "Connect BT",
+                        text = when {
+                            isBtGamepadConnected && btPacketsSent > 0L -> "$btHidModeLabel ✓ • $btPacketsSent"
+                            isBtGamepadConnected -> "$btHidModeLabel ✓"
+                            else -> "Connect BT (PPSSPP)"
+                        },
                         color = if (isBtGamepadConnected) NeonEmerald else AmberPending,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold
