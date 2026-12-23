@@ -36,7 +36,7 @@ class LocalCastGamepadImeService : InputMethodService() {
         instance = this
         _isImeRunning.value = true
         Log.i(TAG, "LocalCastGamepadImeService created and ready for PPSSPP/TV Gamepad input.")
-        if (LocalCastTvBackgroundService.instance == null) {
+        if (!LocalCastTvBackgroundService.isRemoteServerAlive) {
             TvBackgroundPermissionManager.startTvBackgroundService(applicationContext)
         }
     }

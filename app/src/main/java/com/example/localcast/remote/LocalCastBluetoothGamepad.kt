@@ -296,6 +296,9 @@ object LocalCastBluetoothGamepad {
     @Volatile
     private var pendingReRegisterForModeSwitch: Boolean = false
 
+    @Volatile
+    private var consecutiveFailures: Int = 0
+
     val isConnected: Boolean
         get() = _state.value.isConnected && connectedHost != null && hidDeviceProxy != null
 
@@ -837,9 +840,36 @@ object LocalCastBluetoothGamepad {
      * Dispatches any PSP button or D-Pad event over Bluetooth HID when connected.
      * Note: `HOME` is intentionally NOT swallowed here so TV Home keeps working reliably over Wi-Fi/A11y.
      */
+    @SuppressLint("MissingPermission")
     fun handlePspAction(action: TvRemoteAction, eventType: TvRemoteEventType): Boolean {
         if (!isConnected) return false
         if (action == TvRemoteAction.HOME) return false
+
+        // Guard against stale connectedHost where Android already tore down the HID L2CAP channel
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val hid = hidDeviceProxy as? BluetoothHidDevice
+            val host = connectedHost
+            if (hid != null && host != null) {
+                val liveState = try {
+                    hid.getConnectionState(host)
+                } catch (_: Exception) {
+                    BluetoothProfile.STATE_CONNECTED
+                }
+                if (liveState != BluetoothProfile.STATE_CONNECTED) {
+                    Log.w(TAG, "HID host no longer connected (state=$liveState); resetting state.")
+                    connectedHost = null
+                    _state.update {
+                        it.copy(
+                            connectionState = BtGamepadConnectionState.DISCONNECTED,
+                            connectedDeviceName = "",
+                            connectedDeviceAddress = "",
+                            statusMessage = "Bluetooth HID disconnected — tap TV name to reconnect"
+                        )
+                    }
+                    return false
+                }
+            }
+        }
 
         if (action == TvRemoteAction.GAME_RELEASE_ALL) {
             releaseAllInputs()
@@ -862,6 +892,15 @@ object LocalCastBluetoothGamepad {
         val ok = applyActionState(TvRemoteAction.GAME_CROSS, pressed = true)
         mainHandler.postDelayed({
             applyActionState(TvRemoteAction.GAME_CROSS, pressed = false)
+        }, 120L)
+        return ok
+    }
+
+    fun sendTestDpadDown(): Boolean {
+        if (!isConnected) return false
+        val ok = applyActionState(TvRemoteAction.DPAD_DOWN, pressed = true)
+        mainHandler.postDelayed({
+            applyActionState(TvRemoteAction.DPAD_DOWN, pressed = false)
         }, 120L)
         return ok
     }
@@ -1117,14 +1156,25 @@ object LocalCastBluetoothGamepad {
                 false
             }
             if (!ok) {
-                Log.w(TAG, "sendReport($label, mode=${_state.value.hidMode}, len=${report.size}) returned FALSE")
+                consecutiveFailures++
+                Log.w(TAG, "sendReport($label, mode=${_state.value.hidMode}, len=${report.size}) returned FALSE (streak=$consecutiveFailures)")
+            } else {
+                consecutiveFailures = 0
             }
+            val streak = consecutiveFailures
             _state.update {
                 it.copy(
                     packetsSent = if (ok) it.packetsSent + 1L else it.packetsSent,
                     packetsFailed = if (!ok) it.packetsFailed + 1L else it.packetsFailed,
                     lastReportOk = ok,
-                    lastSentLabel = label
+                    lastSentLabel = label,
+                    statusMessage = if (!ok && streak >= 2) {
+                        "TX Failed ($streak)! TV Bluetooth me Phone ko 1 baar Unpair/Forget karke dubara pair karein (${it.hidMode.label})."
+                    } else if (ok && it.packetsSent == 0L) {
+                        "TX Working ✓ (${it.hidMode.label}) — Ready for TV UI & PPSSPP!"
+                    } else {
+                        it.statusMessage
+                    }
                 )
             }
         }

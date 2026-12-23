@@ -69,6 +69,8 @@ class TvRemoteServer(
                     "application/json",
                     """{"pong":true,"time":${System.currentTimeMillis()},"device":"${Build.MODEL}"}"""
                 )
+                resp.setKeepAlive(false)
+                resp.addHeader("Connection", "close")
                 addCors(resp)
                 resp
             }
@@ -84,15 +86,20 @@ class TvRemoteServer(
                 val json = JSONObject().apply {
                     put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
                     put("model", Build.MODEL)
+                    put("isBackgroundServiceRunning", LocalCastTvBackgroundService.isRemoteServerAlive)
                     put("isAccessibilityEnabled", LocalCastTvAccessibilityService.isRunning || TvBackgroundPermissionManager.isAccessibilityServiceEnabled(context))
+                    put("isAccessibilityServiceRunning", LocalCastTvAccessibilityService.isRunning)
                     put("isBatteryOptimizationIgnored", TvBackgroundPermissionManager.isBatteryOptimizationIgnored(context))
                     put("isGamepadImeEnabled", imeEnabled)
                     put("isGamepadImeSelected", imeSelected)
+                    put("hasGamepadInputConnection", LocalCastGamepadImeService.hasInputConnection.value)
                     put("activeApp", a11y?.getForegroundAppLabel() ?: "LocalCast")
                     put("volumePercent", volPercent)
                     put("apiLevel", Build.VERSION.SDK_INT)
                 }
                 val resp = newFixedLengthResponse(Response.Status.OK, "application/json", json.toString())
+                resp.setKeepAlive(false)
+                resp.addHeader("Connection", "close")
                 addCors(resp)
                 resp
             }
@@ -114,15 +121,19 @@ class TvRemoteServer(
                         "application/json",
                         """{"success":true,"action":"${cmd.action.code}","eventType":"${cmd.eventType.code}"}"""
                     )
-                    resp.setKeepAlive(true)
+                    resp.setKeepAlive(false)
+                    resp.addHeader("Connection", "close")
                     addCors(resp)
                     resp
                 } else {
+                    Log.w(TAG, "Invalid remote payload received (len=${postData.length})")
                     val resp = newFixedLengthResponse(
                         Response.Status.BAD_REQUEST,
                         "application/json",
                         """{"success":false,"error":"Invalid command payload"}"""
                     )
+                    resp.setKeepAlive(false)
+                    resp.addHeader("Connection", "close")
                     addCors(resp)
                     resp
                 }

@@ -388,6 +388,9 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     private val _remoteLatency = MutableStateFlow<Long?>(null)
     val remoteLatency: StateFlow<Long?> = _remoteLatency.asStateFlow()
 
+    private val _remoteErrorMessage = MutableStateFlow<String?>(null)
+    val remoteErrorMessage: StateFlow<String?> = _remoteErrorMessage.asStateFlow()
+
     private val _tvStatusInfo = MutableStateFlow<TvStatusInfo?>(null)
     val tvStatusInfo: StateFlow<TvStatusInfo?> = _tvStatusInfo.asStateFlow()
 
@@ -416,14 +419,23 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     private val remoteCommandQueue = Channel<Pair<String, TvRemoteCommand>>(Channel.UNLIMITED)
     private val remoteCommandConsumer: Job = viewModelScope.launch(Dispatchers.IO) {
         for ((cleanIp, cmd) in remoteCommandQueue) {
+            if (cleanIp.isBlank()) continue
             val start = System.currentTimeMillis()
-            if (cleanIp == "127.0.0.1" || cleanIp == _serverInfo.value.ipAddress) {
+            val localIp = _serverInfo.value.ipAddress
+            if (cleanIp == "127.0.0.1" || (localIp.isNotBlank() && cleanIp == localIp)) {
                 onTvRemoteCommand(cmd)
                 _remoteLatency.value = 1L
+                _remoteErrorMessage.value = null
             } else {
                 val res = tvRemoteClient.sendCommand(cleanIp, 8088, cmd)
                 if (res.isSuccess) {
                     _remoteLatency.value = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                    _remoteErrorMessage.value = null
+                } else {
+                    _remoteLatency.value = null
+                    _tvStatusInfo.value = null
+                    val reason = res.exceptionOrNull()?.message?.take(60) ?: "No response"
+                    _remoteErrorMessage.value = "TV unreachable ($cleanIp:8088) — $reason"
                 }
             }
         }
@@ -1636,9 +1648,15 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
             .ifBlank { _tvHost.value }
         if (cleanIp.isBlank()) return
         viewModelScope.launch {
-            tvRemoteClient.pingTv(cleanIp, 8088).onSuccess { ms ->
-                _remoteLatency.value = ms
-            }
+            tvRemoteClient.pingTv(cleanIp, 8088)
+                .onSuccess { ms ->
+                    _remoteLatency.value = ms
+                    _remoteErrorMessage.value = null
+                }
+                .onFailure { err ->
+                    _remoteLatency.value = null
+                    _remoteErrorMessage.value = "TV unreachable ($cleanIp:8088) — ${err.message?.take(60) ?: "Timeout"}"
+                }
         }
     }
 
@@ -1650,9 +1668,18 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
             .ifBlank { _tvHost.value }
         if (cleanIp.isBlank()) return
         viewModelScope.launch {
-            tvRemoteClient.getTvStatus(cleanIp, 8088).onSuccess { status ->
-                _tvStatusInfo.value = status
-            }
+            tvRemoteClient.getTvStatus(cleanIp, 8088)
+                .onSuccess { status ->
+                    _tvStatusInfo.value = status
+                    _remoteErrorMessage.value = null
+                }
+                .onFailure { err ->
+                    _tvStatusInfo.value = null
+                    if (cleanIp != "127.0.0.1") {
+                        _remoteErrorMessage.value = "TV remote offline ($cleanIp:8088) — Open LocalCast on TV or tap Auto-Find"
+                    }
+                    Log.w(TAG, "checkTvStatus($cleanIp) failed: ${err.message}")
+                }
         }
     }
 
@@ -1674,10 +1701,9 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         _isTvAccessibilityEnabled.value =
             LocalCastTvAccessibilityService.isRunning || TvBackgroundPermissionManager.isAccessibilityServiceEnabled(context)
         _isTvBatteryOptIgnored.value = TvBackgroundPermissionManager.isBatteryOptimizationIgnored(context)
-        _isTvBackgroundServiceRunning.value = LocalCastTvBackgroundService.instance != null
+        _isTvBackgroundServiceRunning.value = LocalCastTvBackgroundService.isRemoteServerAlive
         _isTvGamepadImeEnabled.value = TvBackgroundPermissionManager.isGamepadImeEnabled(context)
-        _isTvGamepadImeSelected.value =
-            LocalCastGamepadImeService.isRunning || TvBackgroundPermissionManager.isGamepadImeSelected(context)
+        _isTvGamepadImeSelected.value = TvBackgroundPermissionManager.isGamepadImeSelected(context)
     }
 
     fun openTvAccessibilitySettings(context: Context) {

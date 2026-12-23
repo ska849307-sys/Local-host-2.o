@@ -93,7 +93,6 @@ object TvBackgroundPermissionManager {
      * Check if LocalCast PSP Gamepad IME is enabled in Android TV Keyboard settings.
      */
     fun isGamepadImeEnabled(context: Context): Boolean {
-        if (LocalCastGamepadImeService.isRunning) return true
         return try {
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return false
             val targetClass = LocalCastGamepadImeService::class.java.name
@@ -102,7 +101,7 @@ object TvBackgroundPermissionManager {
                     (info.serviceName == targetClass || info.id.contains("LocalCastGamepadImeService"))
             }
         } catch (_: Exception) {
-            false
+            LocalCastGamepadImeService.isRunning
         }
     }
 
@@ -110,7 +109,6 @@ object TvBackgroundPermissionManager {
      * Check if LocalCast PSP Gamepad IME is currently selected as the active input method on TV.
      */
     fun isGamepadImeSelected(context: Context): Boolean {
-        if (LocalCastGamepadImeService.isRunning) return true
         return try {
             val defaultIme = Settings.Secure.getString(
                 context.contentResolver,

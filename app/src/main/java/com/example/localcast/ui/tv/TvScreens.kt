@@ -33,7 +33,9 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.HorizontalDivider
+import com.example.localcast.util.ExternalVideoPlayerHelper
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -2802,6 +2804,7 @@ fun TvVideoPlayerScreen(
     var reconnectJob by remember { mutableStateOf<Job?>(null) }
 
     var playerErrorMessage by remember { mutableStateOf<String?>(null) }
+    var showExternalPlayerPicker by remember(activeVideo?.id) { mutableStateOf(false) }
     var attemptIndex by remember(activeVideo?.id) { mutableIntStateOf(0) }
     var retryNonce by remember(activeVideo?.id) { mutableIntStateOf(0) }
 
@@ -2887,7 +2890,7 @@ fun TvVideoPlayerScreen(
             } else {
                 isSeekNoticeSkip = false
                 seekTargetPreviewMs = null
-                seekNoticeText = "⚠ Seeking not supported for this stream"
+                seekNoticeText = "⚠ Seeking not supported — try Play in Other App (VLC / MX)"
                 seekNoticeSeq++
                 isSeekBurstActive = false
                 return
@@ -3501,8 +3504,8 @@ fun TvVideoPlayerScreen(
     }
 
     // Re-anchor D-pad focus to the root player container whenever HUD auto-hides or dialogs close
-    LaunchedEffect(showControls, showSlidePanel, showDownloadStoragePicker) {
-        if (!showControls && !showSlidePanel && !showDownloadStoragePicker) {
+    LaunchedEffect(showControls, showSlidePanel, showDownloadStoragePicker, showExternalPlayerPicker) {
+        if (!showControls && !showSlidePanel && !showDownloadStoragePicker && !showExternalPlayerPicker) {
             delay(50)
             try {
                 playerFocusRequester.requestFocus()
@@ -3513,7 +3516,7 @@ fun TvVideoPlayerScreen(
     // Collect Phone-to-TV Remote skip & playback commands directly so remote skip works smoothly even with UI hidden
     LaunchedEffect(Unit) {
         viewModel.remoteKeyEventFlow.collect { cmd ->
-            if (!showSlidePanel && !showDownloadStoragePicker) {
+            if (!showSlidePanel && !showDownloadStoragePicker && !showExternalPlayerPicker) {
                 when (cmd.action) {
                     TvRemoteAction.SEEK_FORWARD -> triggerSmoothSkip(forward = true, isUiVisible = showControls)
                     TvRemoteAction.SEEK_BACKWARD -> triggerSmoothSkip(forward = false, isUiVisible = showControls)
@@ -3581,7 +3584,7 @@ fun TvVideoPlayerScreen(
             .focusRequester(playerFocusRequester)
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.type == KeyEventType.KeyDown && !showSlidePanel && !showDownloadStoragePicker) {
+                if (keyEvent.type == KeyEventType.KeyDown && !showSlidePanel && !showDownloadStoragePicker && !showExternalPlayerPicker) {
                     when (keyEvent.key) {
                         Key.MediaRewind -> {
                             triggerSmoothSkip(forward = false, isUiVisible = showControls)
@@ -3609,7 +3612,7 @@ fun TvVideoPlayerScreen(
             }
             .onKeyEvent { keyEvent ->
                 if (keyEvent.type == KeyEventType.KeyDown) {
-                    if (showDownloadStoragePicker) {
+                    if (showDownloadStoragePicker || showExternalPlayerPicker) {
                         false
                     } else if (showSlidePanel) {
                         // When right slide bar is open, handle Back / Escape to close panel
@@ -3821,6 +3824,27 @@ fun TvVideoPlayerScreen(
             )
         }
 
+        val resolveExternalResumeMs: () -> Long = {
+            val activePos = getActivePositionMs()
+            val savedUnfinished = savedProgress?.takeIf { !it.isCompleted }?.positionMs ?: 0L
+            maxOf(activePos, lastKnownPositionMs, pendingResumePositionMs ?: 0L, savedUnfinished)
+        }
+        val openExternalPlayerPicker: () -> Unit = {
+            if (streamUri.isBlank()) {
+                Toast.makeText(context, "Video stream is not ready yet.", Toast.LENGTH_SHORT).show()
+            } else {
+                val savePos = resolveExternalResumeMs()
+                if (savePos > 1000L) {
+                    activeVideo?.let { v -> viewModel.savePlaybackPosition(v, savePos, getActiveDurationMs()) }
+                }
+                pauseActivePlayer()
+                showSlidePanel = false
+                showControls = false
+                blackScreenDialogText = null
+                showExternalPlayerPicker = true
+            }
+        }
+
         if (isBuffering && playerErrorMessage == null) {
             CircularProgressIndicator(
                 color = CyanAccent,
@@ -3834,7 +3858,7 @@ fun TvVideoPlayerScreen(
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .widthIn(max = 560.dp)
+                    .widthIn(max = 640.dp)
                     .padding(24.dp)
                     .border(1.5.dp, AmberPending, RoundedCornerShape(18.dp))
             ) {
@@ -3860,21 +3884,11 @@ fun TvVideoPlayerScreen(
                             }
                         )
                         TvButton(
-                            text = "External Player",
+                            text = "Play in Other App",
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
                             isPrimary = false,
-                            onClick = {
-                                if (streamUri.isNotBlank()) {
-                                    try {
-                                        val extIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                                            setDataAndType(Uri.parse(streamUri), activeVideo?.mimeType?.ifBlank { "video/*" } ?: "video/*")
-                                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        context.startActivity(extIntent)
-                                    } catch (_: Exception) {
-                                        Toast.makeText(context, "Install VLC or MX Player on TV to play this codec.", Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                            }
+                            onClick = openExternalPlayerPicker,
+                            modifier = Modifier.testTag("tv_black_screen_open_other_player_btn")
                         )
                         TvButton(
                             text = "Dismiss",
@@ -3892,7 +3906,7 @@ fun TvVideoPlayerScreen(
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .widthIn(max = 520.dp)
+                    .widthIn(max = 640.dp)
                     .padding(24.dp)
                     .border(1.5.dp, CoralWarning, RoundedCornerShape(18.dp))
             ) {
@@ -3904,11 +3918,18 @@ fun TvVideoPlayerScreen(
                     Icon(Icons.Default.Warning, contentDescription = null, tint = CoralWarning, modifier = Modifier.size(40.dp))
                     Text("Playback Error", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.White)
                     Text(errMsg, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, textAlign = TextAlign.Center)
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TvButton(
+                            text = "Play in Other App",
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            isPrimary = true,
+                            onClick = openExternalPlayerPicker,
+                            modifier = Modifier.testTag("tv_error_open_other_player_btn")
+                        )
                         TvButton(
                             text = "Retry Playback",
                             icon = Icons.Default.Refresh,
-                            isPrimary = true,
+                            isPrimary = false,
                             onClick = {
                                 useNativeFallback = false
                                 autoReconnectAttempt = 0
@@ -4864,6 +4885,28 @@ fun TvVideoPlayerScreen(
                                 SubtitleManager.saveOffset(context, subtitleVideoKey, 0L)
                             }
                         )
+
+                        HorizontalDivider(color = DarkBorder, modifier = Modifier.padding(vertical = 6.dp))
+
+                        Text(
+                            text = "OPEN IN OTHER PLAYER",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = CyanAccent
+                        )
+                        Text(
+                            text = "Play directly in VLC, MX Player, Nova, Just Player, Kodi, or any installed TV video app.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        TvButton(
+                            text = "Play in Other App (VLC / MX)",
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            isPrimary = false,
+                            onClick = openExternalPlayerPicker,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tv_play_in_other_app_btn")
+                        )
                     }
                 }
             }
@@ -4891,6 +4934,47 @@ fun TvVideoPlayerScreen(
                 onDismiss = {
                     showDownloadStoragePicker = false
                     pendingDownloadItem = null
+                    try {
+                        playerFocusRequester.requestFocus()
+                    } catch (_: Exception) {}
+                }
+            )
+        }
+
+        if (showExternalPlayerPicker) {
+            val resumeForExternal = resolveExternalResumeMs()
+            TvExternalPlayerPickerDialog(
+                videoTitle = activeVideo?.name.orEmpty(),
+                streamUri = streamUri,
+                resumePositionMs = resumeForExternal,
+                onSelectPlayer = { chosenPlayer ->
+                    showExternalPlayerPicker = false
+                    if (streamUri.isBlank()) {
+                        Toast.makeText(context, "Video stream is not ready yet.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        if (resumeForExternal > 1000L) {
+                            activeVideo?.let { v -> viewModel.savePlaybackPosition(v, resumeForExternal, getActiveDurationMs()) }
+                        }
+                        val launchResult = ExternalVideoPlayerHelper.launchInPlayer(
+                            context = context,
+                            player = chosenPlayer,
+                            streamUri = streamUri,
+                            title = activeVideo?.name.orEmpty(),
+                            resumePositionMs = resumeForExternal
+                        )
+                        launchResult.onSuccess {
+                            pauseActivePlayer()
+                        }.onFailure {
+                            Toast.makeText(
+                                context,
+                                "Could not open ${chosenPlayer?.appName ?: "external player"}. Try VLC or MX Player.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                },
+                onDismiss = {
+                    showExternalPlayerPicker = false
                     try {
                         playerFocusRequester.requestFocus()
                     } catch (_: Exception) {}
@@ -7131,6 +7215,9 @@ fun TvMainContainer(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                if (!com.example.localcast.remote.LocalCastTvBackgroundService.isRemoteServerAlive) {
+                    viewModel.startTvBackgroundService(context)
+                }
                 viewModel.checkTvBackgroundPermissions(context)
                 viewModel.refreshTvReceivedFiles()
                 viewModel.checkAndRefreshTvMediaIfChanged()

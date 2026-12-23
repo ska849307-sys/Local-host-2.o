@@ -13,11 +13,11 @@ import java.util.concurrent.TimeUnit
 class TvRemoteClient {
 
     private val client = OkHttpClient.Builder()
-        .connectionPool(okhttp3.ConnectionPool(4, 30, TimeUnit.SECONDS))
-        .connectTimeout(1500, TimeUnit.MILLISECONDS)
-        .readTimeout(1500, TimeUnit.MILLISECONDS)
-        .writeTimeout(1500, TimeUnit.MILLISECONDS)
-        .retryOnConnectionFailure(false)
+        .connectionPool(okhttp3.ConnectionPool(2, 10, TimeUnit.SECONDS))
+        .connectTimeout(2000, TimeUnit.MILLISECONDS)
+        .readTimeout(2000, TimeUnit.MILLISECONDS)
+        .writeTimeout(2000, TimeUnit.MILLISECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -33,6 +33,7 @@ class TvRemoteClient {
             val body = command.toJson().toRequestBody(jsonMediaType)
             val request = Request.Builder()
                 .url(url)
+                .header("Connection", "close")
                 .post(body)
                 .build()
 
@@ -56,7 +57,11 @@ class TvRemoteClient {
         val startTime = System.currentTimeMillis()
         try {
             val url = "http://$cleanIp:$port/api/v1/tv/ping"
-            val request = Request.Builder().url(url).get().build()
+            val request = Request.Builder()
+                .url(url)
+                .header("Connection", "close")
+                .get()
+                .build()
             client.newCall(request).execute().use { response ->
                 if (response.isSuccessful) {
                     val latency = System.currentTimeMillis() - startTime
@@ -76,7 +81,11 @@ class TvRemoteClient {
 
         try {
             val url = "http://$cleanIp:$port/api/v1/tv/status"
-            val request = Request.Builder().url(url).get().build()
+            val request = Request.Builder()
+                .url(url)
+                .header("Connection", "close")
+                .get()
+                .build()
             client.newCall(request).execute().use { response ->
                 if (response.isSuccessful) {
                     val raw = response.body?.string() ?: "{}"
@@ -84,11 +93,16 @@ class TvRemoteClient {
                     val status = TvStatusInfo(
                         deviceName = json.optString("deviceName", "Android TV"),
                         ipAddress = cleanIp,
-                        isBackgroundActive = true,
+                        isBackgroundActive = json.optBoolean("isBackgroundServiceRunning", true),
                         isAccessibilityEnabled = json.optBoolean("isAccessibilityEnabled", false),
+                        isAccessibilityServiceRunning = json.optBoolean(
+                            "isAccessibilityServiceRunning",
+                            json.optBoolean("isAccessibilityEnabled", false)
+                        ),
                         isBatteryOptimizationIgnored = json.optBoolean("isBatteryOptimizationIgnored", false),
                         isGamepadImeEnabled = json.optBoolean("isGamepadImeEnabled", false),
                         isGamepadImeSelected = json.optBoolean("isGamepadImeSelected", false),
+                        hasGamepadInputConnection = json.optBoolean("hasGamepadInputConnection", false),
                         activeAppOrScreen = json.optString("activeApp", "Android TV"),
                         volumeLevel = json.optInt("volumePercent", 50)
                     )

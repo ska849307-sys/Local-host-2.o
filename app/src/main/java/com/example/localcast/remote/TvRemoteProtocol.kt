@@ -142,9 +142,11 @@ data class TvStatusInfo(
     val ipAddress: String = "",
     val isBackgroundActive: Boolean = false,
     val isAccessibilityEnabled: Boolean = false,
+    val isAccessibilityServiceRunning: Boolean = false,
     val isBatteryOptimizationIgnored: Boolean = false,
     val isGamepadImeEnabled: Boolean = false,
     val isGamepadImeSelected: Boolean = false,
+    val hasGamepadInputConnection: Boolean = false,
     val activeAppOrScreen: String = "LocalCast",
     val volumeLevel: Int = 50,
     val isMuted: Boolean = false

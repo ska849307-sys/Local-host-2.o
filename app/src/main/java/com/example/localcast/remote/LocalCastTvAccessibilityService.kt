@@ -48,7 +48,7 @@ class LocalCastTvAccessibilityService : AccessibilityService() {
         _isServiceActive.value = true
         Log.i(TAG, "LocalCastTvAccessibilityService connected and ready to control TV system.")
         // Ensure persistent TV Remote HTTP receiver stays active across all apps & TV Home
-        if (LocalCastTvBackgroundService.instance == null) {
+        if (!LocalCastTvBackgroundService.isRemoteServerAlive) {
             TvBackgroundPermissionManager.startTvBackgroundService(applicationContext)
         }
     }

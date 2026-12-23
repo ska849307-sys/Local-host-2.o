@@ -349,25 +349,41 @@ fun BluetoothGamepadConnectDialog(
                         Button(
                             onClick = { LocalCastBluetoothGamepad.sendTestPulse() },
                             colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f).testTag("bt_gamepad_test_pulse_button")
                         ) {
                             Text(
-                                text = if (btState.hidMode == BtHidMode.KEYBOARD) "Test Key (Z)" else "Test BTN_A",
+                                text = if (btState.hidMode == BtHidMode.KEYBOARD) "Test Z (✕)" else "Test BTN_A",
                                 color = Color.Black,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
+                            )
+                        }
+                        Button(
+                            onClick = { LocalCastBluetoothGamepad.sendTestDpadDown() },
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).testTag("bt_gamepad_test_down_button")
+                        ) {
+                            Text(
+                                text = "Test ▼",
+                                color = Color.Black,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
                             )
                         }
                         if (isWifiTvConnected) {
                             OutlinedButton(
                                 onClick = onOpenTvBluetoothSettings,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.weight(1f).testTag("bt_gamepad_open_tv_bt_connected_button")
                             ) {
-                                Text("TV Bluetooth", color = AmberPending, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("TV BT", color = AmberPending, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                         }
                     }

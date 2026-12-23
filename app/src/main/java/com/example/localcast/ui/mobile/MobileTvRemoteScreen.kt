@@ -173,7 +173,10 @@ fun MobileTvRemoteScreen(
     val tvHost by viewModel.tvHost.collectAsState()
     val serverInfo by viewModel.serverInfo.collectAsState()
     val latency by viewModel.remoteLatency.collectAsState()
+    val remoteErrorMessage by viewModel.remoteErrorMessage.collectAsState()
     val tvStatus by viewModel.tvStatusInfo.collectAsState()
+    val isScanningTvs by viewModel.isScanningTvs.collectAsState()
+    val discoveredTvs by viewModel.discoveredTvReceivers.collectAsState()
     val gamepadCustom by viewModel.gamepadCustomization.collectAsState()
     val pspHudState by viewModel.pspHudState.collectAsState()
     val btGamepadState by LocalCastBluetoothGamepad.state.collectAsState()
@@ -183,14 +186,34 @@ fun MobileTvRemoteScreen(
         targetTvIp.ifBlank { firstConnectedIp }.ifBlank { tvHost }.ifBlank { "127.0.0.1" }
     }
 
-    var ipDraft by remember(effectiveIp) { mutableStateOf(if (effectiveIp == "127.0.0.1" && targetTvIp.isBlank()) "" else effectiveIp) }
+    var ipDraft by remember { mutableStateOf(if (effectiveIp == "127.0.0.1" && targetTvIp.isBlank()) "" else effectiveIp) }
     var selectedTab by remember { mutableIntStateOf(0) }
     var isPspFullScreen by remember { mutableStateOf(false) }
     var startInHudEditMode by remember { mutableStateOf(false) }
     var showBtGamepadDialog by remember { mutableStateOf(false) }
 
+    val ipv4Regex = remember { Regex("^((25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1?\\d?\\d)$") }
+
+    // Keep ipDraft synced when a TV auto-connects or is discovered on Wi-Fi
+    LaunchedEffect(targetTvIp, firstConnectedIp) {
+        val candidate = targetTvIp.ifBlank { firstConnectedIp }
+        if (candidate.isNotBlank() && candidate != "127.0.0.1" && ipDraft.isBlank()) {
+            ipDraft = candidate
+        }
+    }
+
+    LaunchedEffect(discoveredTvs) {
+        val best = discoveredTvs.firstOrNull()
+        if (best != null && (targetTvIp.isBlank() || remoteErrorMessage != null)) {
+            ipDraft = best.ipAddress
+            viewModel.setTargetTvIp(best.ipAddress)
+            viewModel.pingConnectedTv(best.ipAddress)
+            viewModel.checkTvStatus(best.ipAddress)
+        }
+    }
+
     LaunchedEffect(effectiveIp) {
-        if (effectiveIp.isNotBlank() && effectiveIp != "127.0.0.1") {
+        if (effectiveIp.isNotBlank() && effectiveIp != "127.0.0.1" && ipv4Regex.matches(effectiveIp)) {
             viewModel.checkTvStatus(effectiveIp)
         }
     }
@@ -241,10 +264,11 @@ fun MobileTvRemoteScreen(
             triggerHapticTap(context, false)
         }
         // Primary path: Hardware Bluetooth HID Gamepad (100% native PPSSPP Control Mapping & Gameplay!)
-        if (LocalCastBluetoothGamepad.handlePspAction(action, eventType)) {
+        val btBroken = btGamepadState.packetsSent == 0L && btGamepadState.packetsFailed >= 2L
+        if (!btBroken && LocalCastBluetoothGamepad.handlePspAction(action, eventType)) {
             return
         }
-        // Fallback path when Bluetooth Gamepad isn't connected yet: Wi-Fi remote
+        // Fallback path when Bluetooth Gamepad isn't connected yet or TX is failing: Wi-Fi remote
         send(
             action = action,
             eventType = eventType,
@@ -426,9 +450,12 @@ fun MobileTvRemoteScreen(
                     value = ipDraft,
                     onValueChange = {
                         ipDraft = it
-                        viewModel.setTargetTvIp(it)
+                        val trimmed = it.trim()
+                        if (trimmed.isEmpty() || ipv4Regex.matches(trimmed)) {
+                            viewModel.setTargetTvIp(trimmed)
+                        }
                     },
-                    placeholder = { Text("TV IP (e.g. 192.168.1.50 or blank=this screen)", color = TextMuted, fontSize = 12.sp) },
+                    placeholder = { Text("TV IP (e.g. 192.168.1.50)", color = TextMuted, fontSize = 12.sp) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = CyanAccent,
@@ -448,12 +475,64 @@ fun MobileTvRemoteScreen(
                         viewModel.checkTvStatus(dest)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier.testTag("remote_ping_button")
                 ) {
                     Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(if (latency != null) "${latency}ms" else "Ping", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // Real-time TV Unreachable Banner with 1-tap Auto-Find TV scan
+        if (remoteErrorMessage != null) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = CoralWarning.copy(alpha = 0.14f)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .border(1.dp, CoralWarning.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "TV Remote Not Connected",
+                            color = CoralWarning,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = remoteErrorMessage.orEmpty(),
+                            color = TextSecondary,
+                            fontSize = 10.sp,
+                            lineHeight = 13.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = { viewModel.scanForTvReceivers() },
+                        enabled = !isScanningTvs,
+                        colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("remote_autofind_tv_button")
+                    ) {
+                        Text(
+                            text = if (isScanningTvs) "Scanning..." else "Auto-Find TV",
+                            color = Color.Black,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

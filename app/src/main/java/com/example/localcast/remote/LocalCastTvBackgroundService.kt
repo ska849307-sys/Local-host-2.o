@@ -30,45 +30,97 @@ class LocalCastTvBackgroundService : Service() {
         Log.i(TAG, "LocalCastTvBackgroundService onCreate")
 
         createNotificationChannel()
-        val notification = buildForegroundNotification()
+        startForegroundSafe()
+        acquireLocksSafe()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            } else {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        // Start TV Remote HTTP Server on port 8088 regardless of foreground promotion result
+        ensureRemoteServerRunning()
+    }
+
+    private fun startForegroundSafe() {
+        val notification = buildForegroundNotification()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            try {
+                startForeground(NOTIFICATION_ID, notification)
+            } catch (e: Throwable) {
+                Log.w(TAG, "startForeground failed (pre-Q): ${e.message}")
             }
-            startForeground(NOTIFICATION_ID, notification, type)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+            return
         }
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val hasConnectedDevicePerm =
+                checkSelfPermission(android.Manifest.permission.CHANGE_NETWORK_STATE) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                    checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                    checkSelfPermission(android.Manifest.permission.BLUETOOTH_ADVERTISE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val preferredType = if (hasConnectedDevicePerm) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            }
+            try {
+                startForeground(NOTIFICATION_ID, notification, preferredType)
+                return
+            } catch (e: Throwable) {
+                Log.w(TAG, "startForeground($preferredType) failed, falling back to DATA_SYNC: ${e.message}")
+            }
+            try {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } catch (e: Throwable) {
+                Log.e(TAG, "startForeground(DATA_SYNC) failed; continuing HTTP server without FGS: ${e.message}")
+            }
+        } else {
+            try {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            } catch (e: Throwable) {
+                Log.w(TAG, "startForeground(CONNECTED_DEVICE) failed, falling back to DATA_SYNC: ${e.message}")
+                try {
+                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } catch (e2: Throwable) {
+                    Log.e(TAG, "startForeground(DATA_SYNC) failed: ${e2.message}")
+                }
+            }
+        }
+    }
+
+    private fun acquireLocksSafe() {
         // Acquire WakeLock & WifiLock so TV CPU and Wi-Fi never sleep during long movies
-        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-        wakeLock = powerManager?.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK,
-            "LocalCast:TvBackgroundWakeLock"
-        )?.apply {
-            setReferenceCounted(false)
-            acquire(24 * 60 * 60 * 1000L) // 24 hours max
+        try {
+            if (wakeLock == null) {
+                val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                wakeLock = powerManager?.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "LocalCast:TvBackgroundWakeLock"
+                )?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wakeLock?.isHeld == false) {
+                wakeLock?.acquire(24 * 60 * 60 * 1000L) // 24 hours max
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "WakeLock acquire failed: ${e.message}")
         }
 
         try {
-            @Suppress("DEPRECATION")
-            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-            } else {
-                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            if (wifiLock == null) {
+                @Suppress("DEPRECATION")
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm?.createWifiLock(mode, "LocalCast:TvBackgroundWifiLock")?.apply {
+                    setReferenceCounted(false)
+                }
             }
-            wifiLock = wm?.createWifiLock(mode, "LocalCast:TvBackgroundWifiLock")?.apply {
-                setReferenceCounted(false)
-                acquire()
+            if (wifiLock?.isHeld == false) {
+                wifiLock?.acquire()
             }
-        } catch (_: Exception) {}
-
-        // Start TV Remote HTTP Server on port 8088
-        ensureRemoteServerRunning()
+        } catch (e: Throwable) {
+            Log.w(TAG, "WifiLock acquire failed: ${e.message}")
+        }
     }
 
     @Synchronized
@@ -91,6 +143,7 @@ class LocalCastTvBackgroundService : Service() {
                 Log.i(TAG, "TvRemoteServer started on port 8088 in background service")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start TvRemoteServer: ${e.message}")
+                remoteServer = null
             }
         }
 
@@ -109,11 +162,14 @@ class LocalCastTvBackgroundService : Service() {
                 Log.i(TAG, "TvTurboTransferServer started on port ${TvTurboTransferServer.DEFAULT_TURBO_PORT} for high-speed Wi-Fi sharing")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start TvTurboTransferServer: ${e.message}")
+                turboTransferServer = null
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForegroundSafe()
+        acquireLocksSafe()
         ensureRemoteServerRunning()
         return START_STICKY
     }
@@ -190,6 +246,9 @@ class LocalCastTvBackgroundService : Service() {
 
         var instance: LocalCastTvBackgroundService? = null
             private set
+
+        val isRemoteServerAlive: Boolean
+            get() = instance?.remoteServer?.isAlive == true
 
         var onCommandListener: ((TvRemoteCommand) -> Unit)? = null
     }
