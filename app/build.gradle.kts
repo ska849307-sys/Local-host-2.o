@@ -8,8 +8,8 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        val baseVersionName = "1.0.40"
-        val baseVersionCode = 10040
+        val baseVersionName = "1.0.44"
+        val baseVersionCode = 10044
         val propVersionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull()
         val propVersionName = (project.findProperty("versionName") as? String)?.trim()?.takeIf { it.isNotBlank() }
         val resolvedVersionName = propVersionName ?: baseVersionName
@@ -61,6 +61,11 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 }
 

@@ -15,10 +15,15 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: android-apk-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build & Package Signed APK
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     steps:
       - name: Checkout Code
@@ -107,7 +112,7 @@ jobs:
           else
             APP_VERSION_NAME=$(grep -m1 'val baseVersionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
             if [ -z "$APP_VERSION_NAME" ]; then
-              APP_VERSION_NAME="1.0.40"
+              APP_VERSION_NAME="1.0.44"
             fi
           fi
           echo "APP_VERSION_NAME=${APP_VERSION_NAME}" >> "$GITHUB_ENV"
@@ -123,22 +128,21 @@ jobs:
         run: |
           chmod +x gradlew 2>/dev/null || true
 
-          echo "Running Gradle assemble tasks for release and debug (v${VERSION_NAME}, build #${BUILD_NUMBER})..."
+          echo "Running Gradle assembleRelease (v${VERSION_NAME}, build #${BUILD_NUMBER})..."
           if [ -f "./gradlew" ]; then
-            ./gradlew :app:assembleRelease :app:assembleDebug \
+            ./gradlew :app:assembleRelease \
               -PversionCode=${{ github.run_number }} \
               -PversionName=${VERSION_NAME} \
-              --no-daemon --stacktrace
+              --build-cache --parallel --no-daemon --stacktrace
           else
-            gradle :app:assembleRelease :app:assembleDebug \
+            gradle :app:assembleRelease \
               -PversionCode=${{ github.run_number }} \
               -PversionName=${VERSION_NAME} \
-              --no-daemon --stacktrace
+              --build-cache --parallel --no-daemon --stacktrace
           fi
 
           mkdir -p release
           cp app/build/outputs/apk/release/app-release.apk release/LocalCast-app-release.apk
-          cp app/build/outputs/apk/debug/app-debug.apk release/LocalCast-app-debug.apk
 
       - name: Validate APK Compatibility (AAPT, Zipalign & Apksigner)
         run: |
@@ -151,7 +155,7 @@ jobs:
           echo "### LocalCast APK Build Verification" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Keystore Source:** ${KEYSTORE_SOURCE}" >> "$GITHUB_STEP_SUMMARY"
 
-          for APK in "release/LocalCast-app-release.apk" "release/LocalCast-app-debug.apk"; do
+          for APK in "release/LocalCast-app-release.apk"; do
             echo "================ APK PACKAGE BADGING ($APK) ================"
             BADGING=$(aapt2 dump badging "$APK" | grep -E "^package:|sdkVersion:|targetSdkVersion:" || true)
             echo "$BADGING"
@@ -187,7 +191,6 @@ jobs:
             Download **`LocalCast-app-release.apk`** below on your Android Phone or TV and tap to install the update directly without extracting any zip files.
           files: |
             release/LocalCast-app-release.apk
-            release/LocalCast-app-debug.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

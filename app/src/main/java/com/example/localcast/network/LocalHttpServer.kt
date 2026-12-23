@@ -173,7 +173,7 @@ class LocalHttpServer(
                     val json = JSONObject().apply {
                         put("status", "ok")
                         put("timestamp", System.currentTimeMillis())
-                        put("server", "LocalCast Engine 1.0.40")
+                        put("server", "LocalCast Engine 1.0.44")
                     }
                     sendJsonResponse(out, 200, "OK", json.toString())
                 }
@@ -181,7 +181,7 @@ class LocalHttpServer(
                 path == "/api/v1/device" -> {
                     val json = JSONObject().apply {
                         put("deviceName", android.os.Build.MODEL)
-                        put("version", "1.0.40")
+                        put("version", "1.0.44")
                         put("status", "SHARING")
                         put("authorizedFiles", authorizedMediaMap.size)
                         put("rangeSupport", true)
