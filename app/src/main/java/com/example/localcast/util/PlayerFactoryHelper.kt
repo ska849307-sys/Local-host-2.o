@@ -44,10 +44,10 @@ object PlayerFactoryHelper {
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                15_000, // minBufferMs
-                60_000, // maxBufferMs (keeps 60s ahead in RAM for instant forward skips)
-                150,    // bufferForPlaybackMs (fast start)
-                200     // bufferForPlaybackAfterRebufferMs (zero-stutter seek resume)
+                30_000, // minBufferMs (keeps a solid 30s cushion buffered during streaming)
+                90_000, // maxBufferMs (keeps 90s ahead in RAM for smooth HD/4K playback & instant skips)
+                1_500,  // bufferForPlaybackMs (smooth startup without immediate stutter)
+                4_000   // bufferForPlaybackAfterRebufferMs (wait 4s buffered after stall to prevent rebuffer loops)
             )
             .setBackBuffer(30_000, true) // 30s back-buffer for instant backward skips
             .setPrioritizeTimeOverSizeThresholds(true)
@@ -55,7 +55,7 @@ object PlayerFactoryHelper {
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(30_000)
+            .setReadTimeoutMs(45_000)
             .setAllowCrossProtocolRedirects(true)
             // Prevent Android HttpURLConnection from reusing half-closed NanoHTTPD keep-alive sockets mid-movie
             .setDefaultRequestProperties(mapOf("Connection" to "close"))

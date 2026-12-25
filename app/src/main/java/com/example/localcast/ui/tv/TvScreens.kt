@@ -3382,14 +3382,34 @@ fun TvVideoPlayerScreen(
         }
     }
 
-    // Stuck-Buffering Watchdog: if loading hangs > 14s mid-movie (e.g. after 20-25 min Wi-Fi stall), break socket & auto-reconnect!
+    var showBufferingSpinner by remember(activeVideo?.id) { mutableStateOf(false) }
+
+    // Debounce mid-playback spinner by 450ms so tiny Wi-Fi dips don't flash loading over the movie
+    LaunchedEffect(isBuffering, hasRenderedFirstFrame, isReconnecting, playerErrorMessage) {
+        if (playerErrorMessage != null || !isBuffering) {
+            showBufferingSpinner = false
+        } else if (!hasRenderedFirstFrame || isReconnecting) {
+            showBufferingSpinner = true
+        } else {
+            delay(450L)
+            if (isBuffering && playerErrorMessage == null) {
+                showBufferingSpinner = true
+            }
+        }
+    }
+
+    // Stuck-Buffering Watchdog: only reconnect if BOTH playhead AND downloaded buffer stop advancing for 22s
     LaunchedEffect(isBuffering, isSeekBurstActive, useNativeFallback, playerErrorMessage, isReconnecting) {
         if (isBuffering && !isSeekBurstActive && !useNativeFallback && playerErrorMessage == null && !isReconnecting) {
             val stalledStartPos = exoPlayer.currentPosition
-            delay(14_000L)
+            val stalledBufferedPos = exoPlayer.bufferedPosition
+            delay(22_000L)
+            val playheadStuck = exoPlayer.currentPosition <= stalledStartPos + 500L
+            val bufferStuck = exoPlayer.bufferedPosition <= stalledBufferedPos + 1_000L
             if (exoPlayer.playbackState == Player.STATE_BUFFERING &&
                 exoPlayer.playWhenReady &&
-                exoPlayer.currentPosition == stalledStartPos &&
+                playheadStuck &&
+                bufferStuck &&
                 !isSeekBurstActive &&
                 !isReconnecting
             ) {
@@ -3845,7 +3865,7 @@ fun TvVideoPlayerScreen(
             }
         }
 
-        if (isBuffering && playerErrorMessage == null) {
+        if (showBufferingSpinner && playerErrorMessage == null) {
             CircularProgressIndicator(
                 color = CyanAccent,
                 modifier = Modifier.align(Alignment.Center)

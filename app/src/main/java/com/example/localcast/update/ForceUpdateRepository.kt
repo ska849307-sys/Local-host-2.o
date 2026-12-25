@@ -637,14 +637,14 @@ class ForceUpdateRepository(context: Context) {
                 return derived
             }
 
-            Log.e(
+            Log.w(
                 TAG,
-                "Unable to resolve Firebase Database URL: FirebaseApp not initialized and no firebase_database_url/project_id resource found"
+                "google-services.json resources missing in this APK; falling back to default Firebase RTDB URL for Force Update REST check"
             )
-            null
+            DEFAULT_FIREBASE_DATABASE_URL
         } catch (t: Throwable) {
-            Log.w(TAG, "Error resolving Firebase Database URL: ${t.message}")
-            null
+            Log.w(TAG, "Error resolving Firebase Database URL: ${t.message}; using default fallback")
+            DEFAULT_FIREBASE_DATABASE_URL
         }
     }
 
@@ -688,6 +688,7 @@ class ForceUpdateRepository(context: Context) {
 
     companion object {
         private const val TAG = "LocalCastForceUpdate"
+        private const val DEFAULT_FIREBASE_DATABASE_URL = "https://local-cast-d990c-default-rtdb.firebaseio.com"
         private const val NODE_APP_UPDATE = "appUpdate"
         private const val FIELD_LATEST_VERSION_CODE = "latestVersionCode"
         private const val FIELD_LATEST_VERSION_NAME = "latestVersionName"

@@ -56,10 +56,34 @@ class LocalNanoHttpServer(
     var onEnsureCatalogLoaded: (() -> Unit)? = null
 
     private val streamExecutor = java.util.concurrent.Executors.newCachedThreadPool { runnable ->
-        Thread(runnable, "LocalCast-HttpWorker").apply { isDaemon = true }
+        Thread(runnable, "LocalCast-HttpWorker").apply {
+            isDaemon = true
+            priority = (Thread.NORM_PRIORITY + 2).coerceAtMost(Thread.MAX_PRIORITY)
+        }
     }
 
     init {
+        // Tune accepted TCP sockets for high-bitrate smooth movie streaming over Wi-Fi
+        setServerSocketFactory {
+            object : java.net.ServerSocket() {
+                override fun accept(): java.net.Socket {
+                    val socket = super.accept()
+                    try {
+                        socket.tcpNoDelay = true
+                        socket.sendBufferSize = 1024 * 1024
+                        socket.receiveBufferSize = 256 * 1024
+                        socket.trafficClass = 0x08 // IPTOS_THROUGHPUT
+                    } catch (_: Exception) {}
+                    return socket
+                }
+            }.apply {
+                try {
+                    reuseAddress = true
+                    receiveBufferSize = 1024 * 1024
+                } catch (_: Exception) {}
+            }
+        }
+
         // Use a daemon cached thread pool so long-running video range requests never stall or leak threads
         setAsyncRunner(object : AsyncRunner {
             private val running = java.util.Collections.synchronizedList(ArrayList<ClientHandler>())
@@ -693,7 +717,7 @@ class LocalNanoHttpServer(
                             throw java.io.IOException("FileChannel seek mismatch: expected=$offset actual=$actualPos")
                         }
                     }
-                    val buffered = java.io.BufferedInputStream(fis, 512 * 1024)
+                    val buffered = java.io.BufferedInputStream(fis, 1024 * 1024)
                     return BoundedInputStream(buffered, length, pfd)
                 }
             } catch (seekErr: Exception) {
@@ -704,7 +728,7 @@ class LocalNanoHttpServer(
                 if (input != null) {
                     try {
                         skipFully(input, offset)
-                        return BoundedInputStream(java.io.BufferedInputStream(input, 512 * 1024), length)
+                        return BoundedInputStream(java.io.BufferedInputStream(input, 1024 * 1024), length)
                     } catch (skipErr: Exception) {
                         try { input.close() } catch (_: Exception) {}
                         throw skipErr
@@ -728,7 +752,7 @@ class LocalNanoHttpServer(
                             throw java.io.IOException("Disk FileChannel seek mismatch: expected=$offset actual=$actualPos")
                         }
                     }
-                    return BoundedInputStream(java.io.BufferedInputStream(fis, 512 * 1024), length)
+                    return BoundedInputStream(java.io.BufferedInputStream(fis, 1024 * 1024), length)
                 } catch (e: Exception) {
                     try { fis.close() } catch (_: Exception) {}
                     throw e
