@@ -23,7 +23,7 @@ jobs:
   build:
     name: Build & Package Signed APK
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
 
     steps:
       - name: Checkout Code
@@ -142,14 +142,25 @@ jobs:
         run: |
           chmod +x gradlew 2>/dev/null || true
 
+          TOTAL_MB=$(free -m | awk '/^Mem:/{print $2}')
+          if [ "${TOTAL_MB:-0}" -ge 12000 ]; then
+            HEAP="8g"
+          else
+            HEAP="5g"
+          fi
+          echo "Detected runner RAM: ${TOTAL_MB:-unknown} MB -> using Gradle/Kotlin heap -Xmx${HEAP} with ParallelGC"
+
           echo "Running Gradle assembleRelease (v${VERSION_NAME}, build #${BUILD_NUMBER})..."
+          JVM_ARGS="-Xmx${HEAP} -XX:+UseParallelGC -Dfile.encoding=UTF-8"
           if [ -f "./gradlew" ]; then
             ./gradlew :app:assembleRelease \
+              -Dorg.gradle.jvmargs="${JVM_ARGS}" \
               -PversionCode=${{ github.run_number }} \
               -PversionName=${VERSION_NAME} \
               --build-cache --parallel --no-daemon --stacktrace
           else
             gradle :app:assembleRelease \
+              -Dorg.gradle.jvmargs="${JVM_ARGS}" \
               -PversionCode=${{ github.run_number }} \
               -PversionName=${VERSION_NAME} \
               --build-cache --parallel --no-daemon --stacktrace
