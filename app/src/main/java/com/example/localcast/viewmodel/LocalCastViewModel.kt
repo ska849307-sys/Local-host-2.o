@@ -32,6 +32,7 @@ import com.example.localcast.network.LocalCastClient
 import com.example.localcast.network.LocalCastHostForegroundService
 import com.example.localcast.network.LocalNanoHttpServer
 import com.example.localcast.network.LocalNetworkManager
+import com.example.localcast.network.VpnGateRepository
 import com.example.localcast.remote.LocalCastGamepadImeService
 import com.example.localcast.remote.LocalCastTvAccessibilityService
 import com.example.localcast.remote.LocalCastTvBackgroundService
@@ -954,6 +955,13 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         val primaryIp = LocalNetworkManager.getPrimaryIpAddress()
         val currentPort = _serverInfo.value.port
         try {
+            // Re-attach seamlessly if the foreground service kept the HTTP server alive while UI was closed
+            if (server == null) {
+                val existingSrv = LocalCastHostForegroundService.activeServer
+                if (existingSrv != null && existingSrv.isRunning) {
+                    server = existingSrv
+                }
+            }
             if (server == null) {
                 val newServer = LocalNanoHttpServer(
                     context = getApplication(),
@@ -991,6 +999,8 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
                         lastError = null
                     )
                     if (_appMode.value == AppMode.PHONE_SENDER) {
+                        LocalCastHostForegroundService.activeServer = newServer
+                        LocalCastHostForegroundService.keepAliveInBackground = true
                         LocalCastHostForegroundService.start(getApplication())
                     }
                 } else {
@@ -1003,14 +1013,23 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
             } else {
                 val srv = server!!
                 if (!srv.isRunning) srv.startSafe()
+                srv.onIncomingPairRequest = { req -> _incomingPairRequest.value = req }
+                srv.onEnsureCatalogLoaded = {
+                    val cached = repository.mediaItems.value
+                    if (cached.isNotEmpty()) srv.updateAuthorizedItems(cached) else refreshMediaFiles()
+                }
                 srv.updateAuthorizedItems(repository.mediaItems.value)
                 _serverInfo.value = _serverInfo.value.copy(
                     status = if (srv.isRunning) ServerStatus.SHARING else ServerStatus.ERROR,
                     ipAddress = primaryIp,
+                    port = srv.listeningPort.takeIf { it > 0 } ?: currentPort,
                     pinCode = srv.pairingPin,
-                    authorizedFileCount = repository.mediaItems.value.size
+                    authorizedFileCount = repository.mediaItems.value.size,
+                    lastError = null
                 )
                 if (srv.isRunning && _appMode.value == AppMode.PHONE_SENDER) {
+                    LocalCastHostForegroundService.activeServer = srv
+                    LocalCastHostForegroundService.keepAliveInBackground = true
                     LocalCastHostForegroundService.start(getApplication())
                 }
             }
@@ -1038,6 +1057,8 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun stopSharing() {
+        LocalCastHostForegroundService.keepAliveInBackground = false
+        LocalCastHostForegroundService.activeServer = null
         server?.stopSafe()
         server = null
         LocalCastHostForegroundService.stop(getApplication())
@@ -1789,8 +1810,68 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         _isDesktopMode.value = !_isDesktopMode.value
     }
 
+    fun refreshRealVpnStatus() {
+        val ctx = getApplication<Application>()
+        val (active, iface) = VpnGateRepository.isSystemVpnActive(ctx)
+        val client = VpnGateRepository.detectOpenVpnClient(ctx)
+        _isVpnShieldEnabled.value = active
+        _vpnState.value = _vpnState.value.copy(
+            isConnected = active,
+            isConnecting = false,
+            activeVpnInterfaceName = iface,
+            openVpnInstalled = client.isInstalled,
+            openVpnAppName = client.appName
+        )
+    }
+
+    fun loadRealVpnServers(forceRefresh: Boolean = false) {
+        refreshRealVpnStatus()
+        if (_vpnState.value.isLoadingServers) return
+        if (!forceRefresh && _vpnState.value.liveServers.isNotEmpty()) return
+
+        vpnJob?.cancel()
+        vpnJob = viewModelScope.launch {
+            _vpnState.value = _vpnState.value.copy(
+                isLoadingServers = true,
+                serverFetchError = null,
+                statusMessage = "Loading live free servers from VPNGate..."
+            )
+            val result = VpnGateRepository.fetchLiveServers(getApplication(), forceRefresh = forceRefresh)
+            val savedCountry = _vpnServerLocation.value
+            val currentSelected = _vpnState.value.selectedServer
+            val resolvedSelected = when {
+                currentSelected != null && result.servers.any { it.id == currentSelected.id } ->
+                    result.servers.first { it.id == currentSelected.id }
+                else ->
+                    result.servers.firstOrNull { it.country.equals(savedCountry, ignoreCase = true) }
+                        ?: result.servers.firstOrNull()
+            }
+            val countryCount = result.servers.map { it.country }.distinct().size
+            _vpnState.value = _vpnState.value.copy(
+                liveServers = result.servers,
+                selectedServer = resolvedSelected,
+                isLoadingServers = false,
+                serverFetchError = result.error,
+                lastUpdatedMs = result.updatedAtMs,
+                statusMessage = if (result.servers.isNotEmpty()) {
+                    val tag = if (result.fromCache) "cached" else "live"
+                    "${result.servers.size} $tag free servers across $countryCount countries"
+                } else {
+                    result.error ?: "No servers available right now"
+                }
+            )
+        }
+    }
+
+    fun setVpnCountryFilter(country: String) {
+        _vpnState.value = _vpnState.value.copy(selectedCountryFilter = country)
+    }
+
     fun selectVpnServer(server: VpnServer) {
-        _vpnState.value = _vpnState.value.copy(selectedServer = server)
+        _vpnState.value = _vpnState.value.copy(
+            selectedServer = server,
+            statusMessage = "Selected ${server.flagEmoji} ${server.country} (${server.ip})"
+        )
         setVpnServerLocation(server.country)
     }
 
@@ -1799,26 +1880,90 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         prefs.edit().putString(KEY_VPN_LOCATION, location).apply()
     }
 
-    fun toggleVpnShield(forceState: Boolean? = null) {
-        val next = forceState ?: !_vpnState.value.isConnected
-        _isVpnShieldEnabled.value = next
-        _vpnState.value = _vpnState.value.copy(isConnected = next, isConnecting = false)
-        vpnJob?.cancel()
-        if (next) {
-            startVpnSimulation()
+    fun probeSelectedVpnServerPing(server: VpnServer) {
+        viewModelScope.launch {
+            _vpnState.value = _vpnState.value.copy(
+                statusMessage = "Testing real ping to ${server.country} (${server.ip})..."
+            )
+            val realMs = VpnGateRepository.probeRealPingMs(server)
+            if (realMs > 0) {
+                val updated = server.copy(latencyMs = realMs)
+                val updatedList = _vpnState.value.liveServers.map { if (it.id == server.id) updated else it }
+                _vpnState.value = _vpnState.value.copy(
+                    liveServers = updatedList,
+                    selectedServer = if (_vpnState.value.selectedServer?.id == server.id) updated else _vpnState.value.selectedServer,
+                    statusMessage = "Reachable! Real ping: ${realMs}ms (${server.ip})"
+                )
+            } else {
+                _vpnState.value = _vpnState.value.copy(
+                    statusMessage = "Server busy/unreachable (${server.ip}). Try another server."
+                )
+            }
         }
     }
 
-    fun startVpnSimulation() {
-        vpnJob?.cancel()
-        vpnJob = viewModelScope.launch {
-            while (isActive && _vpnState.value.isConnected) {
-                delay(1000L)
+    fun connectRealVpn(server: VpnServer? = _vpnState.value.selectedServer) {
+        val target = server ?: run {
+            _vpnState.value = _vpnState.value.copy(statusMessage = "Select a country server first")
+            return
+        }
+        selectVpnServer(target)
+        val ctx = getApplication<Application>()
+        val result = VpnGateRepository.connectWithOpenVpn(ctx, target)
+        refreshRealVpnStatus()
+        when (result) {
+            is VpnGateRepository.ConnectLaunchResult.Launched -> {
                 _vpnState.value = _vpnState.value.copy(
-                    connectionDurationSec = _vpnState.value.connectionDurationSec + 1L,
-                    dataEncryptedBytes = _vpnState.value.dataEncryptedBytes + 48_000L
+                    statusMessage = "Opened ${target.country} profile in ${result.appName}. Tap Connect inside OpenVPN to activate tunnel."
                 )
             }
+            is VpnGateRepository.ConnectLaunchResult.OpenVpnMissing -> {
+                _vpnState.value = _vpnState.value.copy(
+                    statusMessage = "Install free 'OpenVPN for Android' to connect real ${target.country} tunnel, or share ${result.fileName}."
+                )
+            }
+            is VpnGateRepository.ConnectLaunchResult.Failed -> {
+                _vpnState.value = _vpnState.value.copy(
+                    statusMessage = "Could not launch OpenVPN: ${result.message}"
+                )
+            }
+        }
+    }
+
+    fun shareSelectedVpnProfile(server: VpnServer? = _vpnState.value.selectedServer) {
+        val target = server ?: return
+        val ok = VpnGateRepository.shareOvpnProfile(getApplication(), target)
+        _vpnState.value = _vpnState.value.copy(
+            statusMessage = if (ok) {
+                "Sharing real .ovpn profile for ${target.country} (${target.ip})"
+            } else {
+                "Unable to export .ovpn profile"
+            }
+        )
+    }
+
+    fun openOpenVpnInstallPage() {
+        VpnGateRepository.openOpenVpnStorePage(getApplication())
+    }
+
+    fun toggleVpnShield(forceState: Boolean? = null) {
+        val wantConnect = forceState ?: !_vpnState.value.isConnected
+        if (wantConnect) {
+            val target = _vpnState.value.selectedServer ?: _vpnState.value.liveServers.firstOrNull()
+            if (target != null) {
+                connectRealVpn(target)
+            } else {
+                loadRealVpnServers(forceRefresh = true)
+            }
+        } else {
+            refreshRealVpnStatus()
+            _vpnState.value = _vpnState.value.copy(
+                statusMessage = if (_vpnState.value.isConnected) {
+                    "Disconnect from the OpenVPN notification or app."
+                } else {
+                    "VPN is disconnected"
+                }
+            )
         }
     }
 
@@ -2162,8 +2307,11 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         scanTvJob?.cancel()
         externalShareAutoJob?.cancel()
         LocalCastHostForegroundService.onEnsureServerAlive = null
-        LocalCastHostForegroundService.stop(getApplication())
-        server?.stopSafe()
+        if (!LocalCastHostForegroundService.keepAliveInBackground) {
+            LocalCastHostForegroundService.activeServer = null
+            LocalCastHostForegroundService.stop(getApplication())
+            server?.stopSafe()
+        }
         LocalCastTvBackgroundService.onCommandListener = null
     }
 }

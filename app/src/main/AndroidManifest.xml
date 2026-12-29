@@ -64,6 +64,12 @@
         <package android:name="video.player.videoplayer" />
         <package android:name="com.kms.free" />
         <package android:name="com.bsplayer.bspandroid.free" />
+        <package android:name="net.openvpn.openvpn" />
+        <package android:name="de.blinkt.openvpn" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/x-openvpn-profile" />
+        </intent>
     </queries>
 
     <application
@@ -154,7 +160,8 @@
         <service
             android:name="com.example.localcast.network.LocalCastHostForegroundService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="dataSync"
+            android:stopWithTask="false" />
 
         <receiver
             android:name="com.example.localcast.admin.LocalCastDeviceAdminReceiver"

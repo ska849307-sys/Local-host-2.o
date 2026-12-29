@@ -48,12 +48,30 @@ class LocalCastHostForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            keepAliveInBackground = false
             stopSelf()
             return START_NOT_STICKY
         }
         startForegroundSafe()
         acquireLocks()
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (keepAliveInBackground) {
+            Log.i(TAG, "onTaskRemoved while streaming — keeping host server & locks alive")
+            startForegroundSafe()
+            acquireLocks()
+            ensureServerRunningDirect()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
+    // Android 15/16 (API 35/36) calls onTimeout when a dataSync FGS approaches its time limit;
+    // handling it prevents the OS from killing the app with ForegroundServiceDidNotStopInTimeException.
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground service timeout reached (fgsType=$fgsType); releasing cleanly")
+        stopSelf(startId)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -64,7 +82,13 @@ class LocalCastHostForegroundService : Service() {
         watchdogJob?.cancel()
         serviceScope.cancel()
         releaseLocks()
-        Log.i(TAG, "LocalCastHostForegroundService stopped")
+        if (!keepAliveInBackground) {
+            try {
+                activeServer?.stopSafe()
+            } catch (_: Exception) {}
+            activeServer = null
+        }
+        Log.i(TAG, "LocalCastHostForegroundService stopped (keepAlive=$keepAliveInBackground)")
     }
 
     private fun startForegroundSafe() {
@@ -78,6 +102,13 @@ class LocalCastHostForegroundService : Service() {
                 )
             } else {
                 startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (se: SecurityException) {
+            Log.w(TAG, "startForeground dataSync SecurityException, trying plain fallback: ${se.message}")
+            try {
+                startForeground(NOTIFICATION_ID, buildNotification())
+            } catch (e2: Exception) {
+                Log.w(TAG, "startForeground fallback failed: ${e2.message}")
             }
         } catch (e: Exception) {
             Log.w(TAG, "startForeground failed: ${e.message}")
@@ -135,6 +166,20 @@ class LocalCastHostForegroundService : Service() {
         wifiLock = null
     }
 
+    private fun ensureServerRunningDirect() {
+        try {
+            val cb = onEnsureServerAlive
+            if (cb != null) {
+                cb.invoke()
+            } else {
+                val srv = activeServer
+                if (srv != null && !srv.isRunning) {
+                    srv.startSafe()
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
     private fun startWatchdog() {
         watchdogJob?.cancel()
         watchdogJob = serviceScope.launch {
@@ -142,10 +187,8 @@ class LocalCastHostForegroundService : Service() {
                 delay(15_000L)
                 // Re-assert locks in case system released them
                 acquireLocks()
-                // Notify ViewModel/server holder to verify HTTP server is still accepting sockets
-                try {
-                    onEnsureServerAlive?.invoke()
-                } catch (_: Exception) {}
+                // Verify HTTP server is still accepting sockets even if Activity/ViewModel was cleared
+                ensureServerRunningDirect()
             }
         }
     }
@@ -174,10 +217,13 @@ class LocalCastHostForegroundService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("LocalCast Streaming Active")
-            .setContentText("Keeping TV playback connected smoothly in background")
+            .setContentText("Keeping TV movie stream running in background")
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
             .setOngoing(true)
             .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(pendingIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
@@ -192,6 +238,12 @@ class LocalCastHostForegroundService : Service() {
         @Volatile
         var isServiceRunning: Boolean = false
             private set
+
+        @Volatile
+        var keepAliveInBackground: Boolean = false
+
+        @Volatile
+        var activeServer: LocalNanoHttpServer? = null
 
         @Volatile
         var onEnsureServerAlive: (() -> Unit)? = null
@@ -212,6 +264,7 @@ class LocalCastHostForegroundService : Service() {
 
         fun stop(context: Context) {
             try {
+                keepAliveInBackground = false
                 val appCtx = context.applicationContext
                 val intent = Intent(appCtx, LocalCastHostForegroundService::class.java)
                 appCtx.stopService(intent)

@@ -5,112 +5,69 @@ import java.util.Locale
 data class VpnServer(
     val id: String,
     val country: String,
+    val countryCode: String = "",
     val flagEmoji: String,
     val city: String,
     val latencyMs: Int,
     val loadPercent: Int,
     val ip: String,
-    val protocol: String = "WireGuard / AES-256"
-)
+    val protocol: String = "OpenVPN (UDP/TCP)",
+    val port: Int = 0,
+    val hostname: String = "",
+    val speedMbps: Float = 0f,
+    val sessions: Int = 0,
+    val uptimeHours: Long = 0L,
+    val score: Long = 0L,
+    val operator: String = "",
+    val ovpnBase64: String = "",
+    val isLiveVerified: Boolean = false
+) {
+    val formattedSpeed: String
+        get() = if (speedMbps > 0f) {
+            String.format(Locale.US, "%.1f Mbps", speedMbps)
+        } else {
+            "—"
+        }
+
+    val formattedPing: String
+        get() = if (latencyMs > 0) "${latencyMs}ms" else "—"
+}
 
 data class VpnState(
     val isConnected: Boolean = false,
     val isConnecting: Boolean = false,
-    val selectedServer: VpnServer = defaultVpnServers.first(),
+    val selectedServer: VpnServer? = null,
+    val liveServers: List<VpnServer> = emptyList(),
+    val isLoadingServers: Boolean = false,
+    val serverFetchError: String? = null,
+    val lastUpdatedMs: Long = 0L,
+    val selectedCountryFilter: String = "ALL",
+    val statusMessage: String? = null,
+    val openVpnInstalled: Boolean = false,
+    val openVpnAppName: String? = null,
+    val activeVpnInterfaceName: String? = null,
     val dataEncryptedBytes: Long = 0L,
     val connectionDurationSec: Long = 0L,
     val killSwitchEnabled: Boolean = true,
     val adBlockerEnabled: Boolean = true,
     val secureDnsProvider: String = "Cloudflare 1.1.1.1 (Encrypted DoH)"
 ) {
-    val formattedData: String
-        get() {
-            val mb = dataEncryptedBytes.toDouble() / (1024 * 1024)
-            return if (mb >= 1024) {
-                String.format(Locale.US, "%.2f GB", mb / 1024)
-            } else {
-                String.format(Locale.US, "%.1f MB", mb)
-            }
-        }
+    val availableCountries: List<Pair<String, Int>>
+        get() = liveServers
+            .groupBy { it.country }
+            .entries
+            .sortedWith(compareByDescending<Map.Entry<String, List<VpnServer>>> { it.value.size }.thenBy { it.key })
+            .map { it.key to it.value.size }
 
-    val formattedDuration: String
-        get() {
-            val mins = connectionDurationSec / 60
-            val secs = connectionDurationSec % 60
-            val hours = mins / 60
-            return if (hours > 0) {
-                String.format(Locale.US, "%02d:%02d:%02d", hours, mins % 60, secs)
-            } else {
-                String.format(Locale.US, "%02d:%02d", mins, secs)
-            }
+    val filteredServers: List<VpnServer>
+        get() = if (selectedCountryFilter == "ALL") {
+            liveServers
+        } else {
+            liveServers.filter { it.country.equals(selectedCountryFilter, ignoreCase = true) }
         }
 }
 
-val defaultVpnServers = listOf(
-    VpnServer(
-        id = "us-east",
-        country = "United States",
-        flagEmoji = "🇺🇸",
-        city = "New York (Fastest)",
-        latencyMs = 24,
-        loadPercent = 34,
-        ip = "104.28.19.45"
-    ),
-    VpnServer(
-        id = "uk-london",
-        country = "United Kingdom",
-        flagEmoji = "🇬🇧",
-        city = "London (Streaming)",
-        latencyMs = 38,
-        loadPercent = 42,
-        ip = "185.220.101.5"
-    ),
-    VpnServer(
-        id = "de-fra",
-        country = "Germany",
-        flagEmoji = "🇩🇪",
-        city = "Frankfurt (Privacy)",
-        latencyMs = 41,
-        loadPercent = 29,
-        ip = "194.36.191.12"
-    ),
-    VpnServer(
-        id = "sg-sin",
-        country = "Singapore",
-        flagEmoji = "🇸🇬",
-        city = "Singapore (Asia Ultra)",
-        latencyMs = 19,
-        loadPercent = 31,
-        ip = "139.99.120.88"
-    ),
-    VpnServer(
-        id = "jp-tokyo",
-        country = "Japan",
-        flagEmoji = "🇯🇵",
-        city = "Tokyo (Ultra Low Ping)",
-        latencyMs = 46,
-        loadPercent = 38,
-        ip = "163.43.112.9"
-    ),
-    VpnServer(
-        id = "in-mum",
-        country = "India",
-        flagEmoji = "🇮🇳",
-        city = "Mumbai (High Speed)",
-        latencyMs = 15,
-        loadPercent = 25,
-        ip = "103.212.43.20"
-    ),
-    VpnServer(
-        id = "nl-ams",
-        country = "Netherlands",
-        flagEmoji = "🇳🇱",
-        city = "Amsterdam (No Logs)",
-        latencyMs = 33,
-        loadPercent = 28,
-        ip = "195.12.50.21"
-    )
-)
+val defaultVpnServers: List<VpnServer> = emptyList()
 
 data class WifiState(
     val ssid: String = "Wi-Fi Connected",

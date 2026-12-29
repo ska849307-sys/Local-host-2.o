@@ -1,6 +1,9 @@
 package com.example.localcast.ui.browser
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -15,6 +18,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.geometry.Offset
@@ -51,6 +57,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -62,6 +69,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Fullscreen
@@ -73,6 +81,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Wifi
@@ -82,10 +91,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -93,10 +104,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -104,6 +117,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.localcast.network.VpnGateRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -131,7 +149,6 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.localcast.model.BrowserBookmark
 import com.example.localcast.model.VpnServer
 import com.example.localcast.model.defaultBrowserBookmarks
-import com.example.localcast.model.defaultVpnServers
 import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.ui.theme.AmberPending
 import com.example.ui.theme.CyanAccent
@@ -227,6 +244,7 @@ fun GoogleBrowserScreen(
     isTv: Boolean,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     val browserUrl by viewModel.browserUrl.collectAsState()
     val isDesktopMode by viewModel.isDesktopMode.collectAsState()
     val vpnState by viewModel.vpnState.collectAsState()
@@ -241,18 +259,24 @@ fun GoogleBrowserScreen(
     var canGoForward by remember { mutableStateOf(false) }
 
     var isFullscreen by remember { mutableStateOf(false) }
+    // When true, the top panel is open for direct D-Pad Left/Right navigation and the mouse arrow is hidden.
+    var isPanelDpadMode by remember { mutableStateOf(false) }
     var showVpnDialog by remember { mutableStateOf(false) }
     var showWifiDialog by remember { mutableStateOf(false) }
     var showBookmarksRow by remember { mutableStateOf(true) }
-    var customViewContainer by remember { mutableStateOf<FrameLayout?>(null) }
+    var customVideoView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
     var isMousePointerMode by remember { mutableStateOf(isTv) }
     var cursorX by remember { mutableFloatStateOf(640f) }
     var cursorY by remember { mutableFloatStateOf(360f) }
+    var savedCursorX by remember { mutableFloatStateOf(640f) }
+    var savedCursorY by remember { mutableFloatStateOf(360f) }
     var cursorInitialized by remember { mutableStateOf(false) }
     var isClickingAnimation by remember { mutableStateOf(false) }
     var cursorSpeedMultiplier by remember { mutableFloatStateOf(1.0f) }
+
+    val showPointerOverlay = isMousePointerMode && !isPanelDpadMode
 
     // Screen and component dimensions in root coordinates
     var screenWidthPx by remember { mutableFloatStateOf(1920f) }
@@ -267,22 +291,189 @@ fun GoogleBrowserScreen(
     var isRightHeld by remember { mutableStateOf(false) }
     var lastKeyDownUptime by remember { mutableLongStateOf(0L) }
 
-    // Hover targets registry for all top header buttons & bookmarks
+    // Hover targets registry for all top header buttons, bottom fullscreen bar & bookmarks
     val hoverTargets = remember { mutableStateMapOf<String, BrowserHoverTarget>() }
     var hoveredTargetId by remember { mutableStateOf<String?>(null) }
 
     val focusManager = LocalFocusManager.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val urlInputFocusRequester = remember { FocusRequester() }
     val webViewFocusRequester = remember { FocusRequester() }
+    val panelBackFocusRequester = remember { FocusRequester() }
 
-    // Back handler: navigate back within WebView history first, then close screen
+    // Refresh real system VPN status on launch and whenever returning from OpenVPN app
+    LaunchedEffect(Unit) {
+        viewModel.refreshRealVpnStatus()
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshRealVpnStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    fun openPanelForDpad() {
+        savedCursorX = cursorX
+        savedCursorY = cursorY
+        isUpHeld = false
+        isDownHeld = false
+        isLeftHeld = false
+        isRightHeld = false
+        hoveredTargetId = null
+        isFullscreen = false
+        isPanelDpadMode = true
+    }
+
+    fun enterFullscreenRestoreMouse() {
+        isFullscreen = true
+        isPanelDpadMode = false
+        isUpHeld = false
+        isDownHeld = false
+        isLeftHeld = false
+        isRightHeld = false
+        hoveredTargetId = null
+        if (isTv) {
+            isMousePointerMode = true
+        }
+        cursorX = savedCursorX.coerceIn(0f, (screenWidthPx - 4f).coerceAtLeast(10f))
+        cursorY = savedCursorY.coerceIn(0f, (screenHeightPx - 4f).coerceAtLeast(10f))
+    }
+
+    fun findActivity(ctx: Context): Activity? {
+        var cur: Context? = ctx
+        while (cur is ContextWrapper) {
+            if (cur is Activity) return cur
+            cur = cur.baseContext
+        }
+        return null
+    }
+
+    fun setSystemBarsHidden(hidden: Boolean) {
+        val window = findActivity(context)?.window ?: return
+        try {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (hidden) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        } catch (_: Throwable) {}
+    }
+
+    fun exitHtml5Fullscreen() {
+        val cb = customViewCallback
+        customViewCallback = null
+        customVideoView = null
+        isFullscreen = false
+        try {
+            cb?.onCustomViewHidden()
+        } catch (_: Throwable) {}
+        setSystemBarsHidden(false)
+        webViewInstance?.requestFocus()
+    }
+
+    fun scrollBrowserVertically(deltaPx: Int) {
+        val wv = webViewInstance ?: return
+        val dir = if (deltaPx > 0) 1 else -1
+        if (wv.canScrollVertically(dir)) {
+            wv.scrollBy(0, deltaPx)
+        } else {
+            // Fallback for modern video websites that scroll inside an inner overflow-y container
+            wv.evaluateJavascript(
+                """
+                (function() {
+                    var dy = $deltaPx;
+                    var prev = window.pageYOffset || document.documentElement.scrollTop || 0;
+                    window.scrollBy(0, dy);
+                    var after = window.pageYOffset || document.documentElement.scrollTop || 0;
+                    if (Math.abs(after - prev) < 1) {
+                        var nodes = document.querySelectorAll('div, main, section, article');
+                        for (var i = 0; i < nodes.length; i++) {
+                            var el = nodes[i];
+                            if (el.scrollHeight > el.clientHeight + 20) {
+                                var st = window.getComputedStyle(el);
+                                if (st.overflowY === 'auto' || st.overflowY === 'scroll') {
+                                    el.scrollTop += dy;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                })();
+                """.trimIndent(),
+                null
+            )
+        }
+    }
+
+    fun resolveHoverTargetAt(x: Float, y: Float): String? {
+        // Never hover/steal clicks when pointer is hidden in panel D-Pad mode or inside HTML5 fullscreen video
+        if (isPanelDpadMode || customVideoView != null) return null
+        val point = Offset(x, y)
+        if (isFullscreen) {
+            // In fullscreen, only allow hovering bottom overlay controls (Show Panel, Scroll, Home, etc.)
+            return hoverTargets.values
+                .firstOrNull { it.id.startsWith("fs_") && it.bounds.contains(point) }
+                ?.id
+        }
+        // In normal window mode, never hover top toolbar buttons while pointer is inside the webpage
+        if (y >= webViewTopY) return null
+        return hoverTargets.values
+            .firstOrNull { !it.id.startsWith("fs_") && it.bounds.contains(point) }
+            ?.id
+    }
+
+    LaunchedEffect(isPanelDpadMode, isFullscreen) {
+        if (isPanelDpadMode && !isFullscreen) {
+            // Let Compose lay out the top panel before focusing Back button for Left/Right D-Pad nav
+            delay(80L)
+            try {
+                panelBackFocusRequester.requestFocus()
+            } catch (_: Throwable) {}
+        } else if (isFullscreen && !isPanelDpadMode) {
+            delay(50L)
+            try {
+                webViewFocusRequester.requestFocus()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    LaunchedEffect(isFullscreen, customVideoView) {
+        setSystemBarsHidden(isFullscreen || customVideoView != null)
+        if (customVideoView != null) {
+            hoveredTargetId = null
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            try {
+                customViewCallback?.onCustomViewHidden()
+            } catch (_: Throwable) {}
+            customViewCallback = null
+            customVideoView = null
+            setSystemBarsHidden(false)
+        }
+    }
+
+    // Back handler: dialogs -> HTML5 video fullscreen -> return to fullscreen from panel D-Pad mode -> browser history -> close
     BackHandler(enabled = true) {
         if (showVpnDialog) {
             showVpnDialog = false
         } else if (showWifiDialog) {
             showWifiDialog = false
+        } else if (customVideoView != null) {
+            exitHtml5Fullscreen()
+        } else if (isPanelDpadMode) {
+            enterFullscreenRestoreMouse()
         } else if (isFullscreen) {
-            isFullscreen = false
+            openPanelForDpad()
         } else if (webViewInstance?.canGoBack() == true) {
             webViewInstance?.goBack()
         } else {
@@ -290,9 +481,9 @@ fun GoogleBrowserScreen(
         }
     }
 
-    // Buttery-smooth 60fps continuous cursor glide engine
-    LaunchedEffect(isUpHeld, isDownHeld, isLeftHeld, isRightHeld, cursorSpeedMultiplier) {
-        if (!isUpHeld && !isDownHeld && !isLeftHeld && !isRightHeld) {
+    // Buttery-smooth 60fps continuous cursor glide engine with smart edge scrolling (UP & DOWN)
+    LaunchedEffect(isUpHeld, isDownHeld, isLeftHeld, isRightHeld, cursorSpeedMultiplier, webViewTopY, isFullscreen, isPanelDpadMode) {
+        if (isPanelDpadMode || (!isUpHeld && !isDownHeld && !isLeftHeld && !isRightHeld)) {
             return@LaunchedEffect
         }
         var lastNanos = System.nanoTime()
@@ -334,32 +525,53 @@ fun GoogleBrowserScreen(
 
                 val maxW = (screenWidthPx - 4f).coerceAtLeast(10f)
                 val maxH = (screenHeightPx - 4f).coerceAtLeast(10f)
+                val effectiveTopY = if (isFullscreen || customVideoView != null) 0f else webViewTopY
+                val upEdgeThreshold = effectiveTopY + 56f
+                val downEdgeThreshold = screenHeightPx - 80f
+                val canScrollUp = customVideoView == null && (webViewInstance?.canScrollVertically(-1) == true)
+                val canScrollDown = customVideoView == null && (webViewInstance?.canScrollVertically(1) == true)
 
                 cursorX = (cursorX + moveX).coerceIn(0f, maxW)
-                cursorY = (cursorY + moveY).coerceIn(0f, maxH)
 
-                // Update hovered target among top buttons & bookmarks
-                val point = Offset(cursorX, cursorY)
-                val found = hoverTargets.values.firstOrNull { it.bounds.contains(point) }
-                val newHoverId = found?.id
-                if (hoveredTargetId != newHoverId) {
-                    hoveredTargetId = newHoverId
-                }
-
-                // Smooth scrolling when cursor reaches bottom of webview area
-                if (cursorY >= webViewTopY && isDownHeld && cursorY >= (screenHeightPx - 70f)) {
-                    webViewInstance?.scrollBy(0, (450f * dt).toInt().coerceAtLeast(1))
+                val proposedY = cursorY + moveY
+                if (isUpHeld && cursorY >= effectiveTopY && proposedY <= upEdgeThreshold && canScrollUp) {
+                    // Hold cursor inside the webpage & scroll UP instead of jumping onto top toolbar buttons!
+                    cursorY = upEdgeThreshold.coerceAtMost(maxH)
+                    hoveredTargetId = null
+                    scrollBrowserVertically((-(650f * cursorSpeedMultiplier * dt)).toInt().coerceAtMost(-4))
+                } else if (isDownHeld && cursorY >= effectiveTopY && proposedY >= downEdgeThreshold && canScrollDown) {
+                    cursorY = downEdgeThreshold.coerceAtLeast(effectiveTopY)
+                    hoveredTargetId = null
+                    scrollBrowserVertically((650f * cursorSpeedMultiplier * dt).toInt().coerceAtLeast(4))
+                } else {
+                    cursorY = proposedY.coerceIn(0f, maxH)
+                    hoveredTargetId = resolveHoverTargetAt(cursorX, cursorY)
                 }
             }
         }
     }
 
     fun handlePointerDpad(keyCode: Int, event: KeyEvent): Boolean {
+        // Hardware MENU key toggles directly between Fullscreen Mouse mode & Panel D-Pad mode
+        if (isTv && keyCode == KeyEvent.KEYCODE_MENU && event.action == KeyEvent.ACTION_DOWN && customVideoView == null) {
+            if (isPanelDpadMode) {
+                enterFullscreenRestoreMouse()
+            } else {
+                openPanelForDpad()
+            }
+            return true
+        }
+
+        // When Panel D-Pad Mode is active, NEVER intercept D-Pad so native Compose focus navigates Left/Right cleanly!
+        if (isPanelDpadMode) {
+            return false
+        }
+
         if (!isMousePointerMode) {
             if (event.action == KeyEvent.ACTION_DOWN) {
                 when (keyCode) {
-                    KeyEvent.KEYCODE_DPAD_UP -> { webViewInstance?.scrollBy(0, -220); return true }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> { webViewInstance?.scrollBy(0, 220); return true }
+                    KeyEvent.KEYCODE_DPAD_UP -> { scrollBrowserVertically(-260); return true }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> { scrollBrowserVertically(260); return true }
                     KeyEvent.KEYCODE_PAGE_UP -> { webViewInstance?.pageUp(false); return true }
                     KeyEvent.KEYCODE_PAGE_DOWN -> { webViewInstance?.pageDown(false); return true }
                     else -> return false
@@ -368,15 +580,25 @@ fun GoogleBrowserScreen(
             return false
         }
 
+        val effectiveTopY = if (isFullscreen || customVideoView != null) 0f else webViewTopY
+        val upEdgeThreshold = effectiveTopY + 56f
+        val downEdgeThreshold = screenHeightPx - 80f
+
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> {
                 if (event.action == KeyEvent.ACTION_DOWN) {
                     lastKeyDownUptime = SystemClock.uptimeMillis()
                     isUpHeld = true
                     if (event.repeatCount == 0) {
-                        cursorY = (cursorY - 14f).coerceAtLeast(4f)
-                        val point = Offset(cursorX, cursorY)
-                        hoveredTargetId = hoverTargets.values.firstOrNull { it.bounds.contains(point) }?.id
+                        val canScrollUp = customVideoView == null && (webViewInstance?.canScrollVertically(-1) == true)
+                        if (cursorY >= effectiveTopY && (cursorY - 14f) <= upEdgeThreshold && canScrollUp) {
+                            cursorY = upEdgeThreshold
+                            hoveredTargetId = null
+                            scrollBrowserVertically(-180)
+                        } else {
+                            cursorY = (cursorY - 14f).coerceAtLeast(4f)
+                            hoveredTargetId = resolveHoverTargetAt(cursorX, cursorY)
+                        }
                     }
                 } else if (event.action == KeyEvent.ACTION_UP) {
                     isUpHeld = false
@@ -388,9 +610,15 @@ fun GoogleBrowserScreen(
                     lastKeyDownUptime = SystemClock.uptimeMillis()
                     isDownHeld = true
                     if (event.repeatCount == 0) {
-                        cursorY = (cursorY + 14f).coerceAtMost((screenHeightPx - 10f).coerceAtLeast(10f))
-                        val point = Offset(cursorX, cursorY)
-                        hoveredTargetId = hoverTargets.values.firstOrNull { it.bounds.contains(point) }?.id
+                        val canScrollDown = customVideoView == null && (webViewInstance?.canScrollVertically(1) == true)
+                        if (cursorY >= effectiveTopY && (cursorY + 14f) >= downEdgeThreshold && canScrollDown) {
+                            cursorY = downEdgeThreshold
+                            hoveredTargetId = null
+                            scrollBrowserVertically(180)
+                        } else {
+                            cursorY = (cursorY + 14f).coerceAtMost((screenHeightPx - 10f).coerceAtLeast(10f))
+                            hoveredTargetId = resolveHoverTargetAt(cursorX, cursorY)
+                        }
                     }
                 } else if (event.action == KeyEvent.ACTION_UP) {
                     isDownHeld = false
@@ -403,8 +631,7 @@ fun GoogleBrowserScreen(
                     isLeftHeld = true
                     if (event.repeatCount == 0) {
                         cursorX = (cursorX - 14f).coerceAtLeast(4f)
-                        val point = Offset(cursorX, cursorY)
-                        hoveredTargetId = hoverTargets.values.firstOrNull { it.bounds.contains(point) }?.id
+                        hoveredTargetId = resolveHoverTargetAt(cursorX, cursorY)
                     }
                 } else if (event.action == KeyEvent.ACTION_UP) {
                     isLeftHeld = false
@@ -417,8 +644,7 @@ fun GoogleBrowserScreen(
                     isRightHeld = true
                     if (event.repeatCount == 0) {
                         cursorX = (cursorX + 14f).coerceAtMost((screenWidthPx - 10f).coerceAtLeast(10f))
-                        val point = Offset(cursorX, cursorY)
-                        hoveredTargetId = hoverTargets.values.firstOrNull { it.bounds.contains(point) }?.id
+                        hoveredTargetId = resolveHoverTargetAt(cursorX, cursorY)
                     }
                 } else if (event.action == KeyEvent.ACTION_UP) {
                     isRightHeld = false
@@ -431,11 +657,21 @@ fun GoogleBrowserScreen(
                 if (event.action == KeyEvent.ACTION_DOWN) {
                     isClickingAnimation = true
                     if (event.repeatCount == 0) {
-                        val target = hoveredTargetId?.let { hoverTargets[it] }
+                        val target = hoveredTargetId?.let { id ->
+                            val candidate = hoverTargets[id]
+                            when {
+                                customVideoView != null -> null
+                                isFullscreen && id.startsWith("fs_") -> candidate
+                                !isFullscreen && cursorY < webViewTopY && !id.startsWith("fs_") -> candidate
+                                else -> null
+                            }
+                        }
                         if (target != null) {
                             target.onClick()
-                        } else if (cursorY >= webViewTopY) {
-                            dispatchMouseClick(webViewInstance, cursorX - webViewLeftX, cursorY - webViewTopY)
+                        } else if (customVideoView != null) {
+                            dispatchMouseClick(customVideoView, cursorX, cursorY)
+                        } else if (isFullscreen || cursorY >= webViewTopY) {
+                            dispatchMouseClick(webViewInstance, cursorX - webViewLeftX, cursorY - effectiveTopY)
                         }
                         webViewInstance?.postDelayed({ isClickingAnimation = false }, 180L)
                     }
@@ -445,11 +681,11 @@ fun GoogleBrowserScreen(
                 return true
             }
             KeyEvent.KEYCODE_PAGE_UP -> {
-                if (event.action == KeyEvent.ACTION_DOWN) webViewInstance?.pageUp(false)
+                if (event.action == KeyEvent.ACTION_DOWN) scrollBrowserVertically(-500)
                 return true
             }
             KeyEvent.KEYCODE_PAGE_DOWN -> {
-                if (event.action == KeyEvent.ACTION_DOWN) webViewInstance?.pageDown(false)
+                if (event.action == KeyEvent.ACTION_DOWN) scrollBrowserVertically(500)
                 return true
             }
             else -> return false
@@ -467,6 +703,8 @@ fun GoogleBrowserScreen(
                 if (!cursorInitialized && size.width > 0 && size.height > 0) {
                     cursorX = size.width / 2f
                     cursorY = size.height / 2f
+                    savedCursorX = cursorX
+                    savedCursorY = cursorY
                     cursorInitialized = true
                 }
             }
@@ -474,20 +712,21 @@ fun GoogleBrowserScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
 
-            // Top Header: Navigation, URL / Search Bar, VPN & Wi-Fi badges, TV remote controls
-            if (!isFullscreen) {
+            // Clean 2-Row Compact Top Header (zero overlap on all TV/phone widths!)
+            if (!isFullscreen && customVideoView == null) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(DarkSurface)
-                        .padding(horizontal = if (isTv) 16.dp else 8.dp, vertical = if (isTv) 10.dp else 6.dp)
+                        .padding(horizontal = if (isTv) 12.dp else 8.dp, vertical = if (isTv) 6.dp else 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
+                    // Row 1: Navigation + Wide URL/Search Input + Go + Fullscreen
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        // Exit / Back Button
                         val onBackAction: () -> Unit = {
                             if (webViewInstance?.canGoBack() == true) {
                                 webViewInstance?.goBack()
@@ -499,14 +738,15 @@ fun GoogleBrowserScreen(
                             icon = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
                             onClick = onBackAction,
-                            modifier = Modifier.trackHover("btn_back", hoverTargets, onBackAction),
+                            modifier = Modifier
+                                .focusRequester(panelBackFocusRequester)
+                                .trackHover("btn_back", hoverTargets, onBackAction),
                             enabled = true,
                             isTv = isTv,
-                            isHovered = hoveredTargetId == "btn_back",
+                            isHovered = !isPanelDpadMode && hoveredTargetId == "btn_back",
                             testTag = "browser_back_btn"
                         )
 
-                        // Forward Button
                         val onForwardAction: () -> Unit = { webViewInstance?.goForward() }
                         BrowserBarIconButton(
                             icon = Icons.AutoMirrored.Filled.ArrowForward,
@@ -515,11 +755,10 @@ fun GoogleBrowserScreen(
                             modifier = Modifier.trackHover("btn_forward", hoverTargets, onForwardAction),
                             enabled = canGoForward,
                             isTv = isTv,
-                            isHovered = hoveredTargetId == "btn_forward",
+                            isHovered = !isPanelDpadMode && hoveredTargetId == "btn_forward",
                             testTag = "browser_forward_btn"
                         )
 
-                        // Refresh Button
                         val onRefreshAction: () -> Unit = { webViewInstance?.reload() }
                         BrowserBarIconButton(
                             icon = Icons.Default.Refresh,
@@ -528,11 +767,10 @@ fun GoogleBrowserScreen(
                             modifier = Modifier.trackHover("btn_refresh", hoverTargets, onRefreshAction),
                             enabled = true,
                             isTv = isTv,
-                            isHovered = hoveredTargetId == "btn_refresh",
+                            isHovered = !isPanelDpadMode && hoveredTargetId == "btn_refresh",
                             testTag = "browser_refresh_btn"
                         )
 
-                        // Home (Google) Button
                         val onHomeAction: () -> Unit = {
                             currentUrlInput = "https://www.google.com"
                             viewModel.setBrowserUrl("https://www.google.com")
@@ -545,12 +783,11 @@ fun GoogleBrowserScreen(
                             modifier = Modifier.trackHover("btn_home", hoverTargets, onHomeAction),
                             enabled = true,
                             isTv = isTv,
-                            isHovered = hoveredTargetId == "btn_home",
+                            isHovered = !isPanelDpadMode && hoveredTargetId == "btn_home",
                             tint = CyanAccent,
                             testTag = "browser_home_btn"
                         )
 
-                        // Address / Search Input Field
                         val onUrlClickAction: () -> Unit = {
                             urlInputFocusRequester.requestFocus()
                         }
@@ -559,13 +796,14 @@ fun GoogleBrowserScreen(
                             onValueChange = { currentUrlInput = it },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(if (isTv) 52.dp else 44.dp)
+                                .widthIn(min = 120.dp)
+                                .height(if (isTv) 44.dp else 40.dp)
                                 .focusRequester(urlInputFocusRequester)
                                 .trackHover("btn_url_input", hoverTargets, onUrlClickAction)
                                 .testTag("browser_url_input"),
                             placeholder = {
                                 Text(
-                                    "Search Google or type web address (e.g. google.com)",
+                                    "Search Google or type URL",
                                     fontSize = if (isTv) 13.sp else 12.sp,
                                     color = TextMuted,
                                     maxLines = 1,
@@ -577,7 +815,7 @@ fun GoogleBrowserScreen(
                                     Icons.Default.Search,
                                     contentDescription = "Search",
                                     tint = CyanAccent,
-                                    modifier = Modifier.size(if (isTv) 22.dp else 18.dp)
+                                    modifier = Modifier.size(if (isTv) 20.dp else 18.dp)
                                 )
                             },
                             trailingIcon = {
@@ -590,16 +828,16 @@ fun GoogleBrowserScreen(
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 color = TextPrimary,
-                                fontSize = if (isTv) 14.sp else 13.sp
+                                fontSize = if (isTv) 14.sp else 12.sp
                             ),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedContainerColor = DarkSurfaceCard,
                                 unfocusedContainerColor = DarkSurfaceVariant,
                                 focusedBorderColor = if (isTv) TvFocusBorder else CyanAccent,
-                                unfocusedBorderColor = if (hoveredTargetId == "btn_url_input") TvFocusBorder else DarkBorder,
+                                unfocusedBorderColor = if (!isPanelDpadMode && hoveredTargetId == "btn_url_input") TvFocusBorder else DarkBorder,
                                 cursorColor = CyanAccent
                             ),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                             keyboardActions = KeyboardActions(
                                 onGo = {
@@ -612,7 +850,6 @@ fun GoogleBrowserScreen(
                             )
                         )
 
-                        // Go / Search Button
                         val onGoAction: () -> Unit = {
                             focusManager.clearFocus()
                             viewModel.setBrowserUrl(currentUrlInput)
@@ -627,106 +864,161 @@ fun GoogleBrowserScreen(
                             modifier = Modifier.trackHover("btn_go", hoverTargets, onGoAction),
                             enabled = true,
                             isTv = isTv,
-                            isHovered = hoveredTargetId == "btn_go",
+                            isHovered = !isPanelDpadMode && hoveredTargetId == "btn_go",
                             tint = ElectricBlue,
                             testTag = "browser_go_btn"
                         )
 
-                        // FREE VPN Badge Button
-                        val onVpnClickAction: () -> Unit = { showVpnDialog = true }
-                        BrowserVpnBadge(
-                            vpnState = vpnState,
-                            onClick = onVpnClickAction,
-                            modifier = Modifier.trackHover("btn_vpn", hoverTargets, onVpnClickAction),
-                            isTv = isTv,
-                            isHovered = hoveredTargetId == "btn_vpn"
-                        )
-
-                        // FREE WI-FI & Speed Test Badge Button
-                        val onWifiClickAction: () -> Unit = {
-                            viewModel.refreshWifiState()
-                            showWifiDialog = true
+                        // Fullscreen button — closes panel and restores mouse pointer right where it left off!
+                        val onFullscreenAction: () -> Unit = {
+                            if (customVideoView != null) {
+                                exitHtml5Fullscreen()
+                            } else {
+                                enterFullscreenRestoreMouse()
+                            }
                         }
-                        BrowserWifiBadge(
-                            wifiState = wifiState,
-                            onClick = onWifiClickAction,
-                            modifier = Modifier.trackHover("btn_wifi", hoverTargets, onWifiClickAction),
-                            isTv = isTv,
-                            isHovered = hoveredTargetId == "btn_wifi"
-                        )
-
-                        // TV Virtual Mouse Pointer Mode Toggle Badge
-                        val onTogglePointerAction: () -> Unit = { isMousePointerMode = !isMousePointerMode }
-                        BrowserMousePointerBadge(
-                            isMousePointerMode = isMousePointerMode,
-                            cursorSpeedMultiplier = cursorSpeedMultiplier,
-                            onToggle = onTogglePointerAction,
-                            onCycleSpeed = {
-                                cursorSpeedMultiplier = if (cursorSpeedMultiplier == 1.0f) 1.8f else 1.0f
-                            },
-                            modifier = Modifier.trackHover("btn_pointer", hoverTargets, onTogglePointerAction),
-                            isTv = isTv,
-                            isHovered = hoveredTargetId == "btn_pointer"
-                        )
-
-                        // TV Remote Specific Controls: Scroll Up, Scroll Down, Zoom In, Zoom Out, Fullscreen
-                        if (isTv) {
-                            val onScrollUpAction: () -> Unit = { webViewInstance?.scrollBy(0, -350) }
-                            BrowserBarIconButton(
-                                icon = Icons.Default.KeyboardArrowUp,
-                                contentDescription = "Scroll Up",
-                                onClick = onScrollUpAction,
-                                modifier = Modifier.trackHover("btn_scroll_up", hoverTargets, onScrollUpAction),
-                                isTv = true,
-                                isHovered = hoveredTargetId == "btn_scroll_up",
-                                testTag = "tv_scroll_up_btn"
-                            )
-
-                            val onScrollDownAction: () -> Unit = { webViewInstance?.scrollBy(0, 350) }
-                            BrowserBarIconButton(
-                                icon = Icons.Default.KeyboardArrowDown,
-                                contentDescription = "Scroll Down",
-                                onClick = onScrollDownAction,
-                                modifier = Modifier.trackHover("btn_scroll_down", hoverTargets, onScrollDownAction),
-                                isTv = true,
-                                isHovered = hoveredTargetId == "btn_scroll_down",
-                                testTag = "tv_scroll_down_btn"
-                            )
-
-                            val onZoomInAction: () -> Unit = { webViewInstance?.zoomIn() }
-                            BrowserBarIconButton(
-                                icon = Icons.Default.ZoomIn,
-                                contentDescription = "Zoom In",
-                                onClick = onZoomInAction,
-                                modifier = Modifier.trackHover("btn_zoom_in", hoverTargets, onZoomInAction),
-                                isTv = true,
-                                isHovered = hoveredTargetId == "btn_zoom_in",
-                                testTag = "tv_zoom_in_btn"
-                            )
-
-                            val onZoomOutAction: () -> Unit = { webViewInstance?.zoomOut() }
-                            BrowserBarIconButton(
-                                icon = Icons.Default.ZoomOut,
-                                contentDescription = "Zoom Out",
-                                onClick = onZoomOutAction,
-                                modifier = Modifier.trackHover("btn_zoom_out", hoverTargets, onZoomOutAction),
-                                isTv = true,
-                                isHovered = hoveredTargetId == "btn_zoom_out",
-                                testTag = "tv_zoom_out_btn"
-                            )
-                        }
-
-                        // Fullscreen Toggle
-                        val onFullscreenAction: () -> Unit = { isFullscreen = !isFullscreen }
                         BrowserBarIconButton(
-                            icon = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                            contentDescription = "Toggle Fullscreen",
+                            icon = Icons.Default.Fullscreen,
+                            contentDescription = "Fullscreen (Hide Panel & Restore Mouse)",
                             onClick = onFullscreenAction,
                             modifier = Modifier.trackHover("btn_fullscreen", hoverTargets, onFullscreenAction),
                             isTv = isTv,
-                            isHovered = hoveredTargetId == "btn_fullscreen",
+                            isHovered = !isPanelDpadMode && hoveredTargetId == "btn_fullscreen",
+                            tint = NeonEmerald,
                             testTag = "browser_fullscreen_btn"
                         )
+                    }
+
+                    // Row 2: Scrollable Tools Bar (VPN, Wi-Fi, Mouse, Scroll, Zoom, Bookmarks) — never clips or overlaps!
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item(key = "tool_vpn") {
+                            val onVpnClickAction: () -> Unit = {
+                                viewModel.loadRealVpnServers()
+                                showVpnDialog = true
+                            }
+                            BrowserVpnBadge(
+                                vpnState = vpnState,
+                                onClick = onVpnClickAction,
+                                modifier = Modifier.trackHover("btn_vpn", hoverTargets, onVpnClickAction),
+                                isTv = isTv,
+                                isHovered = !isPanelDpadMode && hoveredTargetId == "btn_vpn"
+                            )
+                        }
+
+                        item(key = "tool_wifi") {
+                            val onWifiClickAction: () -> Unit = {
+                                viewModel.refreshWifiState()
+                                showWifiDialog = true
+                            }
+                            BrowserWifiBadge(
+                                wifiState = wifiState,
+                                onClick = onWifiClickAction,
+                                modifier = Modifier.trackHover("btn_wifi", hoverTargets, onWifiClickAction),
+                                isTv = isTv,
+                                isHovered = !isPanelDpadMode && hoveredTargetId == "btn_wifi"
+                            )
+                        }
+
+                        item(key = "tool_pointer") {
+                            val onTogglePointerAction: () -> Unit = {
+                                isMousePointerMode = !isMousePointerMode
+                                if (isMousePointerMode && isPanelDpadMode) {
+                                    enterFullscreenRestoreMouse()
+                                }
+                            }
+                            BrowserMousePointerBadge(
+                                isMousePointerMode = showPointerOverlay,
+                                cursorSpeedMultiplier = cursorSpeedMultiplier,
+                                onToggle = onTogglePointerAction,
+                                onCycleSpeed = {
+                                    cursorSpeedMultiplier = if (cursorSpeedMultiplier == 1.0f) 1.8f else 1.0f
+                                },
+                                modifier = Modifier.trackHover("btn_pointer", hoverTargets, onTogglePointerAction),
+                                isTv = isTv,
+                                isHovered = !isPanelDpadMode && hoveredTargetId == "btn_pointer"
+                            )
+                        }
+
+                        if (isTv) {
+                            item(key = "tool_scroll_up") {
+                                val onScrollUpAction: () -> Unit = { scrollBrowserVertically(-350) }
+                                BrowserBarIconButton(
+                                    icon = Icons.Default.KeyboardArrowUp,
+                                    contentDescription = "Scroll Up",
+                                    onClick = onScrollUpAction,
+                                    modifier = Modifier.trackHover("btn_scroll_up", hoverTargets, onScrollUpAction),
+                                    isTv = true,
+                                    isHovered = !isPanelDpadMode && hoveredTargetId == "btn_scroll_up",
+                                    testTag = "tv_scroll_up_btn"
+                                )
+                            }
+                            item(key = "tool_scroll_down") {
+                                val onScrollDownAction: () -> Unit = { scrollBrowserVertically(350) }
+                                BrowserBarIconButton(
+                                    icon = Icons.Default.KeyboardArrowDown,
+                                    contentDescription = "Scroll Down",
+                                    onClick = onScrollDownAction,
+                                    modifier = Modifier.trackHover("btn_scroll_down", hoverTargets, onScrollDownAction),
+                                    isTv = true,
+                                    isHovered = !isPanelDpadMode && hoveredTargetId == "btn_scroll_down",
+                                    testTag = "tv_scroll_down_btn"
+                                )
+                            }
+                            item(key = "tool_zoom_in") {
+                                val onZoomInAction: () -> Unit = { webViewInstance?.zoomIn() }
+                                BrowserBarIconButton(
+                                    icon = Icons.Default.ZoomIn,
+                                    contentDescription = "Zoom In",
+                                    onClick = onZoomInAction,
+                                    modifier = Modifier.trackHover("btn_zoom_in", hoverTargets, onZoomInAction),
+                                    isTv = true,
+                                    isHovered = !isPanelDpadMode && hoveredTargetId == "btn_zoom_in",
+                                    testTag = "tv_zoom_in_btn"
+                                )
+                            }
+                            item(key = "tool_zoom_out") {
+                                val onZoomOutAction: () -> Unit = { webViewInstance?.zoomOut() }
+                                BrowserBarIconButton(
+                                    icon = Icons.Default.ZoomOut,
+                                    contentDescription = "Zoom Out",
+                                    onClick = onZoomOutAction,
+                                    modifier = Modifier.trackHover("btn_zoom_out", hoverTargets, onZoomOutAction),
+                                    isTv = true,
+                                    isHovered = !isPanelDpadMode && hoveredTargetId == "btn_zoom_out",
+                                    testTag = "tv_zoom_out_btn"
+                                )
+                            }
+                        }
+
+                        item(key = "tool_bookmarks") {
+                            val onToggleBookmarksAction: () -> Unit = { showBookmarksRow = !showBookmarksRow }
+                            BrowserBarIconButton(
+                                icon = Icons.Default.Bookmark,
+                                contentDescription = "Bookmarks",
+                                onClick = onToggleBookmarksAction,
+                                modifier = Modifier.trackHover("btn_bookmarks", hoverTargets, onToggleBookmarksAction),
+                                isTv = isTv,
+                                isHovered = !isPanelDpadMode && hoveredTargetId == "btn_bookmarks",
+                                tint = if (showBookmarksRow) CyanAccent else TextSecondary,
+                                testTag = "browser_bookmarks_btn"
+                            )
+                        }
+
+                        if (isPanelDpadMode) {
+                            item(key = "tool_dpad_hint") {
+                                Text(
+                                    "D-Pad Left/Right to navigate • Select Fullscreen to resume mouse",
+                                    color = CyanAccent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                )
+                            }
+                        }
                     }
 
                     // Quick Bookmarks / TV Favorites Bar
@@ -806,7 +1098,7 @@ fun GoogleBrowserScreen(
 
                             isFocusable = true
                             isFocusableInTouchMode = true
-                            isMouseMode = isMousePointerMode
+                            isMouseMode = showPointerOverlay
                             onDpadKey = { k, e -> handlePointerDpad(k, e) }
                             setLayerType(View.LAYER_TYPE_HARDWARE, null)
                             requestFocus()
@@ -823,6 +1115,10 @@ fun GoogleBrowserScreen(
                                 allowContentAccess = true
                                 loadWithOverviewMode = true
                                 useWideViewPort = true
+                                textZoom = 100
+                                layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
+                                javaScriptCanOpenWindowsAutomatically = false
+                                setSupportMultipleWindows(false)
                                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                                 cacheMode = WebSettings.LOAD_DEFAULT
                                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
@@ -832,12 +1128,20 @@ fun GoogleBrowserScreen(
                                     userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
                                 }
                             }
+                            setInitialScale(0)
+                            setBackgroundColor(android.graphics.Color.BLACK)
 
                             webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     super.onPageStarted(view, url, favicon)
                                     isLoading = true
-                                    url?.let { currentUrlInput = it }
+                                    url?.let {
+                                        currentUrlInput = it
+                                        // Auto-hide bookmarks bar on external sites to give videos full TV height
+                                        if (isTv && !it.contains("google.com", ignoreCase = true)) {
+                                            showBookmarksRow = false
+                                        }
+                                    }
                                     canGoBack = canGoBack()
                                     canGoForward = canGoForward()
                                 }
@@ -849,15 +1153,40 @@ fun GoogleBrowserScreen(
                                     pageTitle = title ?: "Google Browser"
                                     canGoBack = canGoBack()
                                     canGoForward = canGoForward()
-                                    // Suppress spatial link focus jumps in DOM
+                                    // Optimize page viewport & HTML5 video sizing for full TV screen + suppress link focus jumps
                                     view?.evaluateJavascript(
                                         """
                                         (function() {
-                                            window.addEventListener('keydown', function(e) {
-                                                if ([37, 38, 39, 40, 13].indexOf(e.keyCode) > -1) {
-                                                    e.stopImmediatePropagation();
+                                            try {
+                                                if (!window.__localcastKeyHook) {
+                                                    window.__localcastKeyHook = true;
+                                                    window.addEventListener('keydown', function(e) {
+                                                        if ([37, 38, 39, 40, 13].indexOf(e.keyCode) > -1) {
+                                                            e.stopImmediatePropagation();
+                                                        }
+                                                    }, true);
                                                 }
-                                            }, true);
+                                                var vp = document.querySelector('meta[name="viewport"]');
+                                                if (!vp) {
+                                                    vp = document.createElement('meta');
+                                                    vp.name = 'viewport';
+                                                    vp.content = 'width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover';
+                                                    document.head.appendChild(vp);
+                                                }
+                                                if (!document.getElementById('localcast-tv-opt')) {
+                                                    var st = document.createElement('style');
+                                                    st.id = 'localcast-tv-opt';
+                                                    st.innerHTML =
+                                                        'html, body { max-width: 100vw !important; overflow-x: hidden !important; }' +
+                                                        'video { max-width: 100% !important; max-height: 92vh !important; object-fit: contain !important; background: #000 !important; }' +
+                                                        'iframe { max-width: 100% !important; }' +
+                                                        ':fullscreen, :-webkit-full-screen, video:fullscreen, video:-webkit-full-screen {' +
+                                                        '  width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important;' +
+                                                        '  object-fit: contain !important; background: #000 !important; position: fixed !important; inset: 0 !important; z-index: 2147483647 !important;' +
+                                                        '}';
+                                                    document.head.appendChild(st);
+                                                }
+                                            } catch (err) {}
                                         })();
                                         """.trimIndent(), null
                                     )
@@ -901,6 +1230,32 @@ fun GoogleBrowserScreen(
                                     super.onReceivedTitle(view, title)
                                     title?.let { pageTitle = it }
                                 }
+
+                                override fun getDefaultVideoPoster(): Bitmap {
+                                    return Bitmap.createBitmap(1, 1, Bitmap.Config.RGB_565).apply {
+                                        eraseColor(android.graphics.Color.BLACK)
+                                    }
+                                }
+
+                                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                    if (view == null) {
+                                        callback?.onCustomViewHidden()
+                                        return
+                                    }
+                                    if (customVideoView != null) {
+                                        callback?.onCustomViewHidden()
+                                        return
+                                    }
+                                    customViewCallback = callback
+                                    customVideoView = view
+                                    isFullscreen = true
+                                    hoveredTargetId = null
+                                    setSystemBarsHidden(true)
+                                }
+
+                                override fun onHideCustomView() {
+                                    exitHtml5Fullscreen()
+                                }
                             }
 
                             // Touch tracking for touchscreen / mouse emulator support
@@ -921,39 +1276,47 @@ fun GoogleBrowserScreen(
                     update = { view ->
                         webViewInstance = view
                         (view as? TvPointerWebView)?.apply {
-                            isMouseMode = isMousePointerMode
+                            isMouseMode = showPointerOverlay
                             onDpadKey = { k, e -> handlePointerDpad(k, e) }
                         }
                     },
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // TV Floating On-Screen Remote Bar when in Fullscreen mode
-                if (isFullscreen && isTv) {
+                // Bottom "Show Panel" Bar in Fullscreen mode:
+                // Click with mouse (or touch/MENU key) to open the top panel with mouse hidden & D-Pad Left/Right active!
+                if (isFullscreen && customVideoView == null) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(24.dp)
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = if (isTv) 14.dp else 10.dp)
                     ) {
-                        TvFloatingRemoteControls(
-                            onScrollUp = { webViewInstance?.scrollBy(0, -350) },
-                            onScrollDown = { webViewInstance?.scrollBy(0, 350) },
-                            onExitFullscreen = { isFullscreen = false },
-                            onHome = { webViewInstance?.loadUrl("https://www.google.com") },
-                            onCenterCursor = {
-                                cursorX = screenWidthPx / 2f
-                                cursorY = screenHeightPx / 2f
-                            }
+                        val onShowPanelClick: () -> Unit = { openPanelForDpad() }
+                        val onFsScrollUp: () -> Unit = { scrollBrowserVertically(-380) }
+                        val onFsScrollDown: () -> Unit = { scrollBrowserVertically(380) }
+                        val onFsHome: () -> Unit = {
+                            currentUrlInput = "https://www.google.com"
+                            viewModel.setBrowserUrl("https://www.google.com")
+                            webViewInstance?.loadUrl("https://www.google.com")
+                        }
+                        TvFullscreenBottomPanelBar(
+                            isTv = isTv,
+                            hoveredTargetId = hoveredTargetId,
+                            hoverTargets = hoverTargets,
+                            onShowPanel = onShowPanelClick,
+                            onScrollUp = onFsScrollUp,
+                            onScrollDown = onFsScrollDown,
+                            onHome = onFsHome
                         )
                     }
                 }
 
-                // TV Pointer Helper Bar at bottom of screen
-                if (isTv && isMousePointerMode && !isFullscreen) {
+                // Compact TV Pointer Helper Bar at bottom when top panel is visible in Mouse mode
+                if (isTv && showPointerOverlay && !isFullscreen && customVideoView == null) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 12.dp)
+                            .padding(bottom = 8.dp)
                     ) {
                         TvPointerHelperBar(
                             cursorSpeed = if (cursorSpeedMultiplier > 1f) "2x Fast" else "1x Normal",
@@ -964,17 +1327,64 @@ fun GoogleBrowserScreen(
                                 cursorX = screenWidthPx / 2f
                                 cursorY = screenHeightPx / 2f
                             },
-                            onScrollUp = { webViewInstance?.scrollBy(0, -320) },
-                            onScrollDown = { webViewInstance?.scrollBy(0, 320) }
+                            onScrollUp = { scrollBrowserVertically(-380) },
+                            onScrollDown = { scrollBrowserVertically(380) }
                         )
                     }
                 }
             }
         }
 
+        // True HTML5 Video Fullscreen Container (handles website video player's own Fullscreen button!)
+        customVideoView?.let { fsView ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .onPreviewKeyEvent { keyEvent ->
+                        handlePointerDpad(keyEvent.nativeKeyEvent.keyCode, keyEvent.nativeKeyEvent)
+                    }
+                    .testTag("browser_html5_fullscreen_container")
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            (fsView.parent as? ViewGroup)?.removeView(fsView)
+                            addView(
+                                fsView,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }
+                    },
+                    update = { container ->
+                        if (fsView.parent !== container) {
+                            (fsView.parent as? ViewGroup)?.removeView(fsView)
+                            container.removeAllViews()
+                            container.addView(
+                                fsView,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
         // TV Virtual Mouse Pointer Cursor Overlay (PC-Style Arrow)
-        // Rendered at the ROOT level on top of the entire screen so it smoothly reaches ALL top buttons!
-        if (isMousePointerMode) {
+        // Automatically hidden when navigating the top panel with D-Pad Left/Right!
+        if (showPointerOverlay) {
             TvMouseCursorOverlay(
                 cursorXProvider = { cursorX },
                 cursorYProvider = { cursorY },
@@ -1113,10 +1523,15 @@ fun BrowserVpnBadge(
             modifier = Modifier.size(if (isTv) 20.dp else 16.dp)
         )
         Text(
-            if (vpnState.isConnected) "VPN ON (${vpnState.selectedServer.flagEmoji})" else if (vpnState.isConnecting) "CONNECTING" else "VPN OFF",
+            when {
+                vpnState.isConnected -> "VPN ON ${vpnState.selectedServer?.flagEmoji ?: "🛡️"}"
+                vpnState.isLoadingServers -> "VPN ..."
+                else -> "VPN OFF"
+            },
             color = if (vpnState.isConnected) NeonEmerald else TextSecondary,
             fontSize = if (isTv) 12.sp else 11.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
         )
     }
 }
@@ -1249,50 +1664,104 @@ fun BookmarkChip(
 }
 
 // -------------------------------------------------------------
-// TV Floating Remote Control Overlay
+// Fullscreen Bottom "Show Panel" Bar (mouse-clickable + D-Pad/touch friendly)
+// Clicking "Show Panel" hides the mouse pointer & opens the top panel for Left/Right D-Pad navigation.
 // -------------------------------------------------------------
 @Composable
-fun TvFloatingRemoteControls(
+fun TvFullscreenBottomPanelBar(
+    isTv: Boolean,
+    hoveredTargetId: String?,
+    hoverTargets: MutableMap<String, BrowserHoverTarget>,
+    onShowPanel: () -> Unit,
     onScrollUp: () -> Unit,
     onScrollDown: () -> Unit,
-    onExitFullscreen: () -> Unit,
-    onHome: () -> Unit,
-    onCenterCursor: () -> Unit = {}
+    onHome: () -> Unit
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = DarkSurface.copy(alpha = 0.9f)),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.border(1.5.dp, TvFocusBorder, RoundedCornerShape(16.dp))
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.border(1.5.dp, TvFocusBorder.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
     ) {
         Row(
-            modifier = Modifier.padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val isPanelHovered = hoveredTargetId == "fs_btn_show_panel"
+            val panelInteraction = remember { MutableInteractionSource() }
+            val isPanelFocused by panelInteraction.collectIsFocusedAsState()
+            val panelActive = isPanelHovered || isPanelFocused
+
+            Row(
+                modifier = Modifier
+                    .height(if (isTv) 40.dp else 36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (panelActive) CyanAccent else ElectricBlue.copy(alpha = 0.85f))
+                    .border(
+                        width = if (panelActive) 2.dp else 1.dp,
+                        color = if (panelActive) Color.White else CyanAccent.copy(alpha = 0.6f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .trackHover("fs_btn_show_panel", hoverTargets, onShowPanel)
+                    .focusable(interactionSource = panelInteraction)
+                    .onKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown &&
+                            (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
+                        ) {
+                            onShowPanel()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    .clickable(onClick = onShowPanel)
+                    .padding(horizontal = 14.dp)
+                    .testTag("browser_show_panel_btn"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    Icons.Default.KeyboardArrowUp,
+                    contentDescription = "Show Panel",
+                    tint = if (panelActive) Color.Black else Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    "Show Panel",
+                    color = if (panelActive) Color.Black else Color.White,
+                    fontSize = if (isTv) 13.sp else 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+
             BrowserBarIconButton(
                 icon = Icons.Default.KeyboardArrowUp,
                 contentDescription = "Scroll Up",
                 onClick = onScrollUp,
-                isTv = true
+                modifier = Modifier.trackHover("fs_btn_scroll_up", hoverTargets, onScrollUp),
+                isTv = false,
+                isHovered = hoveredTargetId == "fs_btn_scroll_up",
+                testTag = "fs_scroll_up_btn"
             )
             BrowserBarIconButton(
                 icon = Icons.Default.KeyboardArrowDown,
                 contentDescription = "Scroll Down",
                 onClick = onScrollDown,
-                isTv = true
+                modifier = Modifier.trackHover("fs_btn_scroll_down", hoverTargets, onScrollDown),
+                isTv = false,
+                isHovered = hoveredTargetId == "fs_btn_scroll_down",
+                testTag = "fs_scroll_down_btn"
             )
             BrowserBarIconButton(
                 icon = Icons.Default.Home,
                 contentDescription = "Google Home",
                 onClick = onHome,
-                isTv = true,
-                tint = CyanAccent
-            )
-            BrowserBarIconButton(
-                icon = Icons.Default.FullscreenExit,
-                contentDescription = "Exit Fullscreen",
-                onClick = onExitFullscreen,
-                isTv = true
+                modifier = Modifier.trackHover("fs_btn_home", hoverTargets, onHome),
+                isTv = false,
+                isHovered = hoveredTargetId == "fs_btn_home",
+                tint = CyanAccent,
+                testTag = "fs_home_btn"
             )
         }
     }
@@ -1591,7 +2060,7 @@ fun TvPointerHelperBar(
 }
 
 // -------------------------------------------------------------
-// FREE VPN DIALOG
+// REAL FREE VPN DIALOG (Live VPNGate Public Servers — All Countries + OpenVPN Launch)
 // -------------------------------------------------------------
 @Composable
 fun FreeVpnDialog(
@@ -1600,6 +2069,13 @@ fun FreeVpnDialog(
     onDismiss: () -> Unit
 ) {
     val vpnState by viewModel.vpnState.collectAsState()
+    val countries = vpnState.availableCountries
+    val filteredServers = vpnState.filteredServers
+    val selected = vpnState.selectedServer
+
+    LaunchedEffect(Unit) {
+        viewModel.loadRealVpnServers(forceRefresh = false)
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1607,16 +2083,16 @@ fun FreeVpnDialog(
     ) {
         Surface(
             modifier = Modifier
-                .width(if (isTv) 580.dp else 360.dp)
+                .width(if (isTv) 660.dp else 360.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .border(1.5.dp, if (vpnState.isConnected) NeonEmerald else DarkBorder, RoundedCornerShape(20.dp)),
             color = DarkBackground
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Title and Close
+                // Header with Refresh + Close
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1624,11 +2100,12 @@ fun FreeVpnDialog(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (vpnState.isConnected) NeonEmerald.copy(alpha = 0.2f) else DarkSurfaceVariant),
                             contentAlignment = Alignment.Center
@@ -1636,163 +2113,293 @@ fun FreeVpnDialog(
                             Icon(
                                 Icons.Default.Security,
                                 contentDescription = "VPN",
-                                tint = if (vpnState.isConnected) NeonEmerald else TextSecondary,
-                                modifier = Modifier.size(24.dp)
+                                tint = if (vpnState.isConnected) NeonEmerald else CyanAccent,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                         Column {
                             Text(
-                                "Free VPN & Privacy Shield",
+                                "Free Real VPN Servers (VPNGate)",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = TextPrimary
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                "Zero Logs • Encrypted Web Tunnel • Free & Unlimited",
+                                if (vpnState.liveServers.isNotEmpty()) {
+                                    "${vpnState.liveServers.size} live servers • ${countries.size} countries • OpenVPN"
+                                } else {
+                                    "Public volunteer OpenVPN servers worldwide"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = TextMuted
+                                color = TextMuted,
+                                maxLines = 1
                             )
                         }
                     }
 
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(
+                            onClick = { viewModel.loadRealVpnServers(forceRefresh = true) },
+                            modifier = Modifier.testTag("vpn_refresh_btn")
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh Servers", tint = CyanAccent)
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("vpn_close_btn")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted)
+                        }
                     }
                 }
 
-                // VPN Master Toggle Card
+                // Real Android System Tunnel Status Card
                 Card(
                     colors = CardDefaults.cardColors(
-                        containerColor = if (vpnState.isConnected) NeonEmerald.copy(alpha = 0.12f) else DarkSurfaceCard
+                        containerColor = if (vpnState.isConnected) NeonEmerald.copy(alpha = 0.14f) else DarkSurfaceCard
                     ),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(
                             1.dp,
-                            if (vpnState.isConnected) NeonEmerald.copy(alpha = 0.5f) else DarkBorder,
+                            if (vpnState.isConnected) NeonEmerald.copy(alpha = 0.6f) else DarkBorder,
                             RoundedCornerShape(14.dp)
                         )
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                if (vpnState.isConnected) "VPN CONNECTED • SECURE" else if (vpnState.isConnecting) "CONNECTING TUNNEL..." else "VPN DISCONNECTED",
-                                color = if (vpnState.isConnected) NeonEmerald else if (vpnState.isConnecting) AmberPending else TextMuted,
+                                if (vpnState.isConnected) {
+                                    "TUNNEL ACTIVE (${vpnState.activeVpnInterfaceName ?: "tun0"})"
+                                } else {
+                                    "TUNNEL OFF • ${if (vpnState.openVpnInstalled) "${vpnState.openVpnAppName} Ready" else "OpenVPN App Needed"}"
+                                },
+                                color = if (vpnState.isConnected) NeonEmerald else AmberPending,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
+                                fontSize = 13.sp
                             )
                             Text(
-                                if (vpnState.isConnected) "All browser and streaming traffic is encrypted with AES-256." else "Enable VPN to bypass restrictions and browse privately.",
+                                vpnState.statusMessage
+                                    ?: if (vpnState.isConnected) "Real Android system VPN tunnel is running."
+                                    else "Pick any country server below & connect via OpenVPN.",
                                 color = TextSecondary,
-                                fontSize = 12.sp
+                                fontSize = 11.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
-                        Switch(
-                            checked = vpnState.isConnected,
-                            onCheckedChange = { viewModel.toggleVpnShield(it) },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = NeonEmerald,
-                                uncheckedThumbColor = TextMuted,
-                                uncheckedTrackColor = DarkSurfaceVariant
-                            )
-                        )
+                        if (!vpnState.openVpnInstalled) {
+                            Button(
+                                onClick = { viewModel.openOpenVpnInstallPage() },
+                                colors = ButtonDefaults.buttonColors(containerColor = AmberPending),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("vpn_install_openvpn_btn")
+                            ) {
+                                Text("Install Free", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
 
-                // Live Metrics
-                if (vpnState.isConnected) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                // Country Filter Chips (ALL available live countries!)
+                if (countries.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        MetricCard(
-                            label = "Encrypted IP",
-                            value = vpnState.selectedServer.ip,
-                            modifier = Modifier.weight(1f)
-                        )
-                        MetricCard(
-                            label = "Latency",
-                            value = "${vpnState.selectedServer.latencyMs} ms",
-                            modifier = Modifier.weight(1f)
-                        )
-                        MetricCard(
-                            label = "Data Saved",
-                            value = vpnState.formattedData,
-                            modifier = Modifier.weight(1f)
-                        )
+                        item(key = "country_ALL") {
+                            VpnCountryFilterChip(
+                                label = "All (${vpnState.liveServers.size})",
+                                isSelected = vpnState.selectedCountryFilter == "ALL",
+                                onClick = { viewModel.setVpnCountryFilter("ALL") }
+                            )
+                        }
+                        items(countries, key = { it.first }) { (countryName, count) ->
+                            val code = vpnState.liveServers.firstOrNull { it.country == countryName }?.countryCode.orEmpty()
+                            val flag = VpnGateRepository.isoCodeToFlagEmoji(code)
+                            VpnCountryFilterChip(
+                                label = "$flag $countryName ($count)",
+                                isSelected = vpnState.selectedCountryFilter.equals(countryName, ignoreCase = true),
+                                onClick = { viewModel.setVpnCountryFilter(countryName) }
+                            )
+                        }
                     }
                 }
 
-                // Server Locations List
-                Text(
-                    "Select High-Speed VPN Location",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = CyanAccent
-                )
-
-                LazyColumn(
+                // Real Live Servers List
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (isTv) 200.dp else 160.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .height(if (isTv) 210.dp else 190.dp)
                 ) {
-                    items(defaultVpnServers) { server ->
-                        VpnServerItem(
-                            server = server,
-                            isSelected = vpnState.selectedServer.id == server.id,
-                            isTv = isTv,
-                            onClick = { viewModel.selectVpnServer(server) }
-                        )
+                    when {
+                        vpnState.isLoadingServers -> {
+                            Column(
+                                modifier = Modifier.align(Alignment.Center),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(color = CyanAccent, modifier = Modifier.size(32.dp))
+                                Text("Fetching live free servers from VPNGate...", color = TextSecondary, fontSize = 12.sp)
+                            }
+                        }
+                        filteredServers.isEmpty() -> {
+                            Column(
+                                modifier = Modifier.align(Alignment.Center),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    vpnState.serverFetchError ?: "No live servers loaded yet.",
+                                    color = TextMuted,
+                                    fontSize = 12.sp
+                                )
+                                Button(
+                                    onClick = { viewModel.loadRealVpnServers(forceRefresh = true) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = CyanAccent)
+                                ) {
+                                    Text("Retry Live List", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                        else -> {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(filteredServers, key = { it.id }) { server ->
+                                    VpnServerItem(
+                                        server = server,
+                                        isSelected = selected?.id == server.id,
+                                        isTv = isTv,
+                                        onClick = { viewModel.selectVpnServer(server) }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                // Security Features
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Kill Switch & Anti-Leak", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Block unencrypted data if connection drops", color = TextMuted, fontSize = 10.sp)
-                    }
-                    Switch(
-                        checked = vpnState.killSwitchEnabled,
-                        onCheckedChange = { viewModel.toggleVpnKillSwitch() },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = ElectricBlue)
-                    )
-                }
+                // Selected Server Real Action Bar (Connect / Real Ping / Export .ovpn)
+                if (selected != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = { viewModel.connectRealVpn(selected) },
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .testTag("vpn_connect_btn")
+                        ) {
+                            Icon(Icons.Default.VpnKey, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "Connect ${selected.flagEmoji} ${selected.country}",
+                                color = Color.Black,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Web AdBlock & Tracker Shield", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Block invasive ads, popups & miners", color = TextMuted, fontSize = 10.sp)
+                        OutlinedButton(
+                            onClick = { viewModel.probeSelectedVpnServerPing(selected) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .height(44.dp)
+                                .testTag("vpn_ping_btn")
+                        ) {
+                            Icon(Icons.Default.Speed, contentDescription = "Test Real Ping", tint = CyanAccent, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Ping", color = CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+
+                        OutlinedButton(
+                            onClick = { viewModel.shareSelectedVpnProfile(selected) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .height(44.dp)
+                                .testTag("vpn_share_ovpn_btn")
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = "Share .ovpn", tint = TextPrimary, modifier = Modifier.size(16.dp))
+                        }
                     }
-                    Switch(
-                        checked = vpnState.adBlockerEnabled,
-                        onCheckedChange = { viewModel.toggleVpnAdBlocker() },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = ElectricBlue)
-                    )
                 }
             }
         }
     }
 }
 
+@Composable
+private fun VpnCountryFilterChip(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                when {
+                    isFocused -> TvCardFocused
+                    isSelected -> CyanAccent.copy(alpha = 0.22f)
+                    else -> DarkSurfaceCard
+                }
+            )
+            .border(
+                width = if (isFocused) 2.dp else 1.dp,
+                color = when {
+                    isFocused -> TvFocusBorder
+                    isSelected -> CyanAccent
+                    else -> DarkBorder
+                },
+                shape = RoundedCornerShape(10.dp)
+            )
+            .focusable(interactionSource = interactionSource)
+            .onKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown &&
+                    (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
+                ) {
+                    onClick()
+                    true
+                } else {
+                    false
+                }
+            }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            color = if (isSelected || isFocused) CyanAccent else TextSecondary,
+            fontSize = 11.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
 // -------------------------------------------------------------
-// VPN Server Item
+// Real Live VPNGate Server Item
 // -------------------------------------------------------------
 @Composable
 fun VpnServerItem(
@@ -1810,7 +2417,7 @@ fun VpnServerItem(
             .clip(RoundedCornerShape(10.dp))
             .background(if (isFocused) TvCardFocused else if (isSelected) DarkSurfaceVariant else DarkSurfaceCard)
             .border(
-                width = if (isFocused) 2.dp else if (isSelected) 1.dp else 0.5.dp,
+                width = if (isFocused) 2.dp else if (isSelected) 1.5.dp else 0.5.dp,
                 color = if (isFocused) TvFocusBorder else if (isSelected) NeonEmerald else DarkBorder,
                 shape = RoundedCornerShape(10.dp)
             )
@@ -1826,33 +2433,50 @@ fun VpnServerItem(
                 }
             }
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f)
         ) {
             Text(server.flagEmoji, fontSize = 20.sp)
-            Column {
-                Text(server.country, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text(server.city, color = TextMuted, fontSize = 11.sp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "${server.country} • ${server.ip}",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "${server.protocol} • ${server.sessions} users • FREE",
+                    color = TextMuted,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text("${server.latencyMs}ms", color = NeonEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            if (isSelected) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(NeonEmerald)
-                )
+        Column(horizontalAlignment = Alignment.End) {
+            Text(server.formattedSpeed, color = CyanAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(server.formattedPing, color = NeonEmerald, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                if (isSelected) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(NeonEmerald)
+                    )
+                }
             }
         }
     }
