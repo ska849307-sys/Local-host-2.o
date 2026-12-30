@@ -19,7 +19,10 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
 import android.widget.FrameLayout
+import android.widget.TextView
 import java.util.concurrent.atomic.AtomicReference
 import androidx.activity.compose.BackHandler
 import androidx.core.view.WindowCompat
@@ -271,12 +274,14 @@ fun GoogleBrowserScreen(
     var activeNativeVideo by remember { mutableStateOf<BrowserVideoLaunchRequest?>(null) }
     // Thread-safe last captured real .m3u8/.mp4/.webm stream URL (also catches cross-origin <iframe> streams!)
     val capturedStreamRef = remember { AtomicReference<BrowserVideoLaunchRequest?>(null) }
+    var hasCapturedStream by remember { mutableStateOf(false) }
     val capturedPageUrlRef = remember { AtomicReference(browserUrl) }
     val capturedPageTitleRef = remember { AtomicReference("Video") }
     var showVpnDialog by remember { mutableStateOf(false) }
     var showWifiDialog by remember { mutableStateOf(false) }
     var showBookmarksRow by remember { mutableStateOf(true) }
     var customVideoView by remember { mutableStateOf<View?>(null) }
+    var customVideoDecorContainer by remember { mutableStateOf<FrameLayout?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
     var isMousePointerMode by remember { mutableStateOf(isTv) }
@@ -480,6 +485,50 @@ fun GoogleBrowserScreen(
         }
     }
 
+    fun captureStreamIfBetter(candidate: BrowserVideoLaunchRequest, hostView: WebView?) {
+        if (!isDirectPlayableMediaUrl(candidate.url)) return
+        val existing = capturedStreamRef.get()
+        val newPrio = mediaUrlPriority(candidate.url)
+        val oldPrio = mediaUrlPriority(existing?.url)
+        // Always accept a high-priority stream (new episode / master.m3u8 / .mp4),
+        // and never let a generic low-priority match overwrite a known playlist/master.
+        if (existing == null || newPrio >= oldPrio || (newPrio >= 70 && candidate.url != existing.url)) {
+            capturedStreamRef.set(candidate)
+            if (hostView != null) {
+                hostView.post { hasCapturedStream = true }
+            } else {
+                hasCapturedStream = true
+            }
+        }
+    }
+
+    fun exitHtml5Fullscreen() {
+        val cb = customViewCallback
+        val fsContainer = customVideoDecorContainer
+        val fsView = customVideoView
+        customViewCallback = null
+        customVideoDecorContainer = null
+        customVideoView = null
+        isVideoExpanded = false
+        try {
+            if (fsView != null && fsView.parent is ViewGroup) {
+                (fsView.parent as ViewGroup).removeView(fsView)
+            }
+            if (fsContainer != null && fsContainer.parent is ViewGroup) {
+                (fsContainer.parent as ViewGroup).removeView(fsContainer)
+            }
+        } catch (_: Throwable) {}
+        try {
+            cb?.onCustomViewHidden()
+        } catch (_: Throwable) {}
+        setSystemBarsHidden(isFullscreen)
+        if (!isTv) {
+            findActivity(context)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        webViewInstance?.evaluateJavascript("window.dispatchEvent(new Event('resize'));", null)
+        webViewInstance?.requestFocus()
+    }
+
     fun openNativeFullscreenPlayer(req: BrowserVideoLaunchRequest) {
         if (!isDirectPlayableMediaUrl(req.url)) return
         savedCursorX = cursorX
@@ -490,10 +539,8 @@ fun GoogleBrowserScreen(
         isRightHeld = false
         hoveredTargetId = null
         // Dismiss WebView's tiny inline video / customView so audio doesn't play twice
-        customViewCallback?.let { cb ->
-            customViewCallback = null
-            customVideoView = null
-            try { cb.onCustomViewHidden() } catch (_: Throwable) {}
+        if (customVideoView != null || customViewCallback != null || customVideoDecorContainer != null) {
+            exitHtml5Fullscreen()
         }
         webViewInstance?.evaluateJavascript(
             "(function(){try{document.querySelectorAll('video').forEach(function(v){v.pause();});}catch(_){}})();",
@@ -567,22 +614,6 @@ fun GoogleBrowserScreen(
                 }
             }
         }
-    }
-
-    fun exitHtml5Fullscreen() {
-        val cb = customViewCallback
-        customViewCallback = null
-        customVideoView = null
-        isVideoExpanded = false
-        try {
-            cb?.onCustomViewHidden()
-        } catch (_: Throwable) {}
-        setSystemBarsHidden(isFullscreen)
-        if (!isTv) {
-            findActivity(context)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        }
-        webViewInstance?.evaluateJavascript("window.dispatchEvent(new Event('resize'));", null)
-        webViewInstance?.requestFocus()
     }
 
     fun scrollBrowserVertically(deltaPx: Int) {
@@ -661,9 +692,13 @@ fun GoogleBrowserScreen(
     DisposableEffect(Unit) {
         onDispose {
             try {
+                customVideoDecorContainer?.let { container ->
+                    (container.parent as? ViewGroup)?.removeView(container)
+                }
                 customViewCallback?.onCustomViewHidden()
             } catch (_: Throwable) {}
             customViewCallback = null
+            customVideoDecorContainer = null
             customVideoView = null
             setSystemBarsHidden(false)
         }
@@ -1135,6 +1170,67 @@ fun GoogleBrowserScreen(
                             )
                         }
 
+                        item(key = "tool_tv_player") {
+                            val onTvPlayerClickAction: () -> Unit = {
+                                if (isVideoExpanded) {
+                                    toggleForceVideoFullscreen(false)
+                                } else {
+                                    launchBestFullscreenVideo()
+                                }
+                            }
+                            val tvPlayerInteraction = remember { MutableInteractionSource() }
+                            val isTvPlayerFocused by tvPlayerInteraction.collectIsFocusedAsState()
+                            val isTvPlayerActive = isTvPlayerFocused || (!isPanelDpadMode && hoveredTargetId == "btn_tv_player")
+                            Row(
+                                modifier = Modifier
+                                    .height(if (isTv) 44.dp else 36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        when {
+                                            isTvPlayerActive -> CyanAccent
+                                            hasCapturedStream -> NeonEmerald
+                                            else -> DarkSurfaceVariant
+                                        }
+                                    )
+                                    .border(
+                                        width = if (isTvPlayerActive) 2.dp else 1.dp,
+                                        color = if (isTvPlayerActive) Color.White else NeonEmerald.copy(alpha = 0.85f),
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .trackHover("btn_tv_player", hoverTargets, onTvPlayerClickAction)
+                                    .focusable(interactionSource = tvPlayerInteraction)
+                                    .onKeyEvent { event ->
+                                        if (event.type == KeyEventType.KeyDown &&
+                                            (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
+                                        ) {
+                                            onTvPlayerClickAction()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                    .clickable(onClick = onTvPlayerClickAction)
+                                    .padding(horizontal = 10.dp)
+                                    .testTag("browser_tv_player_btn"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    if (isVideoExpanded) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                    contentDescription = if (hasCapturedStream) "Play Video in Fullscreen TV Player" else "Expand Video Fullscreen",
+                                    tint = if (isTvPlayerActive || hasCapturedStream) Color.Black else NeonEmerald,
+                                    modifier = Modifier.size(if (isTv) 18.dp else 16.dp)
+                                )
+                                Text(
+                                    if (hasCapturedStream) "TV Player Ready" else "Full Video",
+                                    color = if (isTvPlayerActive || hasCapturedStream) Color.Black else NeonEmerald,
+                                    fontSize = if (isTv) 12.sp else 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
                         item(key = "tool_pointer") {
                             val onTogglePointerAction: () -> Unit = {
                                 isMousePointerMode = !isMousePointerMode
@@ -1319,6 +1415,11 @@ fun GoogleBrowserScreen(
                             addJavascriptInterface(
                                 object {
                                     @JavascriptInterface
+                                    fun hasCapturedStream(): Boolean {
+                                        return capturedStreamRef.get() != null
+                                    }
+
+                                    @JavascriptInterface
                                     fun openVideoIfPossible(rawUrl: String?, posMs: Long) {
                                         post {
                                             val candidate = when {
@@ -1333,7 +1434,9 @@ fun GoogleBrowserScreen(
                                                     userAgent = settings.userAgentString.orEmpty(),
                                                     startPositionMs = posMs.coerceAtLeast(0L)
                                                 )
-                                                capturedStreamRef.get() != null -> capturedStreamRef.get()
+                                                capturedStreamRef.get() != null -> capturedStreamRef.get()?.copy(
+                                                    startPositionMs = if (posMs > 1_000L) posMs else capturedStreamRef.get()!!.startPositionMs
+                                                )
                                                 else -> null
                                             }
                                             if (candidate != null) {
@@ -1349,7 +1452,7 @@ fun GoogleBrowserScreen(
                                         if (!isDirectPlayableMediaUrl(rawUrl)) return
                                         val clean = rawUrl!!.trim()
                                         val page = capturedPageUrlRef.get().orEmpty()
-                                        capturedStreamRef.set(
+                                        captureStreamIfBetter(
                                             BrowserVideoLaunchRequest(
                                                 url = clean,
                                                 title = capturedPageTitleRef.get().orEmpty().ifBlank { "Video" },
@@ -1359,7 +1462,8 @@ fun GoogleBrowserScreen(
                                                     "${u.scheme}://${u.host}"
                                                 }.getOrDefault(""),
                                                 userAgent = ""
-                                            )
+                                            ),
+                                            this@apply
                                         )
                                     }
                                 },
@@ -1401,6 +1505,132 @@ fun GoogleBrowserScreen(
                             setInitialScale(0)
                             setBackgroundColor(android.graphics.Color.BLACK)
 
+                            val videoOptJs = """
+                                (function() {
+                                    try {
+                                        if (!window.__localcastKeyHook) {
+                                            window.__localcastKeyHook = true;
+                                            window.addEventListener('keydown', function(e) {
+                                                if ([37, 38, 39, 40, 13].indexOf(e.keyCode) > -1) {
+                                                    e.stopImmediatePropagation();
+                                                }
+                                            }, true);
+                                        }
+                                        function lcGetVideoUrl(el) {
+                                            try {
+                                                var v = (el && el.tagName === 'VIDEO') ? el : (el && el.querySelector ? el.querySelector('video') : null);
+                                                if (!v) v = document.querySelector('video');
+                                                if (!v) return { url: '', pos: 0 };
+                                                var src = v.currentSrc || v.src || '';
+                                                if (!src) { var s = v.querySelector('source[src]'); if (s) src = s.src || ''; }
+                                                return { url: src, pos: Math.floor((v.currentTime || 0) * 1000) };
+                                            } catch (_) { return { url: '', pos: 0 }; }
+                                        }
+                                        function lcTryOpenNative(el) {
+                                            if (!window.LocalCastVideoBridge) return false;
+                                            var info = lcGetVideoUrl(el);
+                                            if (info.url && /^https?:\/\//i.test(info.url)) {
+                                                window.LocalCastVideoBridge.openVideoIfPossible(info.url, info.pos);
+                                                return true;
+                                            }
+                                            if (window.LocalCastVideoBridge.hasCapturedStream && window.LocalCastVideoBridge.hasCapturedStream()) {
+                                                window.LocalCastVideoBridge.openVideoIfPossible('', info.pos);
+                                                return true;
+                                            }
+                                            return false;
+                                        }
+                                        if (HTMLVideoElement && HTMLVideoElement.prototype && !HTMLVideoElement.prototype.__lcFsPatched) {
+                                            HTMLVideoElement.prototype.__lcFsPatched = true;
+                                            HTMLVideoElement.prototype.webkitEnterFullscreen = function() {
+                                                if (lcTryOpenNative(this)) return;
+                                            };
+                                            document.addEventListener('play', function(e) {
+                                                var info = lcGetVideoUrl(e.target);
+                                                if (window.LocalCastVideoBridge && info.url) {
+                                                    window.LocalCastVideoBridge.reportVideoUrl(info.url);
+                                                }
+                                            }, true);
+                                        }
+                                        if (Element && Element.prototype && !Element.prototype.__lcAllFsPatched) {
+                                            Element.prototype.__lcAllFsPatched = true;
+                                            ['requestFullscreen', 'webkitRequestFullscreen', 'mozRequestFullScreen', 'msRequestFullscreen'].forEach(function(fn) {
+                                                var orig = Element.prototype[fn];
+                                                if (typeof orig === 'function') {
+                                                    Element.prototype[fn] = function() {
+                                                        if (lcTryOpenNative(this)) {
+                                                            return (fn === 'requestFullscreen' && window.Promise) ? Promise.resolve() : undefined;
+                                                        }
+                                                        return orig.apply(this, arguments);
+                                                    };
+                                                }
+                                            });
+                                        }
+                                        if (!window.__lcFsChangeHooked) {
+                                            window.__lcFsChangeHooked = true;
+                                            ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange'].forEach(function(ev) {
+                                                document.addEventListener(ev, function() {
+                                                    var fsEl = document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement;
+                                                    if (fsEl && lcTryOpenNative(fsEl)) {
+                                                        try {
+                                                            if (document.exitFullscreen) document.exitFullscreen();
+                                                            else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+                                                        } catch (_) {}
+                                                    }
+                                                }, true);
+                                            });
+                                        }
+                                        function fixIframes() {
+                                            var ifs = document.querySelectorAll('iframe');
+                                            for (var i = 0; i < ifs.length; i++) {
+                                                var f = ifs[i];
+                                                f.setAttribute('allowfullscreen', 'true');
+                                                f.setAttribute('webkitallowfullscreen', 'true');
+                                                f.setAttribute('mozallowfullscreen', 'true');
+                                                f.setAttribute('allow', 'fullscreen *; autoplay *; encrypted-media *; picture-in-picture *');
+                                            }
+                                        }
+                                        fixIframes();
+                                        if (!window.__localcastIfObs && window.MutationObserver && document.documentElement) {
+                                            window.__localcastIfObs = new MutationObserver(function() { fixIframes(); });
+                                            window.__localcastIfObs.observe(document.documentElement, { childList: true, subtree: true });
+                                        }
+                                        function applyResponsiveViewport() {
+                                            var vp = document.querySelector('meta[name="viewport"]');
+                                            var sw = Math.max(
+                                                document.documentElement ? document.documentElement.scrollWidth : 0,
+                                                document.body ? document.body.scrollWidth : 0
+                                            );
+                                            var iw = window.innerWidth || screen.width || 1280;
+                                            var content = 'width=device-width, initial-scale=1.0, minimum-scale=0.35, maximum-scale=5.0, viewport-fit=cover';
+                                            if (!vp) {
+                                                vp = document.createElement('meta');
+                                                vp.name = 'viewport';
+                                                vp.content = content;
+                                                document.head && document.head.appendChild(vp);
+                                            } else if (/width=\s*\d{3,}/i.test(vp.content || '') || sw > iw + 40) {
+                                                var fitScale = Math.max(0.35, Math.min(1.0, iw / Math.max(sw, 1))).toFixed(3);
+                                                vp.content = 'width=device-width, initial-scale=' + fitScale + ', minimum-scale=0.35, maximum-scale=5.0, viewport-fit=cover';
+                                            }
+                                        }
+                                        applyResponsiveViewport();
+                                        setTimeout(applyResponsiveViewport, 900);
+                                        if (!document.getElementById('localcast-tv-opt')) {
+                                            var st = document.createElement('style');
+                                            st.id = 'localcast-tv-opt';
+                                            st.innerHTML =
+                                                'video { width: 100% !important; height: auto !important; max-width: 100vw !important; max-height: 100vh !important; object-fit: contain !important; background: #000 !important; }' +
+                                                'iframe { max-width: 100vw !important; }' +
+                                                ':fullscreen, :-webkit-full-screen, video:fullscreen, video:-webkit-full-screen, iframe:fullscreen, iframe:-webkit-full-screen {' +
+                                                '  width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important;' +
+                                                '  object-fit: contain !important; background: #000 !important; position: fixed !important;' +
+                                                '  top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; z-index: 2147483647 !important;' +
+                                                '}';
+                                            document.head && document.head.appendChild(st);
+                                        }
+                                    } catch (err) {}
+                                })();
+                            """.trimIndent()
+
                             webViewClient = object : WebViewClient() {
                                 override fun shouldInterceptRequest(
                                     view: WebView?,
@@ -1415,17 +1645,38 @@ fun GoogleBrowserScreen(
                                             "${u.scheme}://${u.host}"
                                         }.getOrDefault("")
                                         val ua = hdrs["User-Agent"] ?: hdrs["user-agent"] ?: ""
-                                        capturedStreamRef.set(
+                                        captureStreamIfBetter(
                                             BrowserVideoLaunchRequest(
                                                 url = reqUrl!!,
                                                 title = capturedPageTitleRef.get().orEmpty().ifBlank { "Video" },
                                                 referer = ref,
                                                 origin = org,
                                                 userAgent = ua
-                                            )
+                                            ),
+                                            view
                                         )
                                     }
                                     return super.shouldInterceptRequest(view, request)
+                                }
+
+                                override fun onLoadResource(view: WebView?, url: String?) {
+                                    super.onLoadResource(view, url)
+                                    if (isDirectPlayableMediaUrl(url)) {
+                                        val page = capturedPageUrlRef.get().orEmpty()
+                                        captureStreamIfBetter(
+                                            BrowserVideoLaunchRequest(
+                                                url = url!!,
+                                                title = capturedPageTitleRef.get().orEmpty().ifBlank { "Video" },
+                                                referer = page,
+                                                origin = runCatching {
+                                                    val u = android.net.Uri.parse(page)
+                                                    "${u.scheme}://${u.host}"
+                                                }.getOrDefault(""),
+                                                userAgent = view?.settings?.userAgentString.orEmpty()
+                                            ),
+                                            view
+                                        )
+                                    }
                                 }
 
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -1433,6 +1684,7 @@ fun GoogleBrowserScreen(
                                     isLoading = true
                                     isVideoExpanded = false
                                     capturedStreamRef.set(null)
+                                    hasCapturedStream = false
                                     url?.let {
                                         currentUrlInput = it
                                         capturedPageUrlRef.set(it)
@@ -1456,110 +1708,10 @@ fun GoogleBrowserScreen(
                                     capturedPageTitleRef.set(pageTitle)
                                     canGoBack = canGoBack()
                                     canGoForward = canGoForward()
-                                    // Smart TV viewport + iframe allowfullscreen + responsive video optimizer
-                                    // (does NOT clip fixed-width players with overflow-x:hidden!)
-                                    val optJs = """
-                                        (function() {
-                                            try {
-                                                if (!window.__localcastKeyHook) {
-                                                    window.__localcastKeyHook = true;
-                                                    window.addEventListener('keydown', function(e) {
-                                                        if ([37, 38, 39, 40, 13].indexOf(e.keyCode) > -1) {
-                                                            e.stopImmediatePropagation();
-                                                        }
-                                                    }, true);
-                                                }
-                                                if (HTMLVideoElement && HTMLVideoElement.prototype && !HTMLVideoElement.prototype.__lcFsPatched) {
-                                                    HTMLVideoElement.prototype.__lcFsPatched = true;
-                                                    function lcGetVideoUrl(el) {
-                                                        try {
-                                                            var v = (el && el.tagName === 'VIDEO') ? el : (el && el.querySelector ? el.querySelector('video') : null);
-                                                            if (!v) v = document.querySelector('video');
-                                                            if (!v) return { url: '', pos: 0 };
-                                                            var src = v.currentSrc || v.src || '';
-                                                            if (!src) { var s = v.querySelector('source[src]'); if (s) src = s.src || ''; }
-                                                            return { url: src, pos: Math.floor((v.currentTime || 0) * 1000) };
-                                                        } catch (_) { return { url: '', pos: 0 }; }
-                                                    }
-                                                    HTMLVideoElement.prototype.webkitEnterFullscreen = function() {
-                                                        var info = lcGetVideoUrl(this);
-                                                        if (window.LocalCastVideoBridge) {
-                                                            window.LocalCastVideoBridge.openVideoIfPossible(info.url, info.pos);
-                                                            return;
-                                                        }
-                                                    };
-                                                    var origReqFs = Element.prototype.requestFullscreen;
-                                                    if (origReqFs) {
-                                                        Element.prototype.requestFullscreen = function() {
-                                                            var info = lcGetVideoUrl(this);
-                                                            if (window.LocalCastVideoBridge && info.url && /^https?:\/\//i.test(info.url)) {
-                                                                window.LocalCastVideoBridge.openVideoIfPossible(info.url, info.pos);
-                                                                return Promise.resolve();
-                                                            }
-                                                            return origReqFs.apply(this, arguments);
-                                                        };
-                                                    }
-                                                    document.addEventListener('play', function(e) {
-                                                        var info = lcGetVideoUrl(e.target);
-                                                        if (window.LocalCastVideoBridge && info.url) {
-                                                            window.LocalCastVideoBridge.reportVideoUrl(info.url);
-                                                        }
-                                                    }, true);
-                                                }
-                                                function fixIframes() {
-                                                    var ifs = document.querySelectorAll('iframe');
-                                                    for (var i = 0; i < ifs.length; i++) {
-                                                        var f = ifs[i];
-                                                        f.setAttribute('allowfullscreen', 'true');
-                                                        f.setAttribute('webkitallowfullscreen', 'true');
-                                                        f.setAttribute('mozallowfullscreen', 'true');
-                                                        f.setAttribute('allow', 'fullscreen *; autoplay *; encrypted-media *; picture-in-picture *');
-                                                    }
-                                                }
-                                                fixIframes();
-                                                if (!window.__localcastIfObs && window.MutationObserver && document.documentElement) {
-                                                    window.__localcastIfObs = new MutationObserver(function() { fixIframes(); });
-                                                    window.__localcastIfObs.observe(document.documentElement, { childList: true, subtree: true });
-                                                }
-                                                function applyResponsiveViewport() {
-                                                    var vp = document.querySelector('meta[name="viewport"]');
-                                                    var sw = Math.max(
-                                                        document.documentElement ? document.documentElement.scrollWidth : 0,
-                                                        document.body ? document.body.scrollWidth : 0
-                                                    );
-                                                    var iw = window.innerWidth || screen.width || 1280;
-                                                    var content = 'width=device-width, initial-scale=1.0, minimum-scale=0.35, maximum-scale=5.0, viewport-fit=cover';
-                                                    if (!vp) {
-                                                        vp = document.createElement('meta');
-                                                        vp.name = 'viewport';
-                                                        vp.content = content;
-                                                        document.head && document.head.appendChild(vp);
-                                                    } else if (/width=\s*\d{3,}/i.test(vp.content || '') || sw > iw + 40) {
-                                                        var fitScale = Math.max(0.35, Math.min(1.0, iw / Math.max(sw, 1))).toFixed(3);
-                                                        vp.content = 'width=device-width, initial-scale=' + fitScale + ', minimum-scale=0.35, maximum-scale=5.0, viewport-fit=cover';
-                                                    }
-                                                }
-                                                applyResponsiveViewport();
-                                                setTimeout(applyResponsiveViewport, 900);
-                                                if (!document.getElementById('localcast-tv-opt')) {
-                                                    var st = document.createElement('style');
-                                                    st.id = 'localcast-tv-opt';
-                                                    st.innerHTML =
-                                                        'video { width: 100% !important; height: auto !important; max-width: 100vw !important; max-height: 100vh !important; object-fit: contain !important; background: #000 !important; }' +
-                                                        'iframe { max-width: 100vw !important; }' +
-                                                        ':fullscreen, :-webkit-full-screen, video:fullscreen, video:-webkit-full-screen, iframe:fullscreen, iframe:-webkit-full-screen {' +
-                                                        '  width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important;' +
-                                                        '  object-fit: contain !important; background: #000 !important; position: fixed !important;' +
-                                                        '  top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; z-index: 2147483647 !important;' +
-                                                        '}';
-                                                    document.head && document.head.appendChild(st);
-                                                }
-                                            } catch (err) {}
-                                        })();
-                                    """.trimIndent()
                                     view?.let { wv ->
-                                        wv.evaluateJavascript(optJs, null)
-                                        wv.postDelayed({ wv.evaluateJavascript(optJs, null) }, 1200L)
+                                        wv.evaluateJavascript(videoOptJs, null)
+                                        wv.postDelayed({ wv.evaluateJavascript(videoOptJs, null) }, 1200L)
+                                        wv.postDelayed({ wv.evaluateJavascript(videoOptJs, null) }, 3000L)
                                     }
                                 }
 
@@ -1595,6 +1747,9 @@ fun GoogleBrowserScreen(
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     super.onProgressChanged(view, newProgress)
                                     loadProgress = newProgress
+                                    if (newProgress >= 75) {
+                                        view?.evaluateJavascript(videoOptJs, null)
+                                    }
                                 }
 
                                 override fun onReceivedTitle(view: WebView?, title: String?) {
@@ -1638,8 +1793,56 @@ fun GoogleBrowserScreen(
                                     isFullscreen = true
                                     isPanelDpadMode = false
                                     hoveredTargetId = null
+                                    val hostActivity = findActivity(context)
                                     if (!isTv) {
-                                        findActivity(context)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                        hostActivity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                    }
+                                    // Attach directly to window.decorView (official Chromium Android WebView fullscreen pattern)
+                                    // so hardware SurfaceView/TextureView fills 100% of the TV screen cleanly without Compose clipping!
+                                    val decor = hostActivity?.window?.decorView as? FrameLayout
+                                    if (decor != null) {
+                                        val container = FrameLayout(hostActivity).apply {
+                                            setBackgroundColor(android.graphics.Color.BLACK)
+                                            keepScreenOn = true
+                                            layoutParams = FrameLayout.LayoutParams(
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                                ViewGroup.LayoutParams.MATCH_PARENT
+                                            )
+                                            (view.parent as? ViewGroup)?.removeView(view)
+                                            addView(
+                                                view,
+                                                FrameLayout.LayoutParams(
+                                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                                )
+                                            )
+                                            // Subtle floating Exit FS pill for touchscreens & clarity
+                                            val exitPill = TextView(hostActivity).apply {
+                                                text = "✕ Exit FS"
+                                                setTextColor(android.graphics.Color.WHITE)
+                                                textSize = 12f
+                                                setPadding(28, 14, 28, 14)
+                                                background = GradientDrawable().apply {
+                                                    setColor(android.graphics.Color.argb(170, 15, 23, 42))
+                                                    cornerRadius = 40f
+                                                    setStroke(2, android.graphics.Color.argb(150, 56, 189, 248))
+                                                }
+                                                setOnClickListener { exitHtml5Fullscreen() }
+                                            }
+                                            addView(
+                                                exitPill,
+                                                FrameLayout.LayoutParams(
+                                                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                                                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                                                    Gravity.TOP or Gravity.END
+                                                ).apply {
+                                                    topMargin = 32
+                                                    rightMargin = 32
+                                                }
+                                            )
+                                        }
+                                        decor.addView(container)
+                                        customVideoDecorContainer = container
                                     }
                                     setSystemBarsHidden(true)
                                 }
@@ -1695,6 +1898,7 @@ fun GoogleBrowserScreen(
                             hoveredTargetId = hoveredTargetId,
                             hoverTargets = hoverTargets,
                             isVideoExpanded = isVideoExpanded,
+                            hasCapturedStream = hasCapturedStream,
                             onToggleVideoFullscreen = {
                                 if (isVideoExpanded) {
                                     toggleForceVideoFullscreen(false)
@@ -1734,8 +1938,9 @@ fun GoogleBrowserScreen(
             }
         }
 
-        // True HTML5 Video Fullscreen Container (handles website video player's own Fullscreen button!)
-        customVideoView?.let { fsView ->
+        // Fallback HTML5 Video Fullscreen Container (only used if decorView attachment was unavailable)
+        if (customVideoView != null && customVideoDecorContainer == null) {
+            val fsView = customVideoView!!
             Box(
                 modifier = Modifier
                     .fillMaxSize()

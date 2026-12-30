@@ -428,6 +428,7 @@ fun TvFullscreenBottomPanelBar(
     hoveredTargetId: String?,
     hoverTargets: MutableMap<String, BrowserHoverTarget>,
     isVideoExpanded: Boolean = false,
+    hasCapturedStream: Boolean = false,
     onToggleVideoFullscreen: () -> Unit = {},
     onShowPanel: () -> Unit,
     onScrollUp: () -> Unit,
@@ -492,6 +493,65 @@ fun TvFullscreenBottomPanelBar(
                 )
             }
 
+            // Prominent TV Bro-style TV Player / Full Video button
+            val isVideoFsHovered = hoveredTargetId == "fs_btn_video_fs"
+            val videoFsInteraction = remember { MutableInteractionSource() }
+            val isVideoFsFocused by videoFsInteraction.collectIsFocusedAsState()
+            val videoFsActive = isVideoFsHovered || isVideoFsFocused
+            val videoFsBg = when {
+                videoFsActive -> CyanAccent
+                isVideoExpanded -> AmberPending
+                hasCapturedStream -> NeonEmerald
+                else -> DarkSurfaceCard
+            }
+            val videoFsFg = if (videoFsActive || isVideoExpanded || hasCapturedStream) Color.Black else NeonEmerald
+            Row(
+                modifier = Modifier
+                    .height(if (isTv) 40.dp else 36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(videoFsBg)
+                    .border(
+                        width = if (videoFsActive) 2.dp else 1.dp,
+                        color = if (videoFsActive) Color.White else if (isVideoExpanded) AmberPending else NeonEmerald.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .trackHover("fs_btn_video_fs", hoverTargets, onToggleVideoFullscreen)
+                    .focusable(interactionSource = videoFsInteraction)
+                    .onKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown &&
+                            (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
+                        ) {
+                            onToggleVideoFullscreen()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    .clickable(onClick = onToggleVideoFullscreen)
+                    .padding(horizontal = 12.dp)
+                    .testTag("fs_video_fullscreen_btn"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    if (isVideoExpanded) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                    contentDescription = if (isVideoExpanded) "Exit Video Fullscreen" else if (hasCapturedStream) "Play in Fullscreen TV Player" else "Expand Video Fullscreen",
+                    tint = videoFsFg,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = when {
+                        isVideoExpanded -> "Exit FS"
+                        hasCapturedStream -> "TV Player"
+                        else -> "Full Video"
+                    },
+                    color = videoFsFg,
+                    fontSize = if (isTv) 12.sp else 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+
             BrowserBarIconButton(
                 icon = Icons.Default.KeyboardArrowUp,
                 contentDescription = "Scroll Up",
@@ -509,16 +569,6 @@ fun TvFullscreenBottomPanelBar(
                 isTv = false,
                 isHovered = hoveredTargetId == "fs_btn_scroll_down",
                 testTag = "fs_scroll_down_btn"
-            )
-            BrowserBarIconButton(
-                icon = if (isVideoExpanded) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                contentDescription = if (isVideoExpanded) "Exit Video Fullscreen" else "Expand Video Fullscreen",
-                onClick = onToggleVideoFullscreen,
-                modifier = Modifier.trackHover("fs_btn_video_fs", hoverTargets, onToggleVideoFullscreen),
-                isTv = false,
-                isHovered = hoveredTargetId == "fs_btn_video_fs",
-                tint = if (isVideoExpanded) AmberPending else NeonEmerald,
-                testTag = "fs_video_fullscreen_btn"
             )
             BrowserBarIconButton(
                 icon = Icons.Default.Home,

@@ -126,14 +126,19 @@ data class BrowserVideoLaunchRequest(
 )
 
 private val VIDEO_EXT_REGEX = Regex(
-    "\\.(mp4|m3u8|webm|mkv|mov|mpd)(\\?|\$|#)",
+    "\\.(mp4|m3u8|webm|mkv|mov|mpd)([?#/]|$)",
+    RegexOption.IGNORE_CASE
+)
+
+private val NON_VIDEO_EXT_REGEX = Regex(
+    "\\.(ts|m4s|vtt|srt|ass|ssa|jpg|jpeg|png|gif|webp|svg|ico|css|js|woff2?|ttf|json|xml|html?|txt)([?#]|$)",
     RegexOption.IGNORE_CASE
 )
 
 private val AD_OR_SEGMENT_BLACKLIST = listOf(
     "doubleclick", "googlesyndication", "googleadservices", "adservice",
-    "analytics", "facebook.com", "tiktok", "imasdk", ".ts?", ".m4s?",
-    "thumb", "poster", "preview.mp4", "banner"
+    "analytics", "imasdk", "vast", "vpaid", "adsystem", "preview.mp4",
+    "trailer_thumb", "sprite"
 )
 
 fun isDirectPlayableMediaUrl(rawUrl: String?): Boolean {
@@ -144,7 +149,12 @@ fun isDirectPlayableMediaUrl(rawUrl: String?): Boolean {
     }
     val lower = url.lowercase(Locale.US)
     if (AD_OR_SEGMENT_BLACKLIST.any { lower.contains(it) }) return false
-    if (lower.endsWith(".ts") || lower.endsWith(".m4s") || lower.endsWith(".vtt") || lower.endsWith(".srt")) {
+    // Reject obvious segment/image/static assets (unless query explicitly carries m3u8 manifest)
+    val pathOnly = lower.substringBefore('?').substringBefore('#')
+    if (NON_VIDEO_EXT_REGEX.containsMatchIn(pathOnly) && !lower.contains("m3u8") && !lower.contains("mime=video")) {
+        return false
+    }
+    if (pathOnly.endsWith(".ts") || pathOnly.endsWith(".m4s") || pathOnly.endsWith(".vtt") || pathOnly.endsWith(".srt")) {
         return false
     }
     return VIDEO_EXT_REGEX.containsMatchIn(lower) ||
@@ -152,7 +162,26 @@ fun isDirectPlayableMediaUrl(rawUrl: String?): Boolean {
         lower.contains("master.m3u8") ||
         lower.contains("index.m3u8") ||
         lower.contains("playlist.m3u8") ||
-        lower.contains("videoplayback")
+        lower.contains("format=m3u8") ||
+        lower.contains("type=m3u8") ||
+        lower.contains("format=hls") ||
+        lower.contains("videoplayback") ||
+        lower.contains("mime=video") ||
+        lower.contains("mime_type=video")
+}
+
+fun mediaUrlPriority(rawUrl: String?): Int {
+    if (rawUrl.isNullOrBlank()) return 0
+    val lower = rawUrl.lowercase(Locale.US)
+    return when {
+        lower.contains("master.m3u8") -> 100
+        lower.contains("index.m3u8") || lower.contains("playlist.m3u8") -> 90
+        lower.contains(".m3u8") || lower.contains("/hls/") || lower.contains("format=m3u8") || lower.contains("format=hls") -> 80
+        lower.contains(".mpd") -> 75
+        lower.contains(".mp4") || lower.contains(".mkv") || lower.contains(".webm") || lower.contains(".mov") -> 70
+        lower.contains("videoplayback") || lower.contains("mime=video") || lower.contains("mime_type=video") -> 60
+        else -> 40
+    }
 }
 
 private fun formatPlayerTime(ms: Long): String {
@@ -181,7 +210,7 @@ private fun launchExternalVideoPlayer(context: Context, request: BrowserVideoLau
     return try {
         val uri = Uri.parse(request.url)
         val mime = when {
-            request.url.contains(".m3u8", ignoreCase = true) -> "application/x-mpegURL"
+            request.url.contains("m3u8", ignoreCase = true) || request.url.contains("/hls/", ignoreCase = true) -> "application/x-mpegURL"
             request.url.contains(".mpd", ignoreCase = true) -> "application/dash+xml"
             request.url.contains(".webm", ignoreCase = true) -> "video/webm"
             else -> "video/*"
@@ -272,7 +301,7 @@ fun BrowserNativeVideoPlayerOverlay(
             .setUri(request.url)
         val lowerUrl = request.url.lowercase(Locale.US)
         when {
-            lowerUrl.contains(".m3u8") || lowerUrl.contains("m3u8") ->
+            lowerUrl.contains(".m3u8") || lowerUrl.contains("m3u8") || lowerUrl.contains("/hls/") || lowerUrl.contains("format=hls") ->
                 mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
             lowerUrl.contains(".mpd") ->
                 mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
