@@ -140,30 +140,53 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'androiddebugkey' }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'android' }}
         run: |
+          set -o pipefail
           chmod +x gradlew 2>/dev/null || true
 
           TOTAL_MB=$(free -m | awk '/^Mem:/{print $2}')
-          if [ "${TOTAL_MB:-0}" -ge 12000 ]; then
+          if [ "${TOTAL_MB:-0}" -ge 14000 ]; then
             HEAP="8g"
+            META="1536m"
+          elif [ "${TOTAL_MB:-0}" -ge 10000 ]; then
+            HEAP="6g"
+            META="1536m"
           else
-            HEAP="5g"
+            HEAP="4500m"
+            META="1024m"
           fi
-          echo "Detected runner RAM: ${TOTAL_MB:-unknown} MB -> using Gradle/Kotlin heap -Xmx${HEAP} with ParallelGC"
+          echo "Detected runner RAM: ${TOTAL_MB:-unknown} MB -> using -Xmx${HEAP} -XX:MaxMetaspaceSize=${META} with G1GC + StringDeduplication"
 
           echo "Running Gradle assembleRelease (v${VERSION_NAME}, build #${BUILD_NUMBER})..."
-          JVM_ARGS="-Xmx${HEAP} -XX:+UseParallelGC -Dfile.encoding=UTF-8"
+          JVM_ARGS="-Xmx${HEAP} -XX:MaxMetaspaceSize=${META} -XX:+UseG1GC -XX:+UseStringDeduplication -Dfile.encoding=UTF-8"
+          export GRADLE_OPTS="${JVM_ARGS}"
+
+          GRADLE_CMD="gradle"
           if [ -f "./gradlew" ]; then
-            ./gradlew :app:assembleRelease \
-              -Dorg.gradle.jvmargs="${JVM_ARGS}" \
-              -PversionCode=${{ github.run_number }} \
-              -PversionName=${VERSION_NAME} \
-              --build-cache --parallel --no-daemon --stacktrace
-          else
-            gradle :app:assembleRelease \
-              -Dorg.gradle.jvmargs="${JVM_ARGS}" \
-              -PversionCode=${{ github.run_number }} \
-              -PversionName=${VERSION_NAME} \
-              --build-cache --parallel --no-daemon --stacktrace
+            GRADLE_CMD="./gradlew"
+          fi
+
+          set +e
+          ${GRADLE_CMD} :app:assembleRelease \
+            -Dorg.gradle.jvmargs="${JVM_ARGS}" \
+            -Pkotlin.incremental=false \
+            -PversionCode=${{ github.run_number }} \
+            -PversionName=${VERSION_NAME} \
+            --build-cache --max-workers=1 --no-daemon --console=plain 2>&1 | tee /tmp/gradle-build.log
+          BUILD_EXIT=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$BUILD_EXIT" -ne 0 ]; then
+            echo ""
+            echo "==================== ROOT ERROR SUMMARY ===================="
+            grep -nE "FAILURE:|What went wrong|^e: |ERROR:|Caused by:|OutOfMemoryError|StackOverflowError|> Task .* FAILED|BUILD FAILED" /tmp/gradle-build.log | head -n 50 || true
+            echo "============================================================"
+            {
+              echo "### ❌ Gradle Build Error Summary"
+              echo '```'
+              grep -E "FAILURE:|What went wrong|^e: |ERROR:|Caused by:|OutOfMemoryError|StackOverflowError|> Task .* FAILED|BUILD FAILED" /tmp/gradle-build.log | head -n 40 || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$BUILD_EXIT"
           fi
 
           mkdir -p release

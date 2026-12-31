@@ -69,6 +69,11 @@ android {
     }
 }
 
+composeCompiler {
+    includeSourceInformation.set(false)
+    includeTraceMarkers.set(false)
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
