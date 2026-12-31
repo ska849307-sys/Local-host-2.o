@@ -38,8 +38,11 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import com.example.ui.theme.CoralWarning
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -84,6 +87,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.ZoomIn
@@ -128,7 +132,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -279,12 +287,92 @@ fun BrowserVpnBadge(
         )
         Text(
             when {
-                vpnState.isConnected -> "VPN ON ${vpnState.selectedServer?.flagEmoji ?: "🛡️"}"
+                vpnState.isConnecting -> "Connecting..."
+                vpnState.isConnected -> {
+                    val flag = vpnState.connectedFlag.ifBlank { vpnState.selectedServer?.flagEmoji ?: "🛡️" }
+                    val code = vpnState.connectedCountryCode.ifBlank { vpnState.selectedServer?.countryCode.orEmpty() }
+                    if (code.isNotBlank()) "VPN $flag $code" else "VPN $flag ON"
+                }
                 vpnState.isLoadingServers -> "VPN ..."
                 else -> "VPN OFF"
             },
-            color = if (vpnState.isConnected) NeonEmerald else TextSecondary,
+            color = if (vpnState.isConnected) NeonEmerald else if (vpnState.isConnecting) AmberPending else TextSecondary,
             fontSize = if (isTv) 12.sp else 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+    }
+}
+
+// -------------------------------------------------------------
+// Brave-Style Ad Blocker ON/OFF Header Badge (beside Home button)
+// -------------------------------------------------------------
+@Composable
+fun BrowserAdBlockerBadge(
+    isEnabled: Boolean,
+    blockedCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isTv: Boolean,
+    isHovered: Boolean = false
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val isActive = isFocused || isHovered
+
+    val accentColor = if (isEnabled) NeonEmerald else CoralWarning
+    val labelText = when {
+        isTv && isEnabled && blockedCount > 0 -> "AdBlock $blockedCount"
+        isTv && isEnabled -> "AdBlock ON"
+        isTv -> "AdBlock OFF"
+        isEnabled && blockedCount > 0 -> "$blockedCount"
+        isEnabled -> "ON"
+        else -> "OFF"
+    }
+
+    Row(
+        modifier = modifier
+            .height(if (isTv) 44.dp else 36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                when {
+                    isActive -> TvCardFocused
+                    isEnabled -> NeonEmerald.copy(alpha = 0.14f)
+                    else -> DarkSurfaceVariant.copy(alpha = 0.9f)
+                }
+            )
+            .border(
+                width = if (isActive) 2.dp else 1.dp,
+                color = if (isActive) TvFocusBorder else accentColor.copy(alpha = if (isEnabled) 0.75f else 0.45f),
+                shape = RoundedCornerShape(10.dp)
+            )
+            .focusable(interactionSource = interactionSource)
+            .onKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown &&
+                    (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
+                ) {
+                    onClick()
+                    true
+                } else {
+                    false
+                }
+            }
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (isTv) 10.dp else 8.dp)
+            .testTag("browser_adblock_btn"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(
+            Icons.Default.Security,
+            contentDescription = if (isEnabled) "Ad Blocker ON (click to turn OFF)" else "Ad Blocker OFF (click to turn ON)",
+            tint = if (isActive) CyanAccent else accentColor,
+            modifier = Modifier.size(if (isTv) 18.dp else 15.dp)
+        )
+        Text(
+            text = labelText,
+            color = if (isActive) Color.White else if (isEnabled) NeonEmerald else TextSecondary,
+            fontSize = if (isTv) 12.sp else 10.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1
         )
@@ -429,12 +517,24 @@ fun TvFullscreenBottomPanelBar(
     hoverTargets: MutableMap<String, BrowserHoverTarget>,
     isVideoExpanded: Boolean = false,
     hasCapturedStream: Boolean = false,
+    onHideBar: () -> Unit = {},
     onToggleVideoFullscreen: () -> Unit = {},
     onShowPanel: () -> Unit,
     onScrollUp: () -> Unit,
     onScrollDown: () -> Unit,
     onHome: () -> Unit
 ) {
+    DisposableEffect(Unit) {
+        onDispose {
+            hoverTargets.remove("fs_btn_hide_bar")
+            hoverTargets.remove("fs_btn_show_panel")
+            hoverTargets.remove("fs_btn_video_fs")
+            hoverTargets.remove("fs_btn_scroll_up")
+            hoverTargets.remove("fs_btn_scroll_down")
+            hoverTargets.remove("fs_btn_home")
+        }
+    }
+
     Card(
         colors = CardDefaults.cardColors(containerColor = DarkSurface.copy(alpha = 0.9f)),
         shape = RoundedCornerShape(18.dp),
@@ -445,6 +545,55 @@ fun TvFullscreenBottomPanelBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Hide Bar button (left of Show Panel) — collapses bar into dimmed top-left TV app icon
+            val isHideHovered = hoveredTargetId == "fs_btn_hide_bar"
+            val hideInteraction = remember { MutableInteractionSource() }
+            val isHideFocused by hideInteraction.collectIsFocusedAsState()
+            val hideActive = isHideHovered || isHideFocused
+
+            Row(
+                modifier = Modifier
+                    .height(if (isTv) 40.dp else 36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (hideActive) CyanAccent else DarkSurfaceVariant.copy(alpha = 0.92f))
+                    .border(
+                        width = if (hideActive) 2.dp else 1.dp,
+                        color = if (hideActive) Color.White else DarkBorder.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .trackHover("fs_btn_hide_bar", hoverTargets, onHideBar)
+                    .focusable(interactionSource = hideInteraction)
+                    .onKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown &&
+                            (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
+                        ) {
+                            onHideBar()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    .clickable(onClick = onHideBar)
+                    .padding(horizontal = 12.dp)
+                    .testTag("browser_hide_bar_btn"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    Icons.Default.VisibilityOff,
+                    contentDescription = "Hide Bar",
+                    tint = if (hideActive) Color.Black else TextPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    "Hide Bar",
+                    color = if (hideActive) Color.Black else TextPrimary,
+                    fontSize = if (isTv) 12.sp else 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+
             val isPanelHovered = hoveredTargetId == "fs_btn_show_panel"
             val panelInteraction = remember { MutableInteractionSource() }
             val isPanelFocused by panelInteraction.collectIsFocusedAsState()
@@ -579,6 +728,88 @@ fun TvFullscreenBottomPanelBar(
                 isHovered = hoveredTargetId == "fs_btn_home",
                 tint = CyanAccent,
                 testTag = "fs_home_btn"
+            )
+        }
+    }
+}
+
+// -------------------------------------------------------------
+// Minimized Top-Left Floating TV App Icon (dimmed until hovered/focused)
+// Clicking restores TvFullscreenBottomPanelBar so video subtitles stay completely clear.
+// -------------------------------------------------------------
+@Composable
+fun TvMinimizedBarIcon(
+    isTv: Boolean,
+    hoveredTargetId: String?,
+    hoverTargets: MutableMap<String, BrowserHoverTarget>,
+    onRestoreBar: () -> Unit
+) {
+    DisposableEffect(Unit) {
+        onDispose {
+            hoverTargets.remove("fs_btn_restore_bar")
+        }
+    }
+
+    val isHovered = hoveredTargetId == "fs_btn_restore_bar"
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val isActive = isHovered || isFocused
+
+    val iconAlpha by animateFloatAsState(
+        targetValue = if (isActive) 0.96f else 0.44f,
+        animationSpec = tween(durationMillis = 180),
+        label = "minimized_bar_icon_alpha"
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (isActive) 1.08f else 1.0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "minimized_bar_icon_scale"
+    )
+
+    val visualSize = if (isTv) 42.dp else 38.dp
+    val shape = RoundedCornerShape(12.dp)
+
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .trackHover("fs_btn_restore_bar", hoverTargets, onRestoreBar)
+            .focusable(interactionSource = interactionSource)
+            .onKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown &&
+                    (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
+                ) {
+                    onRestoreBar()
+                    true
+                } else {
+                    false
+                }
+            }
+            .clickable(onClick = onRestoreBar)
+            .testTag("browser_restore_bar_icon"),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(visualSize)
+                .graphicsLayer {
+                    alpha = iconAlpha
+                    scaleX = iconScale
+                    scaleY = iconScale
+                }
+                .clip(shape)
+                .background(DarkSurface)
+                .border(
+                    width = if (isActive) 2.dp else 1.dp,
+                    color = if (isActive) CyanAccent else Color.White.copy(alpha = 0.28f),
+                    shape = shape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_launcher_localcast_1794569933578),
+                contentDescription = "Show browser bar",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
             )
         }
     }

@@ -44,8 +44,14 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import com.example.ui.theme.CoralWarning
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -137,6 +143,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -144,6 +151,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -191,6 +199,11 @@ class TvPointerWebView(context: android.content.Context) : WebView(context) {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Never hijack soft-keyboard Search/Enter events so on-screen TV keyboard immediately submits forms!
+        val isSoftKeyboardEvent = (event.flags and KeyEvent.FLAG_SOFT_KEYBOARD) != 0
+        if (isSoftKeyboardEvent || event.keyCode == KeyEvent.KEYCODE_SEARCH) {
+            return super.dispatchKeyEvent(event)
+        }
         if (isMouseMode && onDpadKey != null) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP,
@@ -266,6 +279,8 @@ fun GoogleBrowserScreen(
     var canGoForward by remember { mutableStateOf(false) }
 
     var isFullscreen by remember { mutableStateOf(false) }
+    // When true in fullscreen, the bottom bar shrinks into a dimmed top-left TV app icon so subtitles stay clear.
+    var isBottomBarHidden by remember { mutableStateOf(false) }
     // When true, the top panel is open for direct D-Pad Left/Right navigation and the mouse arrow is hidden.
     var isPanelDpadMode by remember { mutableStateOf(false) }
     // True when our smart JS Video Fullscreen expands the active <video> or <iframe> edge-to-edge
@@ -275,8 +290,16 @@ fun GoogleBrowserScreen(
     // Thread-safe last captured real .m3u8/.mp4/.webm stream URL (also catches cross-origin <iframe> streams!)
     val capturedStreamRef = remember { AtomicReference<BrowserVideoLaunchRequest?>(null) }
     var hasCapturedStream by remember { mutableStateOf(false) }
+    // Brave-style Ad Blocker state (thread-safe refs for shouldInterceptRequest on IO threads)
+    val adBlockerEnabledRef = remember { java.util.concurrent.atomic.AtomicBoolean(vpnState.adBlockerEnabled) }
+    val blockedAdsCounterRef = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+    var blockedAdsCount by remember { mutableIntStateOf(0) }
     val capturedPageUrlRef = remember { AtomicReference(browserUrl) }
     val capturedPageTitleRef = remember { AtomicReference("Video") }
+
+    LaunchedEffect(vpnState.adBlockerEnabled) {
+        adBlockerEnabledRef.set(vpnState.adBlockerEnabled)
+    }
     var showVpnDialog by remember { mutableStateOf(false) }
     var showWifiDialog by remember { mutableStateOf(false) }
     var showBookmarksRow by remember { mutableStateOf(true) }
@@ -313,10 +336,28 @@ fun GoogleBrowserScreen(
     var hoveredTargetId by remember { mutableStateOf<String?>(null) }
 
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val urlInputFocusRequester = remember { FocusRequester() }
     val webViewFocusRequester = remember { FocusRequester() }
     val panelBackFocusRequester = remember { FocusRequester() }
+    var isUrlFieldFocused by remember { mutableStateOf(false) }
+
+    fun submitBrowserSearch(rawInput: String = currentUrlInput) {
+        val cleaned = rawInput.replace("\n", "").replace("\r", "").trim()
+        if (cleaned.isEmpty()) return
+        keyboardController?.hide()
+        focusManager.clearFocus()
+        isUrlFieldFocused = false
+        viewModel.setBrowserUrl(cleaned)
+        val target = viewModel.browserUrl.value
+        currentUrlInput = target
+        webViewInstance?.loadUrl(target)
+        webViewInstance?.requestFocus()
+        try {
+            webViewFocusRequester.requestFocus()
+        } catch (_: Throwable) {}
+    }
 
     // Refresh real system VPN status on launch and whenever returning from OpenVPN app
     LaunchedEffect(Unit) {
@@ -348,6 +389,7 @@ fun GoogleBrowserScreen(
 
     fun enterFullscreenRestoreMouse() {
         isFullscreen = true
+        isBottomBarHidden = false
         isPanelDpadMode = false
         isUpHeld = false
         isDownHeld = false
@@ -655,9 +697,16 @@ fun GoogleBrowserScreen(
         if (isPanelDpadMode || customVideoView != null) return null
         val point = Offset(x, y)
         if (isFullscreen) {
-            // In fullscreen, only allow hovering bottom overlay controls (Show Panel, Scroll, Home, etc.)
+            // When collapsed, only allow hovering the top-left dimmed TV app icon; otherwise only bottom bar controls.
             return hoverTargets.values
-                .firstOrNull { it.id.startsWith("fs_") && it.bounds.contains(point) }
+                .firstOrNull { target ->
+                    val allowed = if (isBottomBarHidden) {
+                        target.id == "fs_btn_restore_bar"
+                    } else {
+                        target.id.startsWith("fs_") && target.id != "fs_btn_restore_bar"
+                    }
+                    allowed && target.bounds.contains(point)
+                }
                 ?.id
         }
         // In normal window mode, never hover top toolbar buttons while pointer is inside the webpage
@@ -796,7 +845,10 @@ fun GoogleBrowserScreen(
     }
 
     fun handlePointerDpad(keyCode: Int, event: KeyEvent): Boolean {
-        if (activeNativeVideo != null) {
+        if (activeNativeVideo != null || isUrlFieldFocused) {
+            return false
+        }
+        if ((event.flags and KeyEvent.FLAG_SOFT_KEYBOARD) != 0 || keyCode == KeyEvent.KEYCODE_SEARCH) {
             return false
         }
         // Hardware MENU key toggles directly between Fullscreen Mouse mode & Panel D-Pad mode
@@ -908,7 +960,8 @@ fun GoogleBrowserScreen(
                             val candidate = hoverTargets[id]
                             when {
                                 customVideoView != null -> null
-                                isFullscreen && id.startsWith("fs_") -> candidate
+                                isFullscreen && isBottomBarHidden && id == "fs_btn_restore_bar" -> candidate
+                                isFullscreen && !isBottomBarHidden && id.startsWith("fs_") && id != "fs_btn_restore_bar" -> candidate
                                 !isFullscreen && cursorY < webViewTopY && !id.startsWith("fs_") -> candidate
                                 else -> null
                             }
@@ -1035,17 +1088,65 @@ fun GoogleBrowserScreen(
                             testTag = "browser_home_btn"
                         )
 
+                        // Brave-style Ad Blocker ON/OFF button right next to Home button
+                        val onAdBlockToggleAction: () -> Unit = {
+                            val willEnable = !vpnState.adBlockerEnabled
+                            adBlockerEnabledRef.set(willEnable)
+                            viewModel.toggleVpnAdBlocker()
+                            blockedAdsCounterRef.set(0)
+                            blockedAdsCount = 0
+                            webViewInstance?.let { wv ->
+                                if (willEnable) {
+                                    wv.evaluateJavascript(BrowserAdBlocker.BRAVE_SHIELD_JS, null)
+                                } else {
+                                    wv.evaluateJavascript(BrowserAdBlocker.REMOVE_BRAVE_SHIELD_JS, null)
+                                }
+                                wv.reload()
+                            }
+                        }
+                        BrowserAdBlockerBadge(
+                            isEnabled = vpnState.adBlockerEnabled,
+                            blockedCount = blockedAdsCount,
+                            onClick = onAdBlockToggleAction,
+                            modifier = Modifier.trackHover("btn_adblock", hoverTargets, onAdBlockToggleAction),
+                            isTv = isTv,
+                            isHovered = !isPanelDpadMode && hoveredTargetId == "btn_adblock"
+                        )
+
                         val onUrlClickAction: () -> Unit = {
                             urlInputFocusRequester.requestFocus()
+                            keyboardController?.show()
                         }
                         OutlinedTextField(
                             value = currentUrlInput,
-                            onValueChange = { currentUrlInput = it },
+                            onValueChange = { updated ->
+                                // Some Android TV keyboards insert '\n' or '\r' when pressing Search/Enter
+                                if (updated.contains('\n') || updated.contains('\r')) {
+                                    submitBrowserSearch(updated)
+                                } else {
+                                    currentUrlInput = updated
+                                }
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .widthIn(min = 120.dp)
                                 .height(if (isTv) 44.dp else 40.dp)
                                 .focusRequester(urlInputFocusRequester)
+                                .onFocusChanged { focusState ->
+                                    isUrlFieldFocused = focusState.isFocused
+                                }
+                                .onPreviewKeyEvent { keyEvent ->
+                                    if (keyEvent.type == KeyEventType.KeyDown &&
+                                        (keyEvent.key == Key.Enter ||
+                                            keyEvent.key == Key.NumPadEnter ||
+                                            keyEvent.key == Key.Search)
+                                    ) {
+                                        submitBrowserSearch()
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
                                 .trackHover("btn_url_input", hoverTargets, onUrlClickAction)
                                 .testTag("browser_url_input"),
                             placeholder = {
@@ -1085,25 +1186,17 @@ fun GoogleBrowserScreen(
                                 cursorColor = CyanAccent
                             ),
                             shape = RoundedCornerShape(10.dp),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(
-                                onGo = {
-                                    focusManager.clearFocus()
-                                    viewModel.setBrowserUrl(currentUrlInput)
-                                    val target = viewModel.browserUrl.value
-                                    currentUrlInput = target
-                                    webViewInstance?.loadUrl(target)
-                                }
+                                onSearch = { submitBrowserSearch() },
+                                onGo = { submitBrowserSearch() },
+                                onDone = { submitBrowserSearch() },
+                                onSend = { submitBrowserSearch() },
+                                onNext = { submitBrowserSearch() }
                             )
                         )
 
-                        val onGoAction: () -> Unit = {
-                            focusManager.clearFocus()
-                            viewModel.setBrowserUrl(currentUrlInput)
-                            val target = viewModel.browserUrl.value
-                            currentUrlInput = target
-                            webViewInstance?.loadUrl(target)
-                        }
+                        val onGoAction: () -> Unit = { submitBrowserSearch() }
                         BrowserBarIconButton(
                             icon = Icons.Default.Public,
                             contentDescription = "Go",
@@ -1466,6 +1559,13 @@ fun GoogleBrowserScreen(
                                             this@apply
                                         )
                                     }
+
+                                    @JavascriptInterface
+                                    fun reportBlockedAd() {
+                                        if (!adBlockerEnabledRef.get()) return
+                                        val total = blockedAdsCounterRef.incrementAndGet()
+                                        post { blockedAdsCount = total }
+                                    }
                                 },
                                 "LocalCastVideoBridge"
                             )
@@ -1511,7 +1611,11 @@ fun GoogleBrowserScreen(
                                         if (!window.__localcastKeyHook) {
                                             window.__localcastKeyHook = true;
                                             window.addEventListener('keydown', function(e) {
-                                                if ([37, 38, 39, 40, 13].indexOf(e.keyCode) > -1) {
+                                                var t = e.target;
+                                                var tag = (t && t.tagName) ? t.tagName.toUpperCase() : '';
+                                                var isEditable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable);
+                                                if (isEditable || e.keyCode === 13) return;
+                                                if ([37, 38, 39, 40].indexOf(e.keyCode) > -1) {
                                                     e.stopImmediatePropagation();
                                                 }
                                             }, true);
@@ -1637,6 +1741,13 @@ fun GoogleBrowserScreen(
                                     request: WebResourceRequest?
                                 ): WebResourceResponse? {
                                     val reqUrl = request?.url?.toString()
+                                    if (adBlockerEnabledRef.get() &&
+                                        BrowserAdBlocker.shouldBlockRequest(reqUrl, request?.isForMainFrame == true)
+                                    ) {
+                                        val total = blockedAdsCounterRef.incrementAndGet()
+                                        view?.post { blockedAdsCount = total }
+                                        return BrowserAdBlocker.buildBlockedResponse(reqUrl)
+                                    }
                                     if (isDirectPlayableMediaUrl(reqUrl)) {
                                         val hdrs = request?.requestHeaders.orEmpty()
                                         val ref = hdrs["Referer"] ?: hdrs["referer"] ?: capturedPageUrlRef.get().orEmpty()
@@ -1685,6 +1796,8 @@ fun GoogleBrowserScreen(
                                     isVideoExpanded = false
                                     capturedStreamRef.set(null)
                                     hasCapturedStream = false
+                                    blockedAdsCounterRef.set(0)
+                                    blockedAdsCount = 0
                                     url?.let {
                                         currentUrlInput = it
                                         capturedPageUrlRef.set(it)
@@ -1692,6 +1805,9 @@ fun GoogleBrowserScreen(
                                         if (isTv && !it.contains("google.com", ignoreCase = true)) {
                                             showBookmarksRow = false
                                         }
+                                    }
+                                    if (adBlockerEnabledRef.get()) {
+                                        view?.evaluateJavascript(BrowserAdBlocker.BRAVE_SHIELD_JS, null)
                                     }
                                     canGoBack = canGoBack()
                                     canGoForward = canGoForward()
@@ -1709,6 +1825,14 @@ fun GoogleBrowserScreen(
                                     canGoBack = canGoBack()
                                     canGoForward = canGoForward()
                                     view?.let { wv ->
+                                        if (adBlockerEnabledRef.get()) {
+                                            wv.evaluateJavascript(BrowserAdBlocker.BRAVE_SHIELD_JS, null)
+                                            wv.postDelayed({
+                                                if (adBlockerEnabledRef.get()) {
+                                                    wv.evaluateJavascript(BrowserAdBlocker.BRAVE_SHIELD_JS, null)
+                                                }
+                                            }, 1000L)
+                                        }
                                         wv.evaluateJavascript(videoOptJs, null)
                                         wv.postDelayed({ wv.evaluateJavascript(videoOptJs, null) }, 1200L)
                                         wv.postDelayed({ wv.evaluateJavascript(videoOptJs, null) }, 3000L)
@@ -1719,6 +1843,11 @@ fun GoogleBrowserScreen(
                                     val uri = request?.url ?: return false
                                     val scheme = uri.scheme?.lowercase() ?: ""
                                     if (scheme == "http" || scheme == "https") {
+                                        if (adBlockerEnabledRef.get() && BrowserAdBlocker.isBlockedPopupRedirect(uri.toString())) {
+                                            val total = blockedAdsCounterRef.incrementAndGet()
+                                            view?.post { blockedAdsCount = total }
+                                            return true
+                                        }
                                         return false
                                     }
                                     return true
@@ -1744,9 +1873,25 @@ fun GoogleBrowserScreen(
                             }
 
                             webChromeClient = object : WebChromeClient() {
+                                override fun onCreateWindow(
+                                    view: WebView?,
+                                    isDialog: Boolean,
+                                    isUserGesture: Boolean,
+                                    resultMsg: android.os.Message?
+                                ): Boolean {
+                                    if (adBlockerEnabledRef.get()) {
+                                        val total = blockedAdsCounterRef.incrementAndGet()
+                                        view?.post { blockedAdsCount = total }
+                                    }
+                                    return false
+                                }
+
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     super.onProgressChanged(view, newProgress)
                                     loadProgress = newProgress
+                                    if (newProgress >= 25 && adBlockerEnabledRef.get()) {
+                                        view?.evaluateJavascript(BrowserAdBlocker.BRAVE_SHIELD_JS, null)
+                                    }
                                     if (newProgress >= 75) {
                                         view?.evaluateJavascript(videoOptJs, null)
                                     }
@@ -1878,40 +2023,74 @@ fun GoogleBrowserScreen(
                 )
 
                 // Bottom "Show Panel" Bar in Fullscreen mode:
-                // Click with mouse (or touch/MENU key) to open the top panel with mouse hidden & D-Pad Left/Right active!
-                if (isFullscreen && customVideoView == null) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = if (isTv) 14.dp else 10.dp)
-                    ) {
-                        val onShowPanelClick: () -> Unit = { openPanelForDpad() }
-                        val onFsScrollUp: () -> Unit = { scrollBrowserVertically(-380) }
-                        val onFsScrollDown: () -> Unit = { scrollBrowserVertically(380) }
-                        val onFsHome: () -> Unit = {
-                            currentUrlInput = "https://www.google.com"
-                            viewModel.setBrowserUrl("https://www.google.com")
-                            webViewInstance?.loadUrl("https://www.google.com")
-                        }
-                        TvFullscreenBottomPanelBar(
-                            isTv = isTv,
-                            hoveredTargetId = hoveredTargetId,
-                            hoverTargets = hoverTargets,
-                            isVideoExpanded = isVideoExpanded,
-                            hasCapturedStream = hasCapturedStream,
-                            onToggleVideoFullscreen = {
-                                if (isVideoExpanded) {
-                                    toggleForceVideoFullscreen(false)
-                                } else {
-                                    launchBestFullscreenVideo()
-                                }
-                            },
-                            onShowPanel = onShowPanelClick,
-                            onScrollUp = onFsScrollUp,
-                            onScrollDown = onFsScrollDown,
-                            onHome = onFsHome
-                        )
+                // Click "Hide Bar" (left of "Show Panel") to shrink it into a dimmed top-left TV app icon so subtitles stay clear.
+                val showFullBottomBar = isFullscreen && customVideoView == null && !isBottomBarHidden
+                val showMinimizedCornerIcon = isFullscreen && customVideoView == null && isBottomBarHidden
+
+                AnimatedVisibility(
+                    visible = showFullBottomBar,
+                    enter = fadeIn(tween(220)) +
+                        scaleIn(initialScale = 0.25f, transformOrigin = TransformOrigin(0f, 0f), animationSpec = tween(220)) +
+                        slideInVertically(animationSpec = tween(220)) { -it / 2 },
+                    exit = fadeOut(tween(200)) +
+                        scaleOut(targetScale = 0.18f, transformOrigin = TransformOrigin(0f, 0f), animationSpec = tween(200)) +
+                        slideOutVertically(animationSpec = tween(200)) { -it / 2 },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = if (isTv) 14.dp else 10.dp)
+                ) {
+                    val onHideBarClick: () -> Unit = {
+                        hoveredTargetId = null
+                        isBottomBarHidden = true
                     }
+                    val onShowPanelClick: () -> Unit = { openPanelForDpad() }
+                    val onFsScrollUp: () -> Unit = { scrollBrowserVertically(-380) }
+                    val onFsScrollDown: () -> Unit = { scrollBrowserVertically(380) }
+                    val onFsHome: () -> Unit = {
+                        currentUrlInput = "https://www.google.com"
+                        viewModel.setBrowserUrl("https://www.google.com")
+                        webViewInstance?.loadUrl("https://www.google.com")
+                    }
+                    TvFullscreenBottomPanelBar(
+                        isTv = isTv,
+                        hoveredTargetId = hoveredTargetId,
+                        hoverTargets = hoverTargets,
+                        isVideoExpanded = isVideoExpanded,
+                        hasCapturedStream = hasCapturedStream,
+                        onHideBar = onHideBarClick,
+                        onToggleVideoFullscreen = {
+                            if (isVideoExpanded) {
+                                toggleForceVideoFullscreen(false)
+                            } else {
+                                launchBestFullscreenVideo()
+                            }
+                        },
+                        onShowPanel = onShowPanelClick,
+                        onScrollUp = onFsScrollUp,
+                        onScrollDown = onFsScrollDown,
+                        onHome = onFsHome
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = showMinimizedCornerIcon,
+                    enter = fadeIn(tween(220)) +
+                        scaleIn(initialScale = 1.55f, transformOrigin = TransformOrigin(0f, 0f), animationSpec = tween(220)),
+                    exit = fadeOut(tween(160)) +
+                        scaleOut(targetScale = 0.6f, transformOrigin = TransformOrigin(0f, 0f), animationSpec = tween(160)),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = if (isTv) 12.dp else 8.dp, top = if (isTv) 10.dp else 8.dp)
+                ) {
+                    TvMinimizedBarIcon(
+                        isTv = isTv,
+                        hoveredTargetId = hoveredTargetId,
+                        hoverTargets = hoverTargets,
+                        onRestoreBar = {
+                            hoveredTargetId = null
+                            isBottomBarHidden = false
+                        }
+                    )
                 }
 
                 // Compact TV Pointer Helper Bar at bottom when top panel is visible in Mouse mode
@@ -2015,12 +2194,21 @@ fun GoogleBrowserScreen(
             )
         }
 
-        // FREE VPN Modal / Dialog
+        // FREE VPN Modal / Dialog (Direct In-App Connect — No External App Required!)
         if (showVpnDialog) {
             FreeVpnDialog(
                 viewModel = viewModel,
                 isTv = isTv,
-                onDismiss = { showVpnDialog = false }
+                onDismiss = { showVpnDialog = false },
+                onConnectedContinue = {
+                    showVpnDialog = false
+                    // Automatically reload the currently open website through the newly connected country VPN!
+                    webViewInstance?.reload()
+                    webViewInstance?.requestFocus()
+                    try {
+                        webViewFocusRequester.requestFocus()
+                    } catch (_: Throwable) {}
+                }
             )
         }
 

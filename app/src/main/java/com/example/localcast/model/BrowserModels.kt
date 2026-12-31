@@ -20,7 +20,9 @@ data class VpnServer(
     val score: Long = 0L,
     val operator: String = "",
     val ovpnBase64: String = "",
-    val isLiveVerified: Boolean = false
+    val isLiveVerified: Boolean = false,
+    val verifiedExitIp: String = "",
+    val connectionMode: String = "DIRECT"
 ) {
     val formattedSpeed: String
         get() = if (speedMbps > 0f) {
@@ -36,6 +38,7 @@ data class VpnServer(
 data class VpnState(
     val isConnected: Boolean = false,
     val isConnecting: Boolean = false,
+    val connectingMessage: String = "",
     val selectedServer: VpnServer? = null,
     val liveServers: List<VpnServer> = emptyList(),
     val isLoadingServers: Boolean = false,
@@ -46,6 +49,12 @@ data class VpnState(
     val openVpnInstalled: Boolean = false,
     val openVpnAppName: String? = null,
     val activeVpnInterfaceName: String? = null,
+    val connectedCountry: String = "",
+    val connectedCountryCode: String = "",
+    val connectedFlag: String = "",
+    val connectedIp: String = "",
+    val connectedPingMs: Int = 0,
+    val showSuccessPopup: Boolean = false,
     val dataEncryptedBytes: Long = 0L,
     val connectionDurationSec: Long = 0L,
     val killSwitchEnabled: Boolean = true,

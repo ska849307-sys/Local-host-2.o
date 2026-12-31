@@ -17,7 +17,11 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.net.VpnService
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -167,284 +171,461 @@ import com.example.ui.theme.TvCardFocused
 import com.example.ui.theme.TvFocusBorder
 
 // -------------------------------------------------------------
-// REAL FREE VPN DIALOG (Live VPNGate Public Servers — All Countries + OpenVPN Launch)
+// DIRECT IN-APP FREE VPN DIALOG (No External App Needed!)
+// Shows all live free country servers, asks Android VPN permission on first connect,
+// shows loading progress while verifying the real server IP & country,
+// and pops up a "VPN Connected Successfully" dialog with Flag + Country + Continue button.
 // -------------------------------------------------------------
 @Composable
 fun FreeVpnDialog(
     viewModel: LocalCastViewModel,
     isTv: Boolean,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onConnectedContinue: () -> Unit = onDismiss
 ) {
+    val context = LocalContext.current
     val vpnState by viewModel.vpnState.collectAsState()
     val countries = vpnState.availableCountries
     val filteredServers = vpnState.filteredServers
     val selected = vpnState.selectedServer
 
+    var pendingServerToConnect by remember { mutableStateOf<VpnServer?>(null) }
+    val continueFocusRequester = remember { FocusRequester() }
+
+    val vpnPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val server = pendingServerToConnect
+        pendingServerToConnect = null
+        if (result.resultCode == Activity.RESULT_OK && server != null) {
+            viewModel.connectDirectCountryVpn(server)
+        } else if (server != null) {
+            viewModel.disconnectDirectVpn()
+        }
+    }
+
+    fun startDirectConnect(server: VpnServer) {
+        val prepareIntent = runCatching { VpnService.prepare(context) }.getOrNull()
+        if (prepareIntent != null) {
+            // First time: Android shows the official system VPN permission dialog!
+            pendingServerToConnect = server
+            vpnPermissionLauncher.launch(prepareIntent)
+        } else {
+            // Permission already granted — connect immediately inside the app!
+            viewModel.connectDirectCountryVpn(server)
+        }
+    }
+
     LaunchedEffect(Unit) {
         viewModel.loadRealVpnServers(forceRefresh = false)
     }
 
+    LaunchedEffect(vpnState.showSuccessPopup) {
+        if (vpnState.showSuccessPopup) {
+            delay(80L)
+            try {
+                continueFocusRequester.requestFocus()
+            } catch (_: Throwable) {}
+        }
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (!vpnState.isConnecting) {
+                if (vpnState.showSuccessPopup) {
+                    viewModel.dismissVpnSuccessPopup()
+                    onConnectedContinue()
+                } else {
+                    onDismiss()
+                }
+            }
+        },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
-            modifier = Modifier
-                .width(if (isTv) 660.dp else 360.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .border(1.5.dp, if (vpnState.isConnected) NeonEmerald else DarkBorder, RoundedCornerShape(20.dp)),
-            color = DarkBackground
-        ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Header with Refresh + Close
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (vpnState.isConnected) NeonEmerald.copy(alpha = 0.2f) else DarkSurfaceVariant),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Default.Security,
-                                contentDescription = "VPN",
-                                tint = if (vpnState.isConnected) NeonEmerald else CyanAccent,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                "Free Real VPN Servers (VPNGate)",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                if (vpnState.liveServers.isNotEmpty()) {
-                                    "${vpnState.liveServers.size} live servers • ${countries.size} countries • OpenVPN"
-                                } else {
-                                    "Public volunteer OpenVPN servers worldwide"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextMuted,
-                                maxLines = 1
-                            )
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(
-                            onClick = { viewModel.loadRealVpnServers(forceRefresh = true) },
-                            modifier = Modifier.testTag("vpn_refresh_btn")
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh Servers", tint = CyanAccent)
-                        }
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.testTag("vpn_close_btn")
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted)
-                        }
-                    }
-                }
-
-                // Real Android System Tunnel Status Card
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (vpnState.isConnected) NeonEmerald.copy(alpha = 0.14f) else DarkSurfaceCard
+        Box(contentAlignment = Alignment.Center) {
+            Surface(
+                modifier = Modifier
+                    .width(if (isTv) 660.dp else 360.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .border(
+                        1.5.dp,
+                        if (vpnState.isConnected) NeonEmerald else DarkBorder,
+                        RoundedCornerShape(20.dp)
                     ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(
-                            1.dp,
-                            if (vpnState.isConnected) NeonEmerald.copy(alpha = 0.6f) else DarkBorder,
-                            RoundedCornerShape(14.dp)
-                        )
+                color = DarkBackground
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    // Header with Refresh + Close
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                if (vpnState.isConnected) {
-                                    "TUNNEL ACTIVE (${vpnState.activeVpnInterfaceName ?: "tun0"})"
-                                } else {
-                                    "TUNNEL OFF • ${if (vpnState.openVpnInstalled) "${vpnState.openVpnAppName} Ready" else "OpenVPN App Needed"}"
-                                },
-                                color = if (vpnState.isConnected) NeonEmerald else AmberPending,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
-                            Text(
-                                vpnState.statusMessage
-                                    ?: if (vpnState.isConnected) "Real Android system VPN tunnel is running."
-                                    else "Pick any country server below & connect via OpenVPN.",
-                                color = TextSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        if (!vpnState.openVpnInstalled) {
-                            Button(
-                                onClick = { viewModel.openOpenVpnInstallPage() },
-                                colors = ButtonDefaults.buttonColors(containerColor = AmberPending),
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("vpn_install_openvpn_btn")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (vpnState.isConnected) NeonEmerald.copy(alpha = 0.2f) else DarkSurfaceVariant),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text("Install Free", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-
-                // Country Filter Chips (ALL available live countries!)
-                if (countries.isNotEmpty()) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        item(key = "country_ALL") {
-                            VpnCountryFilterChip(
-                                label = "All (${vpnState.liveServers.size})",
-                                isSelected = vpnState.selectedCountryFilter == "ALL",
-                                onClick = { viewModel.setVpnCountryFilter("ALL") }
-                            )
-                        }
-                        items(countries, key = { it.first }) { (countryName, count) ->
-                            val code = vpnState.liveServers.firstOrNull { it.country == countryName }?.countryCode.orEmpty()
-                            val flag = VpnGateRepository.isoCodeToFlagEmoji(code)
-                            VpnCountryFilterChip(
-                                label = "$flag $countryName ($count)",
-                                isSelected = vpnState.selectedCountryFilter.equals(countryName, ignoreCase = true),
-                                onClick = { viewModel.setVpnCountryFilter(countryName) }
-                            )
-                        }
-                    }
-                }
-
-                // Real Live Servers List
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (isTv) 210.dp else 190.dp)
-                ) {
-                    when {
-                        vpnState.isLoadingServers -> {
-                            Column(
-                                modifier = Modifier.align(Alignment.Center),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                CircularProgressIndicator(color = CyanAccent, modifier = Modifier.size(32.dp))
-                                Text("Fetching live free servers from VPNGate...", color = TextSecondary, fontSize = 12.sp)
-                            }
-                        }
-                        filteredServers.isEmpty() -> {
-                            Column(
-                                modifier = Modifier.align(Alignment.Center),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    vpnState.serverFetchError ?: "No live servers loaded yet.",
-                                    color = TextMuted,
-                                    fontSize = 12.sp
+                                Icon(
+                                    Icons.Default.Security,
+                                    contentDescription = "VPN",
+                                    tint = if (vpnState.isConnected) NeonEmerald else CyanAccent,
+                                    modifier = Modifier.size(22.dp)
                                 )
-                                Button(
-                                    onClick = { viewModel.loadRealVpnServers(forceRefresh = true) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = CyanAccent)
-                                ) {
-                                    Text("Retry Live List", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                }
+                            }
+                            Column {
+                                Text(
+                                    "Free Country VPN (Direct Connect)",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    if (vpnState.liveServers.isNotEmpty()) {
+                                        "${vpnState.liveServers.size} live servers • ${countries.size} countries • No extra app needed"
+                                    } else {
+                                        "Tap any country server to connect directly inside browser"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextMuted,
+                                    maxLines = 1
+                                )
                             }
                         }
-                        else -> {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                onClick = { viewModel.loadRealVpnServers(forceRefresh = true) },
+                                enabled = !vpnState.isConnecting,
+                                modifier = Modifier.testTag("vpn_refresh_btn")
                             ) {
-                                items(filteredServers, key = { it.id }) { server ->
-                                    VpnServerItem(
-                                        server = server,
-                                        isSelected = selected?.id == server.id,
-                                        isTv = isTv,
-                                        onClick = { viewModel.selectVpnServer(server) }
-                                    )
+                                Icon(Icons.Default.Refresh, contentDescription = "Refresh Servers", tint = CyanAccent)
+                            }
+                            IconButton(
+                                onClick = onDismiss,
+                                enabled = !vpnState.isConnecting,
+                                modifier = Modifier.testTag("vpn_close_btn")
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted)
+                            }
+                        }
+                    }
+
+                    // Active Direct Tunnel Status Card
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (vpnState.isConnected) NeonEmerald.copy(alpha = 0.14f) else DarkSurfaceCard
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.dp,
+                                if (vpnState.isConnected) NeonEmerald.copy(alpha = 0.6f) else DarkBorder,
+                                RoundedCornerShape(14.dp)
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    if (vpnState.isConnected) {
+                                        "CONNECTED • ${vpnState.connectedFlag} ${vpnState.connectedCountry.ifBlank { "VPN Active" }}"
+                                    } else {
+                                        "VPN OFF • Direct In-App Browser Shield"
+                                    },
+                                    color = if (vpnState.isConnected) NeonEmerald else CyanAccent,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    vpnState.statusMessage
+                                        ?: if (vpnState.isConnected) {
+                                            "Verified IP: ${vpnState.connectedIp} • ${vpnState.connectedPingMs}ms"
+                                        } else {
+                                            "Pick any country below to connect immediately — no extra app needed."
+                                        },
+                                    color = TextSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (vpnState.isConnected) {
+                                Button(
+                                    onClick = { viewModel.disconnectDirectVpn() },
+                                    colors = ButtonDefaults.buttonColors(containerColor = CoralWarning),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("vpn_disconnect_btn")
+                                ) {
+                                    Text("Disconnect", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     }
-                }
 
-                // Selected Server Real Action Bar (Connect / Real Ping / Export .ovpn)
-                if (selected != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    // Country Filter Chips (ALL available live countries!)
+                    if (countries.isNotEmpty()) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            item(key = "country_ALL") {
+                                VpnCountryFilterChip(
+                                    label = "All (${vpnState.liveServers.size})",
+                                    isSelected = vpnState.selectedCountryFilter == "ALL",
+                                    onClick = { viewModel.setVpnCountryFilter("ALL") }
+                                )
+                            }
+                            items(countries, key = { it.first }) { (countryName, count) ->
+                                val code = vpnState.liveServers.firstOrNull { it.country == countryName }?.countryCode.orEmpty()
+                                val flag = VpnGateRepository.isoCodeToFlagEmoji(code)
+                                VpnCountryFilterChip(
+                                    label = "$flag $countryName ($count)",
+                                    isSelected = vpnState.selectedCountryFilter.equals(countryName, ignoreCase = true),
+                                    onClick = { viewModel.setVpnCountryFilter(countryName) }
+                                )
+                            }
+                        }
+                    }
+
+                    // Real Live Country Servers List — Clicking any server immediately connects!
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (isTv) 220.dp else 195.dp)
                     ) {
+                        when {
+                            vpnState.isLoadingServers -> {
+                                Column(
+                                    modifier = Modifier.align(Alignment.Center),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(color = CyanAccent, modifier = Modifier.size(32.dp))
+                                    Text("Loading live free country servers...", color = TextSecondary, fontSize = 12.sp)
+                                }
+                            }
+                            filteredServers.isEmpty() -> {
+                                Column(
+                                    modifier = Modifier.align(Alignment.Center),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        vpnState.serverFetchError ?: "No live servers loaded yet.",
+                                        color = TextMuted,
+                                        fontSize = 12.sp
+                                    )
+                                    Button(
+                                        onClick = { viewModel.loadRealVpnServers(forceRefresh = true) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = CyanAccent)
+                                    ) {
+                                        Text("Retry Live List", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                            else -> {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    items(filteredServers, key = { it.id }) { server ->
+                                        VpnServerItem(
+                                            server = server,
+                                            isSelected = selected?.id == server.id,
+                                            isTv = isTv,
+                                            onClick = { startDirectConnect(server) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Selected Server Quick Action Bar
+                    if (selected != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = { startDirectConnect(selected) },
+                                enabled = !vpnState.isConnecting,
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("vpn_connect_btn")
+                            ) {
+                                Icon(Icons.Default.VpnKey, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    "Connect ${selected.flagEmoji} ${selected.country}",
+                                    color = Color.Black,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = { viewModel.probeSelectedVpnServerPing(selected) },
+                                enabled = !vpnState.isConnecting,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .height(44.dp)
+                                    .testTag("vpn_ping_btn")
+                            ) {
+                                Icon(Icons.Default.Speed, contentDescription = "Test Real Ping", tint = CyanAccent, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Ping", color = CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Connecting / Verifying Live Server Loading Overlay
+            if (vpnState.isConnecting) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = DarkSurface.copy(alpha = 0.97f),
+                    modifier = Modifier
+                        .width(if (isTv) 380.dp else 300.dp)
+                        .border(1.5.dp, CyanAccent, RoundedCornerShape(18.dp))
+                        .testTag("vpn_connecting_overlay")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = NeonEmerald,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(42.dp)
+                        )
+                        Text(
+                            "Connecting VPN...",
+                            color = TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            vpnState.connectingMessage.ifBlank {
+                                "Verifying live ${selected?.country ?: "country"} server..."
+                            },
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                        OutlinedButton(
+                            onClick = { viewModel.disconnectDirectVpn() },
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Cancel", color = TextSecondary, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
+            // Successful VPN Connected Popup (Country Flag + Name + Verified IP + Continue Button)
+            if (vpnState.showSuccessPopup) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = DarkBackground,
+                    modifier = Modifier
+                        .width(if (isTv) 420.dp else 320.dp)
+                        .border(2.dp, NeonEmerald, RoundedCornerShape(22.dp))
+                        .testTag("vpn_success_popup")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = "Connected",
+                            tint = NeonEmerald,
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Text(
+                            "VPN Connected Successfully!",
+                            color = NeonEmerald,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(DarkSurfaceCard)
+                                .border(1.dp, NeonEmerald.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 18.dp, vertical = 10.dp)
+                        ) {
+                            Text(vpnState.connectedFlag.ifBlank { "🌐" }, fontSize = 30.sp)
+                            Column {
+                                Text(
+                                    vpnState.connectedCountry.ifBlank { "Connected Country" },
+                                    color = TextPrimary,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "IP: ${vpnState.connectedIp} • ${vpnState.connectedPingMs}ms",
+                                    color = CyanAccent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                        Text(
+                            "Tap Continue to browse your website with this country VPN.",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
                         Button(
-                            onClick = { viewModel.connectRealVpn(selected) },
+                            onClick = {
+                                viewModel.dismissVpnSuccessPopup()
+                                onConnectedContinue()
+                            },
                             colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .testTag("vpn_connect_btn")
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .focusRequester(continueFocusRequester)
+                                .testTag("vpn_success_continue_btn")
                         ) {
-                            Icon(Icons.Default.VpnKey, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                "Connect ${selected.flagEmoji} ${selected.country}",
+                                "Continue",
                                 color = Color.Black,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
                             )
-                        }
-
-                        OutlinedButton(
-                            onClick = { viewModel.probeSelectedVpnServerPing(selected) },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .height(44.dp)
-                                .testTag("vpn_ping_btn")
-                        ) {
-                            Icon(Icons.Default.Speed, contentDescription = "Test Real Ping", tint = CyanAccent, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Ping", color = CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-
-                        OutlinedButton(
-                            onClick = { viewModel.shareSelectedVpnProfile(selected) },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .height(44.dp)
-                                .testTag("vpn_share_ovpn_btn")
-                        ) {
-                            Icon(Icons.Default.Share, contentDescription = "Share .ovpn", tint = TextPrimary, modifier = Modifier.size(16.dp))
                         }
                     }
                 }

@@ -88,6 +88,7 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.ui)
     implementation(libs.androidx.media3.common)
+    implementation(libs.androidx.webkit)
     implementation("org.nanohttpd:nanohttpd:2.3.1")
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.database)

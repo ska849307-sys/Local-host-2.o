@@ -27,9 +27,11 @@ import com.example.localcast.model.VpnServer
 import com.example.localcast.model.VpnState
 import com.example.localcast.model.WifiState
 import com.example.localcast.model.getVideoResumeKey
+import com.example.localcast.network.DirectProxyRepository
 import com.example.localcast.network.DiscoveredServer
 import com.example.localcast.network.LocalCastClient
 import com.example.localcast.network.LocalCastHostForegroundService
+import com.example.localcast.network.LocalCastVpnService
 import com.example.localcast.network.LocalNanoHttpServer
 import com.example.localcast.network.LocalNetworkManager
 import com.example.localcast.network.VpnGateRepository
@@ -164,6 +166,7 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         private const val KEY_TV_DEVICE_NAME = "saved_tv_name"
         private const val KEY_TARGET_TV_IP = "saved_target_tv_ip"
         private const val KEY_VPN_LOCATION = "vpn_server_location"
+        private const val KEY_AD_BLOCKER_ENABLED = "browser_ad_blocker_enabled"
         private const val KEY_VIDEO_SORT_ORDER = "video_library_sort_order"
     }
 
@@ -464,7 +467,9 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     private val _isDesktopMode = MutableStateFlow(false)
     val isDesktopMode: StateFlow<Boolean> = _isDesktopMode.asStateFlow()
 
-    private val _vpnState = MutableStateFlow(VpnState())
+    private val _vpnState = MutableStateFlow(
+        VpnState(adBlockerEnabled = prefs.getBoolean(KEY_AD_BLOCKER_ENABLED, true))
+    )
     val vpnState: StateFlow<VpnState> = _vpnState.asStateFlow()
 
     private val _isVpnShieldEnabled = MutableStateFlow(false)
@@ -1812,15 +1817,22 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshRealVpnStatus() {
         val ctx = getApplication<Application>()
-        val (active, iface) = VpnGateRepository.isSystemVpnActive(ctx)
+        val directActive = LocalCastVpnService.isRunning.value
+        val directInfo = LocalCastVpnService.activeInfo.value
+        val (sysActive, iface) = VpnGateRepository.isSystemVpnActive(ctx)
         val client = VpnGateRepository.detectOpenVpnClient(ctx)
+        val active = directActive || sysActive
         _isVpnShieldEnabled.value = active
         _vpnState.value = _vpnState.value.copy(
             isConnected = active,
-            isConnecting = false,
-            activeVpnInterfaceName = iface,
+            activeVpnInterfaceName = if (directActive) "LocalCast VPN" else iface,
             openVpnInstalled = client.isInstalled,
-            openVpnAppName = client.appName
+            openVpnAppName = client.appName,
+            connectedCountry = if (directActive && directInfo != null) directInfo.country else _vpnState.value.connectedCountry,
+            connectedCountryCode = if (directActive && directInfo != null) directInfo.countryCode else _vpnState.value.connectedCountryCode,
+            connectedFlag = if (directActive && directInfo != null) directInfo.flagEmoji else _vpnState.value.connectedFlag,
+            connectedIp = if (directActive && directInfo != null) directInfo.verifiedPublicIp else _vpnState.value.connectedIp,
+            connectedPingMs = if (directActive && directInfo != null) directInfo.pingMs else _vpnState.value.connectedPingMs
         )
     }
 
@@ -1834,9 +1846,9 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
             _vpnState.value = _vpnState.value.copy(
                 isLoadingServers = true,
                 serverFetchError = null,
-                statusMessage = "Loading live free servers from VPNGate..."
+                statusMessage = "Loading live free country servers..."
             )
-            val result = VpnGateRepository.fetchLiveServers(getApplication(), forceRefresh = forceRefresh)
+            val result = DirectProxyRepository.fetchLiveCountryServers(getApplication(), forceRefresh = forceRefresh)
             val savedCountry = _vpnServerLocation.value
             val currentSelected = _vpnState.value.selectedServer
             val resolvedSelected = when {
@@ -1855,7 +1867,7 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
                 lastUpdatedMs = result.updatedAtMs,
                 statusMessage = if (result.servers.isNotEmpty()) {
                     val tag = if (result.fromCache) "cached" else "live"
-                    "${result.servers.size} $tag free servers across $countryCount countries"
+                    "${result.servers.size} $tag free servers across $countryCount countries • Direct Connect"
                 } else {
                     result.error ?: "No servers available right now"
                 }
@@ -1902,32 +1914,103 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    /**
+     * Connects DIRECTLY inside the app via built-in LocalCastVpnService + WebView ProxyController.
+     * Verifies the real server IP & country end-to-end before showing the Connected popup.
+     */
+    fun connectDirectCountryVpn(server: VpnServer) {
+        if (_vpnState.value.isConnecting) return
+        selectVpnServer(server)
+        vpnJob?.cancel()
+        vpnJob = viewModelScope.launch {
+            _vpnState.value = _vpnState.value.copy(
+                isConnecting = true,
+                showSuccessPopup = false,
+                connectingMessage = "Connecting to ${server.flagEmoji} ${server.country}...",
+                statusMessage = "Verifying live ${server.country} server..."
+            )
+            val verify = DirectProxyRepository.verifyAndFindWorkingServer(
+                primary = server,
+                allCountryServers = _vpnState.value.liveServers
+            ) { progressMsg ->
+                _vpnState.value = _vpnState.value.copy(
+                    connectingMessage = progressMsg,
+                    statusMessage = progressMsg
+                )
+            }
+
+            when (verify) {
+                is DirectProxyRepository.VerifyResult.Connected -> {
+                    val ctx = getApplication<Application>()
+                    LocalCastVpnService.start(
+                        context = ctx,
+                        country = verify.verifiedCountry,
+                        countryCode = verify.verifiedCountryCode,
+                        flagEmoji = verify.verifiedFlag,
+                        serverIp = verify.server.ip,
+                        serverPort = verify.server.port,
+                        verifiedPublicIp = verify.verifiedIp,
+                        pingMs = verify.realPingMs
+                    )
+                    _isVpnShieldEnabled.value = true
+                    _vpnState.value = _vpnState.value.copy(
+                        isConnected = true,
+                        isConnecting = false,
+                        connectingMessage = "",
+                        selectedServer = verify.server,
+                        activeVpnInterfaceName = "LocalCast VPN",
+                        connectedCountry = verify.verifiedCountry,
+                        connectedCountryCode = verify.verifiedCountryCode,
+                        connectedFlag = verify.verifiedFlag,
+                        connectedIp = verify.verifiedIp,
+                        connectedPingMs = verify.realPingMs,
+                        showSuccessPopup = true,
+                        statusMessage = "Connected to ${verify.verifiedFlag} ${verify.verifiedCountry} (${verify.verifiedIp})"
+                    )
+                    setVpnServerLocation(verify.verifiedCountry)
+                }
+                is DirectProxyRepository.VerifyResult.Failed -> {
+                    _vpnState.value = _vpnState.value.copy(
+                        isConnecting = false,
+                        connectingMessage = "",
+                        showSuccessPopup = false,
+                        statusMessage = verify.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun disconnectDirectVpn() {
+        vpnJob?.cancel()
+        val ctx = getApplication<Application>()
+        LocalCastVpnService.stop(ctx)
+        _isVpnShieldEnabled.value = false
+        _vpnState.value = _vpnState.value.copy(
+            isConnected = false,
+            isConnecting = false,
+            connectingMessage = "",
+            showSuccessPopup = false,
+            activeVpnInterfaceName = null,
+            connectedCountry = "",
+            connectedCountryCode = "",
+            connectedFlag = "",
+            connectedIp = "",
+            connectedPingMs = 0,
+            statusMessage = "VPN disconnected • Direct internet active"
+        )
+    }
+
+    fun dismissVpnSuccessPopup() {
+        _vpnState.value = _vpnState.value.copy(showSuccessPopup = false)
+    }
+
     fun connectRealVpn(server: VpnServer? = _vpnState.value.selectedServer) {
         val target = server ?: run {
             _vpnState.value = _vpnState.value.copy(statusMessage = "Select a country server first")
             return
         }
-        selectVpnServer(target)
-        val ctx = getApplication<Application>()
-        val result = VpnGateRepository.connectWithOpenVpn(ctx, target)
-        refreshRealVpnStatus()
-        when (result) {
-            is VpnGateRepository.ConnectLaunchResult.Launched -> {
-                _vpnState.value = _vpnState.value.copy(
-                    statusMessage = "Opened ${target.country} profile in ${result.appName}. Tap Connect inside OpenVPN to activate tunnel."
-                )
-            }
-            is VpnGateRepository.ConnectLaunchResult.OpenVpnMissing -> {
-                _vpnState.value = _vpnState.value.copy(
-                    statusMessage = "Install free 'OpenVPN for Android' to connect real ${target.country} tunnel, or share ${result.fileName}."
-                )
-            }
-            is VpnGateRepository.ConnectLaunchResult.Failed -> {
-                _vpnState.value = _vpnState.value.copy(
-                    statusMessage = "Could not launch OpenVPN: ${result.message}"
-                )
-            }
-        }
+        connectDirectCountryVpn(target)
     }
 
     fun shareSelectedVpnProfile(server: VpnServer? = _vpnState.value.selectedServer) {
@@ -1951,19 +2034,12 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
         if (wantConnect) {
             val target = _vpnState.value.selectedServer ?: _vpnState.value.liveServers.firstOrNull()
             if (target != null) {
-                connectRealVpn(target)
+                connectDirectCountryVpn(target)
             } else {
                 loadRealVpnServers(forceRefresh = true)
             }
         } else {
-            refreshRealVpnStatus()
-            _vpnState.value = _vpnState.value.copy(
-                statusMessage = if (_vpnState.value.isConnected) {
-                    "Disconnect from the OpenVPN notification or app."
-                } else {
-                    "VPN is disconnected"
-                }
-            )
+            disconnectDirectVpn()
         }
     }
 
@@ -1972,7 +2048,9 @@ class LocalCastViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun toggleVpnAdBlocker() {
-        _vpnState.value = _vpnState.value.copy(adBlockerEnabled = !_vpnState.value.adBlockerEnabled)
+        val next = !_vpnState.value.adBlockerEnabled
+        prefs.edit().putBoolean(KEY_AD_BLOCKER_ENABLED, next).apply()
+        _vpnState.value = _vpnState.value.copy(adBlockerEnabled = next)
     }
 
     fun refreshWifiState() {

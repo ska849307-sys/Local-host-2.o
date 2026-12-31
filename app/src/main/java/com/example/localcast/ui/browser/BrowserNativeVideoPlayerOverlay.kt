@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -58,16 +60,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -77,6 +84,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -101,7 +112,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.example.ui.theme.AmberPending
 import com.example.ui.theme.CoralWarning
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.DarkBorder
@@ -114,6 +124,7 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TvCardFocused
 import com.example.ui.theme.TvFocusBorder
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import java.util.Locale
 
 data class BrowserVideoLaunchRequest(
@@ -123,6 +134,12 @@ data class BrowserVideoLaunchRequest(
     val origin: String = "",
     val userAgent: String = "",
     val startPositionMs: Long = 0L
+)
+
+private data class PlayerHoverTarget(
+    val id: String,
+    val bounds: Rect,
+    val onClickAt: (x: Float, y: Float) -> Unit
 )
 
 private val VIDEO_EXT_REGEX = Regex(
@@ -149,7 +166,6 @@ fun isDirectPlayableMediaUrl(rawUrl: String?): Boolean {
     }
     val lower = url.lowercase(Locale.US)
     if (AD_OR_SEGMENT_BLACKLIST.any { lower.contains(it) }) return false
-    // Reject obvious segment/image/static assets (unless query explicitly carries m3u8 manifest)
     val pathOnly = lower.substringBefore('?').substringBefore('#')
     if (NON_VIDEO_EXT_REGEX.containsMatchIn(pathOnly) && !lower.contains("m3u8") && !lower.contains("mime=video")) {
         return false
@@ -236,10 +252,9 @@ private fun launchExternalVideoPlayer(context: Context, request: BrowserVideoLau
 }
 
 /**
- * TV Bro-style dedicated fullscreen video player overlay.
- * Launches completely separate from the WebView page with crisp 100% edge-to-edge scaling,
- * forwarded Referer/Origin/Cookie/UA headers, HLS (.m3u8) + MP4 support, D-Pad seeking,
- * aspect ratio toggle (Fit / Zoom / Fill), and External Player (VLC/MX) launch.
+ * TV Bro-style dedicated fullscreen video player overlay with built-in smooth 60fps TV Mouse Pointer!
+ * Users on Android TV can glide the arrow over Back, Aspect Ratio, VLC/App, Seek Timeline Slider
+ * (click exact timestamp to jump!), -10s, Play/Pause, +10s, and Error buttons.
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -261,6 +276,57 @@ fun BrowserNativeVideoPlayerOverlay(
     var lastInteractionTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var retryCounter by remember { mutableIntStateOf(0) }
+
+    // Smooth TV Virtual Mouse Pointer state inside the fullscreen video player
+    var isMouseMode by remember { mutableStateOf(isTv) }
+    var playerWidthPx by remember { mutableFloatStateOf(1920f) }
+    var playerHeightPx by remember { mutableFloatStateOf(1080f) }
+    var cursorX by remember { mutableFloatStateOf(640f) }
+    var cursorY by remember { mutableFloatStateOf(360f) }
+    var cursorInitialized by remember { mutableStateOf(false) }
+    var isClicking by remember { mutableStateOf(false) }
+    var isUpHeld by remember { mutableStateOf(false) }
+    var isDownHeld by remember { mutableStateOf(false) }
+    var isLeftHeld by remember { mutableStateOf(false) }
+    var isRightHeld by remember { mutableStateOf(false) }
+    var lastKeyDownUptime by remember { mutableLongStateOf(0L) }
+    var playerRootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val hoverTargets = remember { mutableStateMapOf<String, PlayerHoverTarget>() }
+    var hoveredId by remember { mutableStateOf<String?>(null) }
+
+    fun Modifier.trackPlayerHover(
+        id: String,
+        pad: Float = 12f,
+        onClickAt: (Float, Float) -> Unit
+    ): Modifier = this.onGloballyPositioned { coords ->
+        if (coords.isAttached) {
+            val root = playerRootCoords
+            val r = if (root != null && root.isAttached) {
+                root.localBoundingBoxOf(coords)
+            } else {
+                coords.boundsInRoot()
+            }
+            hoverTargets[id] = PlayerHoverTarget(
+                id = id,
+                bounds = Rect(r.left - pad, r.top - pad, r.right + pad, r.bottom + pad),
+                onClickAt = onClickAt
+            )
+        }
+    }
+
+    fun resolveHover(x: Float, y: Float): String? {
+        if (!isMouseMode) return null
+        val pt = Offset(x, y)
+        return when {
+            errorMessage != null -> hoverTargets.values
+                .firstOrNull { it.id.startsWith("err_") && it.bounds.contains(pt) }
+                ?.id
+            showControls -> hoverTargets.values
+                .firstOrNull { !it.id.startsWith("err_") && it.bounds.contains(pt) }
+                ?.id
+            else -> null
+        }
+    }
 
     val resizeLabel = when (resizeMode) {
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
@@ -387,11 +453,71 @@ fun BrowserNativeVideoPlayerOverlay(
         }
     }
 
-    // Auto-hide OSD controls after 4 seconds during active playback
+    // Auto-hide OSD controls & mouse arrow after 5 seconds of inactivity during active playback
     LaunchedEffect(showControls, isPlaying, lastInteractionTick, errorMessage) {
         if (showControls && isPlaying && errorMessage == null) {
-            delay(4_000L)
+            delay(5_000L)
             showControls = false
+            isUpHeld = false
+            isDownHeld = false
+            isLeftHeld = false
+            isRightHeld = false
+            hoveredId = null
+        }
+    }
+
+    // Clear click ripple shortly after click
+    LaunchedEffect(isClicking) {
+        if (isClicking) {
+            delay(180L)
+            isClicking = false
+        }
+    }
+
+    // Reset stale hover targets when OSD hides
+    LaunchedEffect(showControls, errorMessage) {
+        if (!showControls && errorMessage == null) {
+            hoveredId = null
+        }
+    }
+
+    // Smooth 60fps cursor glide engine inside fullscreen video player
+    LaunchedEffect(isMouseMode, isUpHeld, isDownHeld, isLeftHeld, isRightHeld, showControls, errorMessage) {
+        if (!isMouseMode || (!isUpHeld && !isDownHeld && !isLeftHeld && !isRightHeld)) {
+            return@LaunchedEffect
+        }
+        var lastNanos = System.nanoTime()
+        var currentSpeed = 540f
+        val maxSpeed = 1350f
+        val accelRate = 1700f
+
+        while (isActive && (isUpHeld || isDownHeld || isLeftHeld || isRightHeld)) {
+            withFrameNanos { nowNanos ->
+                val dt = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNanos = nowNanos
+                if (SystemClock.uptimeMillis() - lastKeyDownUptime > 260L) {
+                    isUpHeld = false
+                    isDownHeld = false
+                    isLeftHeld = false
+                    isRightHeld = false
+                    return@withFrameNanos
+                }
+                currentSpeed = (currentSpeed + accelRate * dt).coerceAtMost(maxSpeed)
+                var vx = 0f
+                var vy = 0f
+                if (isLeftHeld) vx -= 1f
+                if (isRightHeld) vx += 1f
+                if (isUpHeld) vy -= 1f
+                if (isDownHeld) vy += 1f
+                if (vx != 0f && vy != 0f) {
+                    vx *= 0.7071f
+                    vy *= 0.7071f
+                }
+                cursorX = (cursorX + vx * currentSpeed * dt).coerceIn(0f, (playerWidthPx - 6f).coerceAtLeast(10f))
+                cursorY = (cursorY + vy * currentSpeed * dt).coerceIn(0f, (playerHeightPx - 6f).coerceAtLeast(10f))
+                hoveredId = resolveHover(cursorX, cursorY)
+                lastInteractionTick = System.currentTimeMillis()
+            }
         }
     }
 
@@ -426,28 +552,41 @@ fun BrowserNativeVideoPlayerOverlay(
         onClose()
     }
 
+    val showMouseCursor = isMouseMode && (showControls || errorMessage != null)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onGloballyPositioned { playerRootCoords = it }
+            .onSizeChanged { sz ->
+                playerWidthPx = sz.width.toFloat()
+                playerHeightPx = sz.height.toFloat()
+                if (!cursorInitialized && sz.width > 0 && sz.height > 0) {
+                    cursorX = sz.width / 2f
+                    cursorY = sz.height * 0.78f
+                    cursorInitialized = true
+                }
+            }
             .focusRequester(rootFocusRequester)
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
                 val native = keyEvent.nativeKeyEvent
-                if (native.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
-                when (native.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_CENTER,
-                    KeyEvent.KEYCODE_ENTER,
-                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                        if (!showControls) {
-                            togglePlayPause()
-                            true
-                        } else {
-                            // Let focused OSD buttons handle Enter when controls are visible
-                            bumpControls()
-                            false
-                        }
+                val code = native.keyCode
+                if (native.action == KeyEvent.ACTION_UP) {
+                    when (code) {
+                        KeyEvent.KEYCODE_DPAD_UP -> { isUpHeld = false; return@onPreviewKeyEvent isMouseMode }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> { isDownHeld = false; return@onPreviewKeyEvent isMouseMode }
+                        KeyEvent.KEYCODE_DPAD_LEFT -> { isLeftHeld = false; return@onPreviewKeyEvent isMouseMode }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> { isRightHeld = false; return@onPreviewKeyEvent isMouseMode }
+                        KeyEvent.KEYCODE_DPAD_CENTER,
+                        KeyEvent.KEYCODE_ENTER -> { isClicking = false; return@onPreviewKeyEvent isMouseMode }
                     }
+                    return@onPreviewKeyEvent false
+                }
+                if (native.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+
+                when (code) {
                     KeyEvent.KEYCODE_MEDIA_PLAY -> {
                         exoPlayer.play()
                         bumpControls()
@@ -458,9 +597,59 @@ fun BrowserNativeVideoPlayerOverlay(
                         bumpControls()
                         true
                     }
-                    KeyEvent.KEYCODE_DPAD_LEFT,
+                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                        togglePlayPause()
+                        true
+                    }
                     KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                        if (!showControls || native.keyCode == KeyEvent.KEYCODE_MEDIA_REWIND) {
+                        seekBy(-10_000L)
+                        true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                        seekBy(10_000L)
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_UP -> {
+                        if (isMouseMode) {
+                            bumpControls()
+                            lastKeyDownUptime = SystemClock.uptimeMillis()
+                            isUpHeld = true
+                            if (native.repeatCount == 0) {
+                                cursorY = (cursorY - 16f).coerceAtLeast(4f)
+                                hoveredId = resolveHover(cursorX, cursorY)
+                            }
+                            true
+                        } else {
+                            bumpControls()
+                            false
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (isMouseMode) {
+                            bumpControls()
+                            lastKeyDownUptime = SystemClock.uptimeMillis()
+                            isDownHeld = true
+                            if (native.repeatCount == 0) {
+                                cursorY = (cursorY + 16f).coerceAtMost((playerHeightPx - 8f).coerceAtLeast(10f))
+                                hoveredId = resolveHover(cursorX, cursorY)
+                            }
+                            true
+                        } else {
+                            bumpControls()
+                            false
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (isMouseMode) {
+                            bumpControls()
+                            lastKeyDownUptime = SystemClock.uptimeMillis()
+                            isLeftHeld = true
+                            if (native.repeatCount == 0) {
+                                cursorX = (cursorX - 16f).coerceAtLeast(4f)
+                                hoveredId = resolveHover(cursorX, cursorY)
+                            }
+                            true
+                        } else if (!showControls) {
                             seekBy(-10_000L)
                             true
                         } else {
@@ -468,9 +657,17 @@ fun BrowserNativeVideoPlayerOverlay(
                             false
                         }
                     }
-                    KeyEvent.KEYCODE_DPAD_RIGHT,
-                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                        if (!showControls || native.keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (isMouseMode) {
+                            bumpControls()
+                            lastKeyDownUptime = SystemClock.uptimeMillis()
+                            isRightHeld = true
+                            if (native.repeatCount == 0) {
+                                cursorX = (cursorX + 16f).coerceAtMost((playerWidthPx - 8f).coerceAtLeast(10f))
+                                hoveredId = resolveHover(cursorX, cursorY)
+                            }
+                            true
+                        } else if (!showControls) {
                             seekBy(10_000L)
                             true
                         } else {
@@ -478,14 +675,35 @@ fun BrowserNativeVideoPlayerOverlay(
                             false
                         }
                     }
-                    KeyEvent.KEYCODE_DPAD_UP,
-                    KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        if (!showControls) {
-                            bumpControls()
+                    KeyEvent.KEYCODE_DPAD_CENTER,
+                    KeyEvent.KEYCODE_ENTER,
+                    KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                        if (isMouseMode) {
+                            if (native.repeatCount > 0) return@onPreviewKeyEvent true
+                            isClicking = true
+                            if (!showControls && errorMessage == null) {
+                                // First OK wakes up controls + mouse pointer cleanly
+                                bumpControls()
+                                hoveredId = resolveHover(cursorX, cursorY)
+                            } else {
+                                val targetId = hoveredId ?: resolveHover(cursorX, cursorY)
+                                val target = targetId?.let { hoverTargets[it] }
+                                if (target != null) {
+                                    target.onClickAt(cursorX, cursorY)
+                                    bumpControls()
+                                } else {
+                                    togglePlayPause()
+                                }
+                            }
                             true
                         } else {
-                            bumpControls()
-                            false
+                            if (!showControls) {
+                                togglePlayPause()
+                                true
+                            } else {
+                                bumpControls()
+                                false
+                            }
                         }
                     }
                     else -> false
@@ -535,7 +753,7 @@ fun BrowserNativeVideoPlayerOverlay(
             }
         }
 
-        // Error Fallback Overlay (Retry / Web Player / External Player VLC)
+        // Error Fallback Overlay (Retry / Web Player / External Player VLC) — clickable via Mouse too!
         errorMessage?.let { msg ->
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -554,23 +772,39 @@ fun BrowserNativeVideoPlayerOverlay(
                     Text("Direct Playback Failed", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text(msg, color = TextSecondary, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val onRetry = {
+                            errorMessage = null
+                            isBuffering = true
+                            retryCounter++
+                        }
                         Button(
-                            onClick = {
-                                errorMessage = null
-                                isBuffering = true
-                                retryCounter++
-                            },
+                            onClick = onRetry,
                             colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .border(
+                                    width = if (hoveredId == "err_retry") 2.dp else 0.dp,
+                                    color = if (hoveredId == "err_retry") Color.White else Color.Transparent,
+                                    shape = RoundedCornerShape(20.dp)
+                                )
+                                .trackPlayerHover("err_retry") { _, _ -> onRetry() }
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Retry", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
+                        val onExt = { launchExternalVideoPlayer(context, request); Unit }
                         Button(
-                            onClick = { launchExternalVideoPlayer(context, request) },
+                            onClick = onExt,
                             colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .border(
+                                    width = if (hoveredId == "err_vlc") 2.dp else 0.dp,
+                                    color = if (hoveredId == "err_vlc") Color.White else Color.Transparent,
+                                    shape = RoundedCornerShape(20.dp)
+                                )
+                                .trackPlayerHover("err_vlc") { _, _ -> onExt() }
                         ) {
                             Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -578,7 +812,14 @@ fun BrowserNativeVideoPlayerOverlay(
                         }
                         OutlinedButton(
                             onClick = onFallbackToWebFullscreen,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .border(
+                                    width = if (hoveredId == "err_web") 2.dp else 0.dp,
+                                    color = if (hoveredId == "err_web") TvFocusBorder else Color.Transparent,
+                                    shape = RoundedCornerShape(20.dp)
+                                )
+                                .trackPlayerHover("err_web") { _, _ -> onFallbackToWebFullscreen() }
                         ) {
                             Text("Web Player", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
@@ -587,7 +828,7 @@ fun BrowserNativeVideoPlayerOverlay(
             }
         }
 
-        // Top & Bottom TV Bro-style OSD Controls
+        // Top & Bottom TV Bro-style OSD Controls (all hoverable & clickable with TV Mouse arrow!)
         AnimatedVisibility(
             visible = showControls && errorMessage == null,
             enter = fadeIn(),
@@ -607,12 +848,14 @@ fun BrowserNativeVideoPlayerOverlay(
                         )
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     NativePlayerControlButton(
                         icon = Icons.AutoMirrored.Filled.ArrowBack,
                         label = "Back",
+                        isHovered = hoveredId == "p_back",
                         onClick = onClose,
+                        modifier = Modifier.trackPlayerHover("p_back") { _, _ -> onClose() },
                         testTag = "native_player_back_btn"
                     )
                     Text(
@@ -624,23 +867,43 @@ fun BrowserNativeVideoPlayerOverlay(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    val onToggleMouse = {
+                        isMouseMode = !isMouseMode
+                        hoveredId = null
+                        bumpControls()
+                    }
+                    NativePlayerControlButton(
+                        icon = Icons.Default.Mouse,
+                        label = if (isMouseMode) "Mouse ON" else "Mouse OFF",
+                        isHovered = hoveredId == "p_mouse",
+                        accent = isMouseMode,
+                        onClick = onToggleMouse,
+                        modifier = Modifier.trackPlayerHover("p_mouse") { _, _ -> onToggleMouse() },
+                        testTag = "native_player_mouse_btn"
+                    )
+                    val onCycleAspect = {
+                        resizeMode = when (resizeMode) {
+                            AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        }
+                        bumpControls()
+                    }
                     NativePlayerControlButton(
                         icon = Icons.Default.AspectRatio,
                         label = resizeLabel,
-                        onClick = {
-                            resizeMode = when (resizeMode) {
-                                AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                            }
-                            bumpControls()
-                        },
+                        isHovered = hoveredId == "p_aspect",
+                        onClick = onCycleAspect,
+                        modifier = Modifier.trackPlayerHover("p_aspect") { _, _ -> onCycleAspect() },
                         testTag = "native_player_aspect_btn"
                     )
+                    val onExternal = { launchExternalVideoPlayer(context, request); bumpControls() }
                     NativePlayerControlButton(
                         icon = Icons.AutoMirrored.Filled.OpenInNew,
                         label = "VLC / App",
-                        onClick = { launchExternalVideoPlayer(context, request) },
+                        isHovered = hoveredId == "p_ext",
+                        onClick = onExternal,
+                        modifier = Modifier.trackPlayerHover("p_ext") { _, _ -> onExternal() },
                         testTag = "native_player_external_btn"
                     )
                 }
@@ -652,34 +915,72 @@ fun BrowserNativeVideoPlayerOverlay(
                         .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))
                             )
                         )
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (durationMs > 0L) {
+                        var sliderLeftPx by remember { mutableFloatStateOf(0f) }
+                        var sliderWidthPx by remember { mutableFloatStateOf(1f) }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(formatPlayerTime(currentPositionMs), color = CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Slider(
-                                value = currentPositionMs.toFloat().coerceIn(0f, durationMs.toFloat()),
-                                valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
-                                onValueChange = { pos ->
-                                    currentPositionMs = pos.toLong()
-                                    exoPlayer.seekTo(pos.toLong())
-                                    bumpControls()
-                                },
-                                colors = SliderDefaults.colors(
-                                    thumbColor = CyanAccent,
-                                    activeTrackColor = CyanAccent,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.3f)
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(
+                                        width = if (hoveredId == "p_slider") 1.5.dp else 0.dp,
+                                        color = if (hoveredId == "p_slider") TvFocusBorder else Color.Transparent,
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .onGloballyPositioned { coords ->
+                                        if (coords.isAttached) {
+                                            val root = playerRootCoords
+                                            val r = if (root != null && root.isAttached) {
+                                                root.localBoundingBoxOf(coords)
+                                            } else {
+                                                coords.boundsInRoot()
+                                            }
+                                            sliderLeftPx = r.left
+                                            sliderWidthPx = r.width.coerceAtLeast(1f)
+                                            hoverTargets["p_slider"] = PlayerHoverTarget(
+                                                id = "p_slider",
+                                                bounds = Rect(r.left, r.top - 16f, r.right, r.bottom + 16f),
+                                                onClickAt = { clickX, _ ->
+                                                    val fraction = ((clickX - sliderLeftPx) / sliderWidthPx).coerceIn(0f, 1f)
+                                                    val targetMs = (fraction * durationMs.toFloat()).toLong()
+                                                    exoPlayer.seekTo(targetMs)
+                                                    currentPositionMs = targetMs
+                                                    bumpControls()
+                                                }
+                                            )
+                                        }
+                                    }
+                                    .padding(horizontal = 4.dp)
+                                    .testTag("native_player_seek_slider")
+                            ) {
+                                Slider(
+                                    value = currentPositionMs.toFloat().coerceIn(0f, durationMs.toFloat()),
+                                    valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
+                                    onValueChange = { pos ->
+                                        currentPositionMs = pos.toLong()
+                                        exoPlayer.seekTo(pos.toLong())
+                                        bumpControls()
+                                    },
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = if (hoveredId == "p_slider") Color.White else CyanAccent,
+                                        activeTrackColor = CyanAccent,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.35f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                             Text(formatPlayerTime(durationMs), color = TextSecondary, fontSize = 12.sp)
                         }
                     }
@@ -689,36 +990,59 @@ fun BrowserNativeVideoPlayerOverlay(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val onRew = { seekBy(-10_000L) }
                         NativePlayerControlButton(
                             icon = Icons.Default.Replay10,
                             label = "-10s",
-                            onClick = { seekBy(-10_000L) },
+                            isHovered = hoveredId == "p_rew",
+                            onClick = onRew,
+                            modifier = Modifier.trackPlayerHover("p_rew") { _, _ -> onRew() },
                             testTag = "native_player_rew_btn"
                         )
                         Spacer(modifier = Modifier.width(14.dp))
+                        val onPlayPause = { togglePlayPause() }
                         NativePlayerControlButton(
                             icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                             label = if (isPlaying) "Pause" else "Play",
-                            onClick = { togglePlayPause() },
+                            isHovered = hoveredId == "p_play",
+                            onClick = onPlayPause,
                             accent = true,
+                            modifier = Modifier.trackPlayerHover("p_play") { _, _ -> onPlayPause() },
                             testTag = "native_player_play_pause_btn"
                         )
                         Spacer(modifier = Modifier.width(14.dp))
+                        val onFwd = { seekBy(10_000L) }
                         NativePlayerControlButton(
                             icon = Icons.Default.Forward10,
                             label = "+10s",
-                            onClick = { seekBy(10_000L) },
+                            isHovered = hoveredId == "p_fwd",
+                            onClick = onFwd,
+                            modifier = Modifier.trackPlayerHover("p_fwd") { _, _ -> onFwd() },
                             testTag = "native_player_fwd_btn"
                         )
-                        Spacer(modifier = Modifier.width(20.dp))
+                        Spacer(modifier = Modifier.width(18.dp))
                         Text(
-                            if (isTv) "Remote: Left/Right seek • OK play/pause • Back exit" else "Tap screen to hide controls",
+                            if (isTv) {
+                                if (isMouseMode) "Arrow Mouse: Aim & OK on buttons or timeline • Back exit"
+                                else "Remote: Left/Right seek • OK play/pause • Back exit"
+                            } else {
+                                "Tap screen to hide controls"
+                            },
                             color = TextMuted,
                             fontSize = 11.sp
                         )
                     }
                 }
             }
+        }
+
+        // Crisp TV Mouse Arrow Pointer overlay inside the fullscreen video player!
+        if (showMouseCursor) {
+            TvMouseCursorOverlay(
+                cursorXProvider = { cursorX },
+                cursorYProvider = { cursorY },
+                isClicking = isClicking
+            )
         }
     }
 }
@@ -728,25 +1052,28 @@ private fun NativePlayerControlButton(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isHovered: Boolean = false,
     accent: Boolean = false,
     testTag: String = ""
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val active = focused || isHovered
     Row(
-        modifier = Modifier
+        modifier = modifier
             .height(42.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
                 when {
-                    focused -> TvCardFocused
+                    active -> TvCardFocused
                     accent -> CyanAccent
                     else -> DarkSurfaceCard.copy(alpha = 0.85f)
                 }
             )
             .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) TvFocusBorder else if (accent) CyanAccent else DarkBorder,
+                width = if (active) 2.dp else 1.dp,
+                color = if (active) TvFocusBorder else if (accent) CyanAccent else DarkBorder,
                 shape = RoundedCornerShape(10.dp)
             )
             .focusable(interactionSource = interaction)
@@ -769,12 +1096,12 @@ private fun NativePlayerControlButton(
         Icon(
             icon,
             contentDescription = label,
-            tint = if (accent && !focused) Color.Black else if (focused) CyanAccent else Color.White,
+            tint = if (accent && !active) Color.Black else if (active) CyanAccent else Color.White,
             modifier = Modifier.size(20.dp)
         )
         Text(
             label,
-            color = if (accent && !focused) Color.Black else Color.White,
+            color = if (accent && !active) Color.Black else Color.White,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1
