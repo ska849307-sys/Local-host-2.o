@@ -772,7 +772,7 @@ fun BrowserNativeVideoPlayerOverlay(
                     Text("Direct Playback Failed", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text(msg, color = TextSecondary, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val onRetry = {
+                        val onRetry: () -> Unit = {
                             errorMessage = null
                             isBuffering = true
                             retryCounter++

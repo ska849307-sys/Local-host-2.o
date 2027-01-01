@@ -2027,7 +2027,7 @@ fun GoogleBrowserScreen(
                 val showFullBottomBar = isFullscreen && customVideoView == null && !isBottomBarHidden
                 val showMinimizedCornerIcon = isFullscreen && customVideoView == null && isBottomBarHidden
 
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = showFullBottomBar,
                     enter = fadeIn(tween(220)) +
                         scaleIn(initialScale = 0.25f, transformOrigin = TransformOrigin(0f, 0f), animationSpec = tween(220)) +
@@ -2072,7 +2072,7 @@ fun GoogleBrowserScreen(
                     )
                 }
 
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = showMinimizedCornerIcon,
                     enter = fadeIn(tween(220)) +
                         scaleIn(initialScale = 1.55f, transformOrigin = TransformOrigin(0f, 0f), animationSpec = tween(220)),
