@@ -81,6 +81,7 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -98,6 +99,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -162,6 +164,8 @@ import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.ui.theme.AmberPending
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.CyanGlow
+import com.example.ui.theme.BorderStrong
+import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.DarkBackground
 import com.example.ui.theme.DarkBorder
 import com.example.ui.theme.DarkSurface
@@ -169,9 +173,12 @@ import com.example.ui.theme.DarkSurfaceCard
 import com.example.ui.theme.DarkSurfaceVariant
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.TextDisabled
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.localcast.ui.components.AppIconSize
+import com.example.localcast.ui.components.LocalCastIcon
 import com.example.ui.theme.TvCardFocused
 import com.example.ui.theme.TvFocusBorder
 
@@ -199,13 +206,24 @@ fun BrowserBarIconButton(
 
     Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .size(size)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (isActive) TvCardFocused else DarkSurfaceVariant.copy(alpha = if (enabled) 0.8f else 0.4f))
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                when {
+                    !enabled -> DarkSurface.copy(alpha = 0.45f)
+                    isActive -> TvCardFocused
+                    else -> DarkSurfaceVariant.copy(alpha = 0.85f)
+                }
+            )
             .border(
                 width = if (isActive) 2.dp else 1.dp,
-                color = if (isActive) TvFocusBorder else DarkBorder.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(10.dp)
+                color = when {
+                    !enabled -> BorderSubtle
+                    isActive -> TvFocusBorder
+                    else -> BorderStrong.copy(alpha = 0.7f)
+                },
+                shape = RoundedCornerShape(12.dp)
             )
             .focusable(enabled = enabled, interactionSource = interactionSource)
             .onKeyEvent { event ->
@@ -225,7 +243,7 @@ fun BrowserBarIconButton(
         Icon(
             icon,
             contentDescription = contentDescription,
-            tint = if (enabled) (if (isActive) CyanAccent else tint) else TextMuted,
+            tint = if (enabled) (if (isActive) CyanAccent else tint) else TextDisabled,
             modifier = Modifier.size(iconSize)
         )
     }
@@ -255,12 +273,12 @@ fun BrowserVpnBadge(
     Row(
         modifier = modifier
             .height(if (isTv) 44.dp else 36.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (isActive) TvCardFocused else DarkSurfaceVariant)
             .border(
                 width = if (isActive) 2.dp else 1.dp,
                 color = if (isActive) TvFocusBorder else badgeColor.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(12.dp)
             )
             .focusable(interactionSource = interactionSource)
             .onKeyEvent { event ->
@@ -274,10 +292,10 @@ fun BrowserVpnBadge(
                 }
             }
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp)
+            .padding(horizontal = 12.dp)
             .testTag("browser_vpn_badge"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Icon(
             Icons.Default.Security,
@@ -333,7 +351,7 @@ fun BrowserAdBlockerBadge(
     Row(
         modifier = modifier
             .height(if (isTv) 44.dp else 36.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(
                 when {
                     isActive -> TvCardFocused
@@ -344,7 +362,7 @@ fun BrowserAdBlockerBadge(
             .border(
                 width = if (isActive) 2.dp else 1.dp,
                 color = if (isActive) TvFocusBorder else accentColor.copy(alpha = if (isEnabled) 0.75f else 0.45f),
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(12.dp)
             )
             .focusable(interactionSource = interactionSource)
             .onKeyEvent { event ->
@@ -361,7 +379,7 @@ fun BrowserAdBlockerBadge(
             .padding(horizontal = if (isTv) 10.dp else 8.dp)
             .testTag("browser_adblock_btn"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Icon(
             Icons.Default.Security,
@@ -397,12 +415,12 @@ fun BrowserWifiBadge(
     Row(
         modifier = modifier
             .height(if (isTv) 44.dp else 36.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (isActive) TvCardFocused else DarkSurfaceVariant)
             .border(
                 width = if (isActive) 2.dp else 1.dp,
                 color = if (isActive) TvFocusBorder else CyanAccent.copy(alpha = 0.4f),
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(12.dp)
             )
             .focusable(interactionSource = interactionSource)
             .onKeyEvent { event ->
@@ -416,10 +434,10 @@ fun BrowserWifiBadge(
                 }
             }
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp)
+            .padding(horizontal = 12.dp)
             .testTag("browser_wifi_badge"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Icon(
             Icons.Default.Wifi,
@@ -472,9 +490,9 @@ fun BookmarkChip(
                 }
             }
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = if (isTv) 6.dp else 4.dp),
+            .padding(horizontal = 12.dp, vertical = if (isTv) 6.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
             modifier = Modifier
@@ -537,11 +555,11 @@ fun TvFullscreenBottomPanelBar(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = DarkSurface.copy(alpha = 0.9f)),
-        shape = RoundedCornerShape(18.dp),
-        modifier = Modifier.border(1.5.dp, TvFocusBorder.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.border(1.5.dp, TvFocusBorder.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -577,7 +595,7 @@ fun TvFullscreenBottomPanelBar(
                     .padding(horizontal = 12.dp)
                     .testTag("browser_hide_bar_btn"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
                     Icons.Default.VisibilityOff,
@@ -622,10 +640,10 @@ fun TvFullscreenBottomPanelBar(
                         }
                     }
                     .clickable(onClick = onShowPanel)
-                    .padding(horizontal = 14.dp)
+                    .padding(horizontal = 12.dp)
                     .testTag("browser_show_panel_btn"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
                     Icons.Default.KeyboardArrowUp,
@@ -680,7 +698,7 @@ fun TvFullscreenBottomPanelBar(
                     .padding(horizontal = 12.dp)
                     .testTag("fs_video_fullscreen_btn"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
                     if (isVideoExpanded) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
@@ -1004,12 +1022,12 @@ fun BrowserMousePointerBadge(
     Row(
         modifier = modifier
             .height(if (isTv) 44.dp else 36.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (isActive) TvCardFocused else DarkSurfaceVariant)
             .border(
                 width = if (isActive) 2.dp else 1.dp,
                 color = if (isActive) TvFocusBorder else if (isMousePointerMode) CyanAccent.copy(alpha = 0.6f) else DarkBorder,
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(12.dp)
             )
             .focusable(interactionSource = interactionSource)
             .onKeyEvent { event ->
@@ -1023,11 +1041,16 @@ fun BrowserMousePointerBadge(
                 }
             }
             .clickable(onClick = onToggle)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("🖱️", fontSize = if (isTv) 14.sp else 12.sp)
+        LocalCastIcon(
+            imageVector = Icons.Default.Mouse,
+            contentDescription = null,
+            size = if (isTv) AppIconSize.sm else AppIconSize.xs,
+            tint = if (isMousePointerMode) CyanAccent else TextSecondary
+        )
         Text(
             if (isMousePointerMode) "MOUSE ARROW: ON" else "MOUSE: OFF",
             color = if (isMousePointerMode) CyanAccent else TextSecondary,
@@ -1050,18 +1073,18 @@ fun TvPointerHelperBar(
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = DarkSurface.copy(alpha = 0.92f)),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier
-            .border(1.5.dp, CyanAccent.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+            .border(1.5.dp, CyanAccent.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("↖", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Text(

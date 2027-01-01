@@ -3,36 +3,54 @@ package com.example.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.CompositionLocalProvider
 
 private val DarkColorScheme = darkColorScheme(
-    primary = CyanAccent,
-    onPrimary = Color.Black,
-    primaryContainer = Color(0xFF00363D),
-    onPrimaryContainer = Color(0xFF80F2FF),
-    secondary = NeonPink,
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFF4D0022),
-    onSecondaryContainer = Color(0xFFFFB2CA),
-    tertiary = ElectricYellow,
-    background = PureBlack,
+    primary = BrandPrimary,
+    onPrimary = OnBrandPrimary,
+    primaryContainer = BrandPrimaryContainer,
+    onPrimaryContainer = OnBrandPrimaryContainer,
+    secondary = BrandSecondary,
+    onSecondary = OnBrandSecondary,
+    secondaryContainer = BrandSecondaryContainer,
+    onSecondaryContainer = OnBrandSecondaryContainer,
+    tertiary = StatusWarning,
+    onTertiary = OnStatusWarning,
+    background = AppBackground,
     onBackground = TextPrimary,
-    surface = DarkSurfaceCard,
+    surface = SurfaceCard,
     onSurface = TextPrimary,
-    surfaceVariant = DarkBorder,
+    surfaceVariant = SurfaceVariant,
     onSurfaceVariant = TextSecondary,
-    outline = DarkBorder
+    surfaceContainerLowest = PureBlack,
+    surfaceContainerLow = SurfaceElevated,
+    surfaceContainer = SurfaceCard,
+    surfaceContainerHigh = SurfaceVariant,
+    surfaceContainerHighest = SurfaceCardHover,
+    error = StatusError,
+    onError = OnStatusError,
+    errorContainer = StatusErrorContainer,
+    onErrorContainer = OnStatusErrorContainer,
+    outline = BorderStrong,
+    outlineVariant = BorderDefault
 )
 
+/**
+ * LocalCast intentionally uses a cohesive OLED Dark theme tailored for mobile casting
+ * and 10-foot Android TV viewing in low-light living-room environments.
+ */
 @Composable
 fun MyApplicationTheme(
     darkTheme: Boolean = true,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = DarkColorScheme,
-        typography = Typography,
-        content = content
-    )
+    CompositionLocalProvider(LocalSpacing provides AppSpacing) {
+        MaterialTheme(
+            colorScheme = DarkColorScheme,
+            typography = Typography,
+            shapes = LocalCastShapes,
+            content = content
+        )
+    }
 }

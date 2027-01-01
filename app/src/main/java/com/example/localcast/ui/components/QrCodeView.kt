@@ -21,8 +21,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.localcast.pairing.PairingService
-import com.example.ui.theme.DarkSurfaceVariant
-import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.BorderStrong
+import com.example.ui.theme.BrandPrimary
+import com.example.ui.theme.SurfaceElevated
+import com.example.ui.theme.TextPrimary
 
 /**
  * Self-contained, zero-dependency offline QR Code visualizer.
@@ -34,9 +36,9 @@ fun QrCodeView(
     content: String,
     modifier: Modifier = Modifier,
     size: Dp = 200.dp,
-    dotColor: Color = Color.White,
-    backgroundColor: Color = Color(0xFF0F172A),
-    finderColor: Color = ElectricBlue
+    dotColor: Color = TextPrimary,
+    backgroundColor: Color = SurfaceElevated,
+    finderColor: Color = BrandPrimary
 ) {
     val matrix = remember(content) {
         PairingService.getInstance().generateQrMatrix(content)
@@ -47,7 +49,7 @@ fun QrCodeView(
             .size(size)
             .clip(RoundedCornerShape(16.dp))
             .background(backgroundColor)
-            .border(1.5.dp, DarkSurfaceVariant, RoundedCornerShape(16.dp))
+            .border(1.5.dp, BorderStrong, RoundedCornerShape(16.dp))
             .padding(12.dp),
         contentAlignment = Alignment.Center
     ) {

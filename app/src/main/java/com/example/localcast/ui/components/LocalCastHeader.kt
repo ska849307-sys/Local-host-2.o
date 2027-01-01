@@ -23,9 +23,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,18 +42,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.localcast.model.AppMode
 import com.example.localcast.model.ServerStatus
-import com.example.ui.theme.CyanAccent
-import com.example.ui.theme.DarkBorder
-import com.example.ui.theme.DarkSurface
-import com.example.ui.theme.DarkSurfaceCard
-import com.example.ui.theme.ElectricBlue
-import com.example.ui.theme.NeonEmerald
-import com.example.ui.theme.TextMuted
+import com.example.ui.theme.AppElevation
+import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.BorderDefault
+import com.example.ui.theme.BorderStrong
+import com.example.ui.theme.BrandPrimary
+import com.example.ui.theme.BrandSecondary
+import com.example.ui.theme.OnBrandPrimary
+import com.example.ui.theme.OnBrandSecondary
+import com.example.ui.theme.StatusError
+import com.example.ui.theme.StatusOffline
+import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.SurfaceCard
+import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
@@ -62,15 +74,20 @@ fun LocalCastHeader(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = DarkSurface,
+        color = SurfaceElevated,
         modifier = modifier.fillMaxWidth(),
-        tonalElevation = 6.dp
+        tonalElevation = AppElevation.medium
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
+                .padding(
+                    start = AppSpacing.screenMarginMobile,
+                    end = AppSpacing.screenMarginMobile,
+                    top = AppSpacing.xs,
+                    bottom = AppSpacing.sm
+                )
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -82,19 +99,19 @@ fun LocalCastHeader(
                     Box(
                         modifier = Modifier
                             .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ElectricBlue)
-                            .border(1.dp, CyanAccent.copy(alpha = 0.6f), RoundedCornerShape(10.dp)),
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(BrandSecondary)
+                            .border(1.dp, BrandPrimary.copy(alpha = 0.7f), RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Cast,
                             contentDescription = "LocalCast",
-                            tint = Color.White,
+                            tint = OnBrandSecondary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(AppSpacing.sm))
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -105,25 +122,40 @@ fun LocalCastHeader(
                                 ),
                                 color = TextPrimary
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            // Status Dot
-                            val statusColor = when (serverStatus) {
-                                ServerStatus.SHARING -> NeonEmerald
-                                ServerStatus.STARTING -> CyanAccent
-                                ServerStatus.ERROR -> Color(0xFFF43F5E)
-                                ServerStatus.OFFLINE -> Color(0xFF64748B)
+                            Spacer(modifier = Modifier.width(AppSpacing.xs))
+                            // Non-color status indicator: paired icon + semantic color + label
+                            val (statusColor, statusIcon, statusLabel) = when (serverStatus) {
+                                ServerStatus.SHARING -> Triple(StatusSuccess, Icons.Default.CheckCircle, "Live")
+                                ServerStatus.STARTING -> Triple(BrandPrimary, Icons.Default.Sync, "Starting")
+                                ServerStatus.ERROR -> Triple(StatusError, Icons.Default.ErrorOutline, "Error")
+                                ServerStatus.OFFLINE -> Triple(StatusOffline, Icons.Default.WifiOff, "Offline")
                             }
-                            Box(
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.xxs),
                                 modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(statusColor)
-                            )
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(statusColor.copy(alpha = 0.14f))
+                                    .border(1.dp, statusColor.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = AppSpacing.xxs, vertical = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = statusIcon,
+                                    contentDescription = statusLabel,
+                                    tint = statusColor,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = statusLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                    color = statusColor
+                                )
+                            }
                         }
                         Text(
-                            text = if (serverStatus == ServerStatus.SHARING) "$ipAddress:$port" else "Offline • Private LAN",
+                            text = if (serverStatus == ServerStatus.SHARING) "$ipAddress:$port" else "Private LAN",
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                            color = if (serverStatus == ServerStatus.SHARING) NeonEmerald else TextMuted
+                            color = if (serverStatus == ServerStatus.SHARING) StatusSuccess else TextSecondary
                         )
                     }
                 }
@@ -132,9 +164,9 @@ fun LocalCastHeader(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(24.dp))
-                        .background(DarkSurfaceCard)
-                        .border(1.dp, DarkBorder, RoundedCornerShape(24.dp))
-                        .padding(3.dp),
+                        .background(SurfaceCard)
+                        .border(1.dp, BorderStrong, RoundedCornerShape(24.dp))
+                        .padding(AppSpacing.xxs),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ModePillOption(
@@ -168,41 +200,54 @@ private fun ModePillOption(
 
     val bgColor by animateColorAsState(
         targetValue = when {
-            isFocused -> ElectricBlue.copy(alpha = 0.9f)
-            selected -> ElectricBlue
+            isFocused -> BrandPrimary
+            selected -> BrandSecondary
             else -> Color.Transparent
         },
         label = "pillBg"
     )
-    val textColor = if (selected || isFocused) Color.White else TextSecondary
+    val contentColor = when {
+        isFocused -> OnBrandPrimary
+        selected -> OnBrandSecondary
+        else -> TextSecondary
+    }
 
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(16.dp))
             .background(bgColor)
             .border(
-                if (isFocused) 2.dp else 0.dp,
-                if (isFocused) CyanAccent else Color.Transparent,
-                RoundedCornerShape(20.dp)
+                width = when {
+                    isFocused -> 2.dp
+                    selected -> 1.dp
+                    else -> 0.dp
+                },
+                color = when {
+                    isFocused -> TextPrimary
+                    selected -> BrandPrimary.copy(alpha = 0.65f)
+                    else -> Color.Transparent
+                },
+                shape = RoundedCornerShape(16.dp)
             )
             .focusable(interactionSource = interactionSource)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = AppSpacing.sm, vertical = AppSpacing.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = icon,
+            imageVector = if (selected) Icons.Default.Check else icon,
             contentDescription = title,
-            tint = textColor,
+            tint = contentColor,
             modifier = Modifier.size(16.dp)
         )
-        Spacer(modifier = Modifier.width(5.dp))
+        Spacer(modifier = Modifier.width(AppSpacing.xxs))
         Text(
             text = title,
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (selected || isFocused) FontWeight.Bold else FontWeight.Medium
             ),
-            color = textColor
+            color = contentColor
         )
     }
 }

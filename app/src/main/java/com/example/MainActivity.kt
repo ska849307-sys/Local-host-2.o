@@ -38,11 +38,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -107,6 +113,7 @@ import com.example.localcast.update.ForceUpdateViewModel
 import com.example.localcast.update.UpdateUiState
 import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.localcast.viewmodel.MobileScreen
+import com.example.ui.theme.AppElevation
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.DarkBackground
 import com.example.ui.theme.DarkBorder
@@ -448,7 +455,7 @@ fun LocalCastApp(
             icon = { Icon(Icons.Default.Tv, contentDescription = null, tint = CyanAccent) },
             title = { Text("TV Connection Request", color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${req.clientName} wants to connect and view your shared LocalCast folders.", color = TextSecondary)
                     Text("IP: ${req.clientIp}", color = CyanAccent, fontWeight = FontWeight.SemiBold)
                 }
@@ -458,7 +465,9 @@ fun LocalCastApp(
                     onClick = { viewModel.acceptPairRequest(req) },
                     colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald)
                 ) {
-                    Text("✓ Allow & Connect", color = Color.Black, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Allow & Connect", color = Color.Black, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -522,7 +531,7 @@ fun LocalCastApp(
             if (showChrome) {
                 NavigationBar(
                     containerColor = DarkSurface,
-                    tonalElevation = 8.dp,
+                    tonalElevation = AppElevation.high,
                     modifier = Modifier.navigationBarsPadding()
                 ) {
                     val isHome = mobileScreen == MobileScreen.DASHBOARD
@@ -547,7 +556,12 @@ fun LocalCastApp(
                     NavigationBarItem(
                         selected = isHome,
                         onClick = { viewModel.navigateMobile(MobileScreen.DASHBOARD) },
-                        icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
+                        icon = {
+                            Icon(
+                                imageVector = if (isHome) Icons.Filled.Home else Icons.Outlined.Home,
+                                contentDescription = "Home"
+                            )
+                        },
                         label = { Text("Home", fontSize = 11.sp) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Color.White,
@@ -560,7 +574,12 @@ fun LocalCastApp(
                     NavigationBarItem(
                         selected = isMedia,
                         onClick = { viewModel.navigateMobile(MobileScreen.VIDEOS) },
-                        icon = { Icon(Icons.Default.Folder, contentDescription = "Media") },
+                        icon = {
+                            Icon(
+                                imageVector = if (isMedia) Icons.Filled.Folder else Icons.Outlined.Folder,
+                                contentDescription = "Media"
+                            )
+                        },
                         label = { Text("Media", fontSize = 11.sp) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Color.White,
@@ -573,7 +592,12 @@ fun LocalCastApp(
                     NavigationBarItem(
                         selected = isConnect,
                         onClick = { viewModel.navigateMobile(MobileScreen.CONNECT_TV) },
-                        icon = { Icon(Icons.Default.Cast, contentDescription = "Connect") },
+                        icon = {
+                            Icon(
+                                imageVector = if (isConnect) Icons.Filled.CastConnected else Icons.Outlined.Cast,
+                                contentDescription = "Connect"
+                            )
+                        },
                         label = { Text("Connect", fontSize = 11.sp) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Color.White,
@@ -586,7 +610,12 @@ fun LocalCastApp(
                     NavigationBarItem(
                         selected = isSettings,
                         onClick = { viewModel.navigateMobile(MobileScreen.SETTINGS) },
-                        icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
+                        icon = {
+                            Icon(
+                                imageVector = if (isSettings) Icons.Filled.Settings else Icons.Outlined.Settings,
+                                contentDescription = "Settings"
+                            )
+                        },
                         label = { Text("Settings", fontSize = 11.sp) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Color.White,

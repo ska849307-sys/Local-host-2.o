@@ -54,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,6 +84,7 @@ import com.example.ui.theme.DarkBorder
 import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceCard
 import com.example.ui.theme.DarkSurfaceVariant
+import com.example.ui.theme.SurfaceOverlay
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.NeonEmerald
 import com.example.ui.theme.TextMuted
@@ -116,7 +118,7 @@ fun ExternalSubtitleOverlay(
         Box(
             modifier = Modifier
                 .widthIn(max = if (isTvLayout) 820.dp else 460.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(Color.Black.copy(alpha = 0.72f))
                 .padding(
                     horizontal = if (isTvLayout) 20.dp else 12.dp,
@@ -170,7 +172,7 @@ fun SubtitleTimingAdjusterCard(
 
     Surface(
         color = DarkSurfaceVariant.copy(alpha = 0.78f),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         border = BorderStroke(
             width = 1.dp,
             color = if (hasLoadedSubtitle) CyanAccent.copy(alpha = 0.45f) else DarkBorder
@@ -182,8 +184,8 @@ fun SubtitleTimingAdjusterCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -234,7 +236,7 @@ fun SubtitleTimingAdjusterCard(
             // Row 1: Backward (Piche) & Reset & Forward (Aage) fine buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SyncStepChip(
                     label = "-1.0s",
@@ -267,7 +269,7 @@ fun SubtitleTimingAdjusterCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SyncStepChip(
                     label = "+0.1s",
@@ -327,7 +329,7 @@ fun QuickSubtitleSyncBar(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = Color(0xE8101622),
+        color = SurfaceOverlay,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.6f)),
         modifier = modifier
@@ -335,9 +337,9 @@ fun QuickSubtitleSyncBar(
             .testTag("quick_subtitle_sync_bar")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = "Sub ${SubtitleParser.formatOffsetMs(offsetMs)}",
@@ -353,8 +355,9 @@ fun QuickSubtitleSyncBar(
             SyncStepChip("+0.5s", CyanAccent, isTvLayout, { onAdjustDeltaMs(500L) })
             Box(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(DarkSurfaceVariant)
                     .clickable(onClick = onClose),
                 contentAlignment = Alignment.Center
@@ -384,19 +387,19 @@ private fun SyncStepChip(
     Box(
         modifier = modifier
             .heightIn(min = if (isTvLayout) 40.dp else 38.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (isFocused) TvCardFocused else accent.copy(alpha = 0.14f))
             .border(
                 width = if (isFocused) 2.5.dp else 1.dp,
                 color = if (isFocused) TvFocusBorder else accent.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(12.dp)
             )
             .clickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 onClick = onClick
             )
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -446,17 +449,17 @@ fun MobileSubtitleManagerDialog(
     ) {
         Card(
             colors = CardDefaults.cardColors(containerColor = DarkSurface),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .widthIn(max = 500.dp)
-                .border(1.dp, DarkBorder, RoundedCornerShape(22.dp))
+                .border(1.dp, DarkBorder, RoundedCornerShape(24.dp))
                 .testTag("mobile_subtitle_dialog")
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(18.dp)
+                    .padding(16.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -474,7 +477,7 @@ fun MobileSubtitleManagerDialog(
                             imageVector = Icons.Default.Subtitles,
                             contentDescription = null,
                             tint = NeonEmerald,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                         Column {
                             Text(
@@ -500,14 +503,14 @@ fun MobileSubtitleManagerDialog(
                 if (loadedSubtitle != null) {
                     Surface(
                         color = NeonEmerald.copy(alpha = 0.12f),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, NeonEmerald.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -577,7 +580,7 @@ fun MobileSubtitleManagerDialog(
                 if (!errorMessage.isNullOrBlank()) {
                     Surface(
                         color = CoralWarning.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, CoralWarning.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -585,7 +588,7 @@ fun MobileSubtitleManagerDialog(
                             text = errorMessage,
                             color = CoralWarning,
                             fontSize = 12.sp,
-                            modifier = Modifier.padding(10.dp)
+                            modifier = Modifier.padding(12.dp)
                         )
                     }
                 }
@@ -700,20 +703,20 @@ fun MobileSubtitleManagerDialog(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
-                        IconButton(onClick = onRefreshLocalFiles, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = CyanAccent, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = onRefreshLocalFiles) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = CyanAccent, modifier = Modifier.size(18.dp))
                         }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         localSubtitleFiles.take(5).forEach { subFile ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(DarkSurfaceCard)
-                                    .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
+                                    .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
                                     .clickable { onLoadLocalFile(subFile) }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {

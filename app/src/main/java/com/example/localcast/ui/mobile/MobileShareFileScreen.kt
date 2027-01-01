@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.WifiFind
 import androidx.compose.material3.Button
@@ -94,6 +95,7 @@ import com.example.localcast.transfer.QueuedSendFile
 import com.example.localcast.transfer.SharedFileCategory
 import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.ui.theme.AmberPending
+import com.example.ui.theme.CategoryAudio
 import com.example.ui.theme.CoralWarning
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.DarkBackground
@@ -144,7 +146,7 @@ private fun categoryAccentColor(category: SharedFileCategory): Color = when (cat
     SharedFileCategory.APK -> NeonEmerald
     SharedFileCategory.VIDEO -> ElectricBlue
     SharedFileCategory.PHOTO -> CyanAccent
-    SharedFileCategory.AUDIO -> Color(0xFFB388FF)
+    SharedFileCategory.AUDIO -> CategoryAudio
     SharedFileCategory.DOCUMENT -> AmberPending
 }
 
@@ -348,9 +350,9 @@ fun MobileShareFileScreen(
                 if (activeUploads.isNotEmpty()) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .background(CyanAccent.copy(alpha = 0.2f))
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = "${activeUploads.size} Sending",
@@ -409,13 +411,13 @@ fun MobileShareFileScreen(
                         item {
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = NeonEmerald.copy(alpha = 0.14f)),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .border(1.dp, NeonEmerald.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                    .border(1.dp, NeonEmerald.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
@@ -424,7 +426,7 @@ fun MobileShareFileScreen(
                                         tint = NeonEmerald,
                                         modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(Modifier.width(10.dp))
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
                                         text = externalShareBanner ?: "",
                                         color = TextPrimary,
@@ -433,10 +435,9 @@ fun MobileShareFileScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     IconButton(
-                                        onClick = { viewModel.dismissExternalShareStatusBanner() },
-                                        modifier = Modifier.size(28.dp)
+                                        onClick = { viewModel.dismissExternalShareStatusBanner() }
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = TextSecondary, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = TextSecondary, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
@@ -473,10 +474,10 @@ fun MobileShareFileScreen(
                     }
 
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 ShareQuickPickTile(
                                     title = "Apps & APK",
@@ -504,7 +505,7 @@ fun MobileShareFileScreen(
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 ShareQuickPickTile(
                                     title = "Video File",
@@ -557,10 +558,10 @@ fun MobileShareFileScreen(
                             val accent = categoryAccentColor(file.category)
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+                                    .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
@@ -569,7 +570,7 @@ fun MobileShareFileScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(42.dp)
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(12.dp))
                                             .background(accent.copy(alpha = 0.16f)),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -577,7 +578,7 @@ fun MobileShareFileScreen(
                                             categoryIcon(file.category),
                                             contentDescription = file.category.label(),
                                             tint = accent,
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                     Spacer(Modifier.width(12.dp))
@@ -613,7 +614,7 @@ fun MobileShareFileScreen(
                             Button(
                                 onClick = { startSendingQueue() },
                                 colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(54.dp)
@@ -627,10 +628,11 @@ fun MobileShareFileScreen(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = "Send ${combinedQueue.size} File(s) to TV Now",
+                                    text = "Send ${combinedQueue.size} to TV",
                                     color = Color.Black,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 15.sp
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -662,7 +664,7 @@ fun MobileShareFileScreen(
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = CyanAccent,
                             unfocusedBorderColor = DarkBorder,
@@ -701,11 +703,12 @@ fun MobileShareFileScreen(
                                 modifier = Modifier.padding(24.dp)
                             ) {
                                 Icon(Icons.Default.FolderOpen, contentDescription = null, tint = TextMuted, modifier = Modifier.size(48.dp))
-                                Text("No matching phone media found", color = TextPrimary, fontWeight = FontWeight.Bold)
+                                Text("No matching media", color = TextPrimary, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
                                 Text(
-                                    "Use the 'Pick & Send' tab to select any APK, video, or file directly from storage.",
+                                    "Use Pick & Send to choose APKs, videos, or files.",
                                     color = TextSecondary,
-                                    fontSize = 13.sp
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
@@ -713,7 +716,7 @@ fun MobileShareFileScreen(
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(filteredMedia, key = { it.id }) { item ->
                                 PhoneMediaSendRow(
@@ -749,7 +752,7 @@ fun MobileShareFileScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.End
                         ) {
                             TextButton(onClick = { viewModel.clearCompletedShareTransfers() }) {
@@ -767,12 +770,13 @@ fun MobileShareFileScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.padding(24.dp)
                             ) {
-                                Icon(Icons.Default.UploadFile, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(54.dp))
-                                Text("No Files Sent Yet", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Icon(Icons.Default.UploadFile, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(48.dp))
+                                Text("No files sent", color = TextPrimary, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
                                 Text(
-                                    "Files, videos, and APKs you send to Android TV will show live speed & status here.",
+                                    "Sent files show live speed and status here.",
                                     color = TextSecondary,
-                                    fontSize = 13.sp
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
@@ -780,7 +784,7 @@ fun MobileShareFileScreen(
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(shareTransfers, key = { it.id }) { task ->
                                 ShareTransferTaskCard(
@@ -829,12 +833,7 @@ private fun ShareQuickPickTile(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(
-                        listOf(accent.copy(alpha = 0.12f), Color.Transparent)
-                    )
-                )
-                .padding(14.dp)
+                .padding(12.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
@@ -870,10 +869,10 @@ private fun PhoneMediaSendRow(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+            .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -882,11 +881,11 @@ private fun PhoneMediaSendRow(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(accent.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(categoryIcon(category), contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+                Icon(categoryIcon(category), contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -910,7 +909,7 @@ private fun PhoneMediaSendRow(
                 onClick = onSend,
                 colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(12.dp)
             ) {
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send to TV", modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
@@ -936,12 +935,12 @@ private fun ShareTransferTaskCard(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+            .border(1.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -949,7 +948,7 @@ private fun ShareTransferTaskCard(
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(accent.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {

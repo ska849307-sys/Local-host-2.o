@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.DarkBackground
 import com.example.ui.theme.DarkBorder
@@ -79,13 +81,10 @@ fun DeviceSetupScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(DarkBackground, DarkSurface, Color(0xFF060B14))
-                )
-            )
+            .background(DarkBackground)
             .statusBarsPadding()
-            .padding(24.dp),
+            .navigationBarsPadding()
+            .padding(AppSpacing.screenMarginTv),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -98,45 +97,42 @@ fun DeviceSetupScreen(
             Box(
                 modifier = Modifier
                     .size(72.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(24.dp))
                     .background(ElectricBlue.copy(alpha = 0.2f))
-                    .border(2.dp, CyanAccent.copy(alpha = 0.7f), RoundedCornerShape(22.dp)),
+                    .border(2.dp, CyanAccent.copy(alpha = 0.7f), RoundedCornerShape(24.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.Cast,
                     contentDescription = "LocalCast",
                     tint = CyanAccent,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(32.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(AppSpacing.sectionGap))
 
             Text(
-                text = "What device are you\nsetting up?",
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.ExtraBold,
-                    lineHeight = 36.sp
-                ),
+                text = "Choose this device",
+                style = MaterialTheme.typography.headlineMedium,
                 color = TextPrimary,
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(AppSpacing.itemGap))
 
             Text(
-                text = "Choose the device you're installing this app on",
+                text = "Select how you'll use LocalCast",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(AppSpacing.sectionGapLarge))
 
             DeviceSelectionButton(
-                title = "I'M A PHONE",
-                subtitle = "Stream phone videos, photos & music to TV + Universal TV Remote",
+                title = "Phone",
+                subtitle = "Cast media and use as TV remote",
                 icon = Icons.Default.PhoneAndroid,
                 accentColor = CyanAccent,
                 modifier = Modifier
@@ -146,11 +142,11 @@ fun DeviceSetupScreen(
                 onClick = onSelectPhone
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(AppSpacing.md))
 
             DeviceSelectionButton(
-                title = "I'M A TV",
-                subtitle = "10-foot Android TV player with 4K direct Wi-Fi range streaming & browser",
+                title = "Android TV",
+                subtitle = "4K local player, file receiver & browser",
                 icon = Icons.Default.Tv,
                 accentColor = NeonEmerald,
                 modifier = Modifier
@@ -160,10 +156,10 @@ fun DeviceSetupScreen(
                 onClick = onSelectTv
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(AppSpacing.sectionGap))
 
             Text(
-                text = "Switch your device type anytime from the top header or Settings",
+                text = "Switch anytime from the header or Settings.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextMuted,
                 textAlign = TextAlign.Center
@@ -196,14 +192,14 @@ private fun DeviceSelectionButton(
     Row(
         modifier = modifier
             .scale(btnScale)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(btnColor)
-            .border(if (isFocused) 2.dp else 1.dp, btnBorder, RoundedCornerShape(20.dp))
+            .border(if (isFocused) 2.dp else 1.dp, btnBorder, RoundedCornerShape(16.dp))
             .focusable(interactionSource = interactionSource)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .padding(20.dp),
+            .padding(AppSpacing.cardPadding),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
     ) {
         Box(
             modifier = Modifier
@@ -217,7 +213,7 @@ private fun DeviceSelectionButton(
                 imageVector = icon,
                 contentDescription = title,
                 tint = accentColor,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(24.dp)
             )
         }
 
@@ -227,7 +223,7 @@ private fun DeviceSelectionButton(
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                 color = Color.White
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(AppSpacing.xxs))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,

@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
@@ -41,7 +42,6 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -85,6 +85,7 @@ import com.example.ui.theme.DarkBackground
 import com.example.ui.theme.DarkBorder
 import com.example.ui.theme.DarkSurfaceCard
 import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.CategoryAudio
 import com.example.ui.theme.NeonEmerald
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -97,7 +98,7 @@ private fun tvCategoryColor(category: SharedFileCategory): Color = when (categor
     SharedFileCategory.APK -> NeonEmerald
     SharedFileCategory.VIDEO -> ElectricBlue
     SharedFileCategory.PHOTO -> CyanAccent
-    SharedFileCategory.AUDIO -> Color(0xFFB388FF)
+    SharedFileCategory.AUDIO -> CategoryAudio
     SharedFileCategory.DOCUMENT -> AmberPending
 }
 
@@ -158,7 +159,7 @@ fun TvReceivedFilesScreen(
                     imageVector = tvCategoryIcon(target.category),
                     contentDescription = null,
                     tint = tvCategoryColor(target.category),
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(32.dp)
                 )
             },
             title = {
@@ -238,7 +239,7 @@ fun TvReceivedFilesScreen(
                 TvHeader(title = "Share Files (${receivedFiles.size})", onBack = onBack)
             }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
@@ -246,7 +247,7 @@ fun TvReceivedFilesScreen(
                         .clip(RoundedCornerShape(12.dp))
                         .background(NeonEmerald.copy(alpha = 0.14f))
                         .border(1.dp, NeonEmerald.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(Icons.Default.Wifi, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(18.dp))
@@ -267,7 +268,7 @@ fun TvReceivedFilesScreen(
         Spacer(Modifier.height(14.dp))
 
         // Category Filter Row (D-Pad friendly)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             val filters: List<Pair<SharedFileCategory?, String>> = listOf(
                 null to "All (${receivedFiles.size})",
                 SharedFileCategory.APK to "APKs (${receivedFiles.count { it.category == SharedFileCategory.APK }})",
@@ -303,7 +304,7 @@ fun TvReceivedFilesScreen(
                             interactionSource = interaction,
                             indication = LocalIndication.current
                         ) { selectedCategory = cat }
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     Text(
                         text = label,
@@ -324,10 +325,10 @@ fun TvReceivedFilesScreen(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 14.dp)
+                    .padding(bottom = 12.dp)
                     .border(2.dp, CyanAccent, RoundedCornerShape(16.dp))
             ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -369,45 +370,40 @@ fun TvReceivedFilesScreen(
 
         if (filteredFiles.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                    shape = RoundedCornerShape(20.dp),
+                Column(
                     modifier = Modifier
                         .widthIn(max = 620.dp)
-                        .border(1.5.dp, CyanAccent.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(CircleShape)
+                            .background(CyanAccent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(68.dp)
-                                .clip(CircleShape)
-                                .background(CyanAccent.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Share, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(36.dp))
-                        }
-                        Text(
-                            text = "Ready to Receive Files from Phone",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "Open LocalCast on your Mobile Phone -> Tap 'Share File to TV' -> Select any Video, APK, Photo, or File and send it to TV IP: $tvIp",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
-                            textAlign = TextAlign.Center
-                        )
+                        Icon(Icons.Default.Share, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(32.dp))
                     }
+                    Text(
+                        text = "Ready to receive",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "On your phone: LocalCast → Share File → pick files → send to $tvIp",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(vertical = 6.dp)
+                contentPadding = PaddingValues(vertical = 8.dp)
             ) {
                 items(filteredFiles, key = { it.id }) { file ->
                     val interaction = remember { MutableInteractionSource() }
@@ -433,13 +429,13 @@ fun TvReceivedFilesScreen(
                             .testTag("tv_received_file_${file.id}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(18.dp),
+                            modifier = Modifier.padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(52.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(accent.copy(alpha = 0.18f)),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -447,7 +443,7 @@ fun TvReceivedFilesScreen(
                                     imageVector = tvCategoryIcon(file.category),
                                     contentDescription = file.category.label(),
                                     tint = accent,
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(24.dp)
                                 )
                             }
                             Spacer(Modifier.width(16.dp))
@@ -497,7 +493,7 @@ fun TvReceivedFilesScreen(
                             }
                             val primaryIcon = when (file.category) {
                                 SharedFileCategory.VIDEO, SharedFileCategory.AUDIO -> Icons.Default.PlayArrow
-                                else -> Icons.Default.OpenInNew
+                                else -> Icons.AutoMirrored.Filled.OpenInNew
                             }
 
                             TvButton(
@@ -570,7 +566,7 @@ fun TvIncomingTransferBanner(
                             },
                             contentDescription = null,
                             tint = borderColor,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {

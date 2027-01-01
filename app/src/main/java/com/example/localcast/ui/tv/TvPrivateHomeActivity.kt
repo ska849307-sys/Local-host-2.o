@@ -35,9 +35,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Cast
-import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -187,13 +187,9 @@ private fun TvPrivateHomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF070C16), DarkBackground, Color(0xFF05080F))
-                )
-            )
+            .background(DarkBackground)
             .systemBarsPadding()
-            .padding(horizontal = 36.dp, vertical = 26.dp)
+            .padding(horizontal = 32.dp, vertical = 24.dp)
             .testTag("tv_private_home_screen")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -236,7 +232,7 @@ private fun TvPrivateHomeScreen(
                     )
                     TvPrivateHomeHeaderButton(
                         text = "Default TV Home",
-                        icon = Icons.Default.ExitToApp,
+                        icon = Icons.AutoMirrored.Filled.ExitToApp,
                         accent = TextSecondary,
                         onClick = onExitPrivateHome,
                         modifier = Modifier.testTag("tv_private_home_exit_btn")
@@ -279,7 +275,7 @@ private fun TvPrivateHomeScreen(
                             .testTag("tv_private_home_apps_grid"),
                         contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         items(visibleApps, key = { it.packageName }) { app ->
                             TvPrivateHomeAppTile(
@@ -336,7 +332,7 @@ private fun TvPrivateHomeAppTile(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(if (isFocused) TvCardFocused else DarkSurfaceCard.copy(alpha = 0.88f))
             .border(
                 width = if (isFocused) 3.dp else 1.dp,
@@ -345,14 +341,14 @@ private fun TvPrivateHomeAppTile(
                     isLocalCast -> CyanAccent.copy(alpha = 0.55f)
                     else -> DarkBorder
                 },
-                shape = RoundedCornerShape(18.dp)
+                shape = RoundedCornerShape(16.dp)
             )
             .clickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 onClick = onClick
             )
-            .padding(horizontal = 10.dp, vertical = 14.dp)
+            .padding(horizontal = 12.dp, vertical = 12.dp)
             .testTag("tv_private_home_tile_${app.packageName}"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -379,7 +375,7 @@ private fun TvPrivateHomeAppTile(
                     imageVector = Icons.Default.Android,
                     contentDescription = app.appName,
                     tint = NeonEmerald,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(32.dp)
                 )
             }
         }
@@ -417,19 +413,19 @@ private fun TvPrivateHomeHeaderButton(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (isFocused) accent.copy(alpha = 0.28f) else DarkSurfaceCard)
             .border(
                 width = if (isFocused) 2.5.dp else 1.dp,
                 color = if (isFocused) TvFocusBorder else accent.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(12.dp)
             )
             .clickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 onClick = onClick
             )
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {

@@ -62,7 +62,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import androidx.compose.ui.graphics.SolidColor
 import com.example.ui.theme.AmberPending
+import com.example.ui.theme.AppElevation
+import com.example.ui.theme.BrandPrimary
 import com.example.ui.theme.CoralWarning
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.DarkBackground
@@ -71,6 +74,8 @@ import com.example.ui.theme.DarkSurfaceCard
 import com.example.ui.theme.DarkSurfaceVariant
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.OnBrandPrimary
+import com.example.ui.theme.StatusError
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -98,11 +103,7 @@ fun ForceUpdateBlockingScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(DarkBackground, Color(0xFF070B14), DarkBackground)
-                )
-            )
+            .background(DarkBackground)
             .systemBarsPadding()
             .testTag("force_update_blocking_screen"),
         contentAlignment = Alignment.Center
@@ -198,11 +199,7 @@ private fun ForceUpdateCardContent(
         }
     }
 
-        val accentGradient = if (isForceUpdate) {
-            Brush.horizontalGradient(listOf(CoralWarning, VibrantOrange, ElectricBlue))
-        } else {
-            Brush.horizontalGradient(listOf(ElectricBlue, CyanAccent))
-        }
+        val accentGradient = SolidColor(if (isForceUpdate) StatusError else BrandPrimary)
         val badgeBg = if (isForceUpdate) {
             CoralWarning.copy(alpha = 0.16f)
         } else {
@@ -229,16 +226,16 @@ private fun ForceUpdateCardContent(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 20.dp)
+                .padding(horizontal = 24.dp, vertical = 24.dp)
                 .widthIn(max = 440.dp)
                 .testTag(if (isForceUpdate) "force_update_dialog" else "optional_update_dialog"),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
             border = BorderStroke(
                 width = 1.dp,
                 color = if (isForceUpdate) CoralWarning.copy(alpha = 0.45f) else DarkBorder
             ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 16.dp)
+            elevation = CardDefaults.cardElevation(defaultElevation = AppElevation.modal)
         ) {
             Column(
                 modifier = Modifier
@@ -250,7 +247,7 @@ private fun ForceUpdateCardContent(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(5.dp)
+                        .height(4.dp)
                         .background(accentGradient)
                 )
 
@@ -264,12 +261,12 @@ private fun ForceUpdateCardContent(
                     Box(
                         modifier = Modifier
                             .size(80.dp)
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(24.dp))
                             .background(DarkSurfaceVariant)
                             .border(
                                 width = 2.dp,
                                 brush = accentGradient,
-                                shape = RoundedCornerShape(22.dp)
+                                shape = RoundedCornerShape(24.dp)
                             )
                             .padding(4.dp),
                         contentAlignment = Alignment.Center
@@ -280,7 +277,7 @@ private fun ForceUpdateCardContent(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(16.dp))
                         )
                     }
 
@@ -301,7 +298,7 @@ private fun ForceUpdateCardContent(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 1.1.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         )
                     }
 
@@ -319,7 +316,7 @@ private fun ForceUpdateCardContent(
                         textAlign = TextAlign.Center
                     )
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
                         text = stringResource(
@@ -331,7 +328,7 @@ private fun ForceUpdateCardContent(
                         textAlign = TextAlign.Center
                     )
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     // Version Comparison Pill Row
                     Surface(
@@ -387,12 +384,12 @@ private fun ForceUpdateCardContent(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     // Update Message Box
                     Surface(
                         color = DarkBackground.copy(alpha = 0.65f),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, DarkBorder.copy(alpha = 0.8f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -401,10 +398,10 @@ private fun ForceUpdateCardContent(
                             color = TextPrimary,
                             style = MaterialTheme.typography.bodyMedium,
                             lineHeight = 21.sp,
-                            textAlign = TextAlign.Center,
+                            textAlign = TextAlign.Start,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .padding(horizontal = 16.dp, vertical = 16.dp)
                                 .testTag("update_message_text")
                         )
                     }
@@ -479,8 +476,8 @@ private fun ForceUpdateCardContent(
                             .testTag("force_update_now_button"),
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ElectricBlue,
-                            contentColor = Color.White
+                            containerColor = BrandPrimary,
+                            contentColor = OnBrandPrimary
                         )
                     ) {
                         Icon(

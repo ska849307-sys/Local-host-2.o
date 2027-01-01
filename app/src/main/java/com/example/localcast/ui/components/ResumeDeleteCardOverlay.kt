@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.CoralWarning
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.DarkSurfaceCard
@@ -101,9 +102,9 @@ fun ResumeDeleteCardOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(DarkSurfaceCard.copy(alpha = 0.95f))
-                .border(1.5.dp, CyanAccent.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
+                .border(1.5.dp, CyanAccent.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
                 .onPreviewKeyEvent { ev ->
                     val isSelectKey = ev.key == Key.DirectionCenter ||
                         ev.key == Key.Enter ||
@@ -141,7 +142,7 @@ fun ResumeDeleteCardOverlay(
                     indication = null,
                     onClick = {} // absorb stray card click while prompt is visible
                 )
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = AppSpacing.sm, vertical = AppSpacing.xs),
             contentAlignment = Alignment.Center
         ) {
             if (compactRow) {
@@ -166,8 +167,8 @@ fun ResumeDeleteCardOverlay(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(Modifier.width(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(Modifier.width(AppSpacing.sm))
+                    Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
                         ThemedResumeActionButton(
                             text = "Delete",
                             isDelete = true,
@@ -200,7 +201,7 @@ fun ResumeDeleteCardOverlay(
                             tint = CoralWarning,
                             modifier = Modifier.size(20.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(AppSpacing.xs))
                         Text(
                             text = "Delete Resume?",
                             style = MaterialTheme.typography.titleSmall.copy(
@@ -212,7 +213,7 @@ fun ResumeDeleteCardOverlay(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(AppSpacing.xxs))
                     Text(
                         text = "Remove saved watch progress",
                         style = MaterialTheme.typography.labelSmall,
@@ -220,10 +221,10 @@ fun ResumeDeleteCardOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(AppSpacing.md))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                     ) {
                         ThemedResumeActionButton(
                             text = "Delete",
@@ -286,12 +287,12 @@ private fun ThemedResumeActionButton(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(bgColor)
             .border(
                 width = if (isFocused) 2.dp else 1.2.dp,
                 color = borderColor,
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(12.dp)
             )
             .focusRequester(focusRequester)
             .clickable(
@@ -299,7 +300,7 @@ private fun ThemedResumeActionButton(
                 indication = androidx.compose.foundation.LocalIndication.current,
                 onClick = onClick
             )
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(horizontal = AppSpacing.sm, vertical = AppSpacing.xs),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -312,7 +313,7 @@ private fun ThemedResumeActionButton(
                 tint = contentColor,
                 modifier = Modifier.size(16.dp)
             )
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(AppSpacing.xxs))
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),

@@ -345,7 +345,7 @@ fun MobileTvRemoteScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(DarkSurface)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -432,16 +432,16 @@ fun MobileTvRemoteScreen(
         // Target TV IP Bar
         Card(
             colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp)
-                .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -492,7 +492,7 @@ fun MobileTvRemoteScreen(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
                     .border(1.dp, CoralWarning.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
             ) {
                 Row(
@@ -500,7 +500,7 @@ fun MobileTvRemoteScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -544,7 +544,7 @@ fun MobileTvRemoteScreen(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
                     .border(1.dp, AmberPending.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
             ) {
                 Row(
@@ -552,7 +552,7 @@ fun MobileTvRemoteScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -590,7 +590,7 @@ fun MobileTvRemoteScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
                         .border(1.dp, AmberPending.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
                 ) {
                     Row(
@@ -598,7 +598,7 @@ fun MobileTvRemoteScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Bluetooth,
@@ -637,19 +637,19 @@ fun MobileTvRemoteScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(stripColor.copy(alpha = 0.14f))
-                        .border(1.dp, stripColor.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .border(1.dp, stripColor.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
                         .clickable { showBtGamepadDialog = true }
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                         .testTag("psp_bt_connected_strip"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(
@@ -757,20 +757,20 @@ private fun RemoteDpadTab(
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         contentPadding = PaddingValues(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Circular D-Pad
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(24.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, DarkBorder, RoundedCornerShape(28.dp))
+                    .border(1.dp, DarkBorder, RoundedCornerShape(24.dp))
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -781,7 +781,7 @@ private fun RemoteDpadTab(
                         testTag = "dpad_up"
                     )
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RemoteCircleButton(
@@ -794,11 +794,7 @@ private fun RemoteDpadTab(
                             modifier = Modifier
                                 .size(84.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(ElectricBlue, Color(0xFF1543B5))
-                                    )
-                                )
+                                .background(ElectricBlue)
                                 .border(2.dp, CyanAccent, CircleShape)
                                 .clickable { onAction(TvRemoteAction.DPAD_OK) }
                                 .testTag("dpad_ok"),
@@ -859,7 +855,7 @@ private fun RemoteDpadTab(
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 RemoteRockerColumn(
@@ -872,7 +868,7 @@ private fun RemoteDpadTab(
                 )
                 Column(
                     modifier = Modifier.weight(2f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -953,7 +949,7 @@ private fun RemotePspGamepadTab(
             modifier = Modifier
                 .fillMaxSize()
                 .then(bodyScrollModifier)
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .padding(horizontal = 12.dp, vertical = 12.dp)
                 .offset(y = custom.verticalOffset.dp)
                 .scale(custom.overallScale),
             verticalArrangement = Arrangement.SpaceBetween
@@ -972,14 +968,14 @@ private fun RemotePspGamepadTab(
                 )
                 Button(
                     onClick = onEnterFullScreen,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = CyanAccent.copy(alpha = 0.2f),
                         contentColor = CyanAccent
                     ),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier
-                        .border(1.dp, CyanAccent.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                        .border(1.dp, CyanAccent.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
                         .testTag("gamepad_fullscreen_button")
                 ) {
                     Icon(
@@ -993,7 +989,7 @@ private fun RemotePspGamepadTab(
                 }
                 OutlinedButton(
                     onClick = onOpenHudEditor,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier.testTag("gamepad_hud_editor_button")
                 ) {
@@ -1025,11 +1021,11 @@ private fun RemotePspGamepadTab(
                 )
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(AmberPending.copy(alpha = 0.14f))
-                        .border(1.dp, AmberPending.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .border(1.dp, AmberPending.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
                         .clickable(onClick = onCyclePreset)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                         .testTag("gamepad_portrait_preset_pill"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1059,7 +1055,7 @@ private fun RemotePspGamepadTab(
                     .border(1.dp, DarkBorder, RoundedCornerShape(24.dp))
             ) {
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(14.dp),
+                    modifier = Modifier.fillMaxSize().padding(12.dp),
                     verticalArrangement = Arrangement.SpaceBetween,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -1127,7 +1123,7 @@ private fun RemotePspGamepadTab(
                                         onDown = { onGamepadKeyEvent(TvRemoteAction.GAME_SKIP, TvRemoteEventType.DOWN) },
                                         onUp = { onGamepadKeyEvent(TvRemoteAction.GAME_SKIP, TvRemoteEventType.UP) }
                                     )
-                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
                                     .testTag("psp_portrait_skip_button"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1174,9 +1170,9 @@ private fun PspShoulderButton(
     Box(
         modifier = modifier
             .height(44.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (isPressed) CyanAccent.copy(alpha = 0.32f) else PspDpadSlate)
-            .border(1.dp, if (isPressed) CyanAccent else DarkBorder, RoundedCornerShape(14.dp))
+            .border(1.dp, if (isPressed) CyanAccent else DarkBorder, RoundedCornerShape(12.dp))
             .pspHoldGesture(
                 enabled = true,
                 onPressedChange = { isPressed = it },
@@ -1208,7 +1204,7 @@ private fun PspDpadControl(
             onDown = { onKeyEvent(TvRemoteAction.DPAD_UP, TvRemoteEventType.DOWN) },
             onUp = { onKeyEvent(TvRemoteAction.DPAD_UP, TvRemoteEventType.UP) }
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             PspSmallDirBtn(
                 label = "◀",
                 onDown = { onKeyEvent(TvRemoteAction.DPAD_LEFT, TvRemoteEventType.DOWN) },
@@ -1234,9 +1230,9 @@ private fun PspSmallDirBtn(label: String, onDown: () -> Unit, onUp: () -> Unit) 
     Box(
         modifier = Modifier
             .size(38.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (isPressed) CyanAccent.copy(alpha = 0.35f) else PspDpadSlate)
-            .border(1.dp, if (isPressed) CyanAccent else PspDpadPressed, RoundedCornerShape(10.dp))
+            .border(1.dp, if (isPressed) CyanAccent else PspDpadPressed, RoundedCornerShape(12.dp))
             .pspHoldGesture(
                 enabled = true,
                 onPressedChange = { isPressed = it },
@@ -1386,7 +1382,7 @@ private fun PspActionCluster(
             onDown = { onKeyEvent(TvRemoteAction.GAME_TRIANGLE, TvRemoteEventType.DOWN) },
             onUp = { onKeyEvent(TvRemoteAction.GAME_TRIANGLE, TvRemoteEventType.UP) }
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             PspActionButton(
                 symbol = "□",
                 color = PspSquarePink,
@@ -1441,7 +1437,7 @@ private fun PspBottomRibbon(
     onHome: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         horizontalArrangement = Arrangement.SpaceEvenly
     ) {
         PspBottomButton(
@@ -1496,9 +1492,9 @@ private fun RemoteAppsAndTextTab(
     var textInput by remember { mutableStateOf("") }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
         contentPadding = PaddingValues(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Quick TV Text Input
         item {
@@ -1507,7 +1503,7 @@ private fun RemoteAppsAndTextTab(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Send Text / Search to TV",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -1551,11 +1547,11 @@ private fun RemoteAppsAndTextTab(
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(145.dp)
-                    .border(1.dp, CyanAccent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    .border(1.dp, CyanAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                     .pointerInput(Unit) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
@@ -1570,7 +1566,7 @@ private fun RemoteAppsAndTextTab(
             ) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.Mouse, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(30.dp))
+                        Icon(Icons.Default.Mouse, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(32.dp))
                         Spacer(Modifier.height(6.dp))
                         Text("TV Air Mouse Touchpad", color = TextPrimary, fontWeight = FontWeight.Bold)
                         Text("Slide finger to move pointer • Tap to click", color = TextSecondary, fontSize = 12.sp)
@@ -1618,13 +1614,13 @@ private fun AppLaunchCard(
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         modifier = modifier
-            .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+            .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -1652,7 +1648,7 @@ private fun RemoteCircleButton(
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = label, tint = TextPrimary, modifier = Modifier.size(30.dp))
+        Icon(icon, contentDescription = label, tint = TextPrimary, modifier = Modifier.size(32.dp))
     }
 }
 
@@ -1667,11 +1663,11 @@ private fun RemoteRockerColumn(
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-        shape = RoundedCornerShape(22.dp),
-        modifier = modifier.border(1.dp, DarkBorder, RoundedCornerShape(22.dp))
+        shape = RoundedCornerShape(24.dp),
+        modifier = modifier.border(1.dp, DarkBorder, RoundedCornerShape(24.dp))
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1704,7 +1700,7 @@ private fun RemotePillButton(
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1725,13 +1721,13 @@ private fun RemoteSmallButton(
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         modifier = modifier
-            .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+            .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))

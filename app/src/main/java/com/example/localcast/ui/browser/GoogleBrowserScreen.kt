@@ -133,6 +133,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.example.localcast.network.VpnGateRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -293,9 +296,52 @@ fun GoogleBrowserScreen(
     // Brave-style Ad Blocker state (thread-safe refs for shouldInterceptRequest on IO threads)
     val adBlockerEnabledRef = remember { java.util.concurrent.atomic.AtomicBoolean(vpnState.adBlockerEnabled) }
     val blockedAdsCounterRef = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+    val shieldScriptHandlerRef = remember { AtomicReference<ScriptHandler?>(null) }
     var blockedAdsCount by remember { mutableIntStateOf(0) }
+    var blockedPopupToast by remember { mutableStateOf<String?>(null) }
     val capturedPageUrlRef = remember { AtomicReference(browserUrl) }
     val capturedPageTitleRef = remember { AtomicReference("Video") }
+
+    fun attachOrDetachDocumentStartShield(wv: WebView?, enabled: Boolean) {
+        if (wv == null) return
+        try {
+            shieldScriptHandlerRef.getAndSet(null)?.remove()
+            if (enabled && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                val handler = WebViewCompat.addDocumentStartJavaScript(
+                    wv,
+                    BrowserAdBlocker.BRAVE_SHIELD_JS,
+                    setOf("*")
+                )
+                shieldScriptHandlerRef.set(handler)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    fun recordBlockedPopup(hostLabel: String, wv: WebView? = webViewInstance) {
+        val total = blockedAdsCounterRef.incrementAndGet()
+        val label = hostLabel.ifBlank { "popup" }.take(30)
+        val applyUi = {
+            blockedAdsCount = total
+            blockedPopupToast = label
+        }
+        if (wv != null) {
+            wv.post(applyUi)
+        } else {
+            applyUi()
+        }
+    }
+
+    // Load live community ad/tracker/popup filter lists in the background (cached 24h)
+    LaunchedEffect(Unit) {
+        BrowserAdBlocker.ensureFilterListsLoaded(context)
+    }
+
+    LaunchedEffect(blockedPopupToast) {
+        if (blockedPopupToast != null) {
+            delay(1800L)
+            blockedPopupToast = null
+        }
+    }
 
     LaunchedEffect(vpnState.adBlockerEnabled) {
         adBlockerEnabledRef.set(vpnState.adBlockerEnabled)
@@ -351,6 +397,7 @@ fun GoogleBrowserScreen(
         isUrlFieldFocused = false
         viewModel.setBrowserUrl(cleaned)
         val target = viewModel.browserUrl.value
+        BrowserAdBlocker.allowUserTypedUrl(target)
         currentUrlInput = target
         webViewInstance?.loadUrl(target)
         webViewInstance?.requestFocus()
@@ -1019,13 +1066,13 @@ fun GoogleBrowserScreen(
                         .fillMaxWidth()
                         .background(DarkSurface)
                         .padding(horizontal = if (isTv) 12.dp else 8.dp, vertical = if (isTv) 6.dp else 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     // Row 1: Navigation + Wide URL/Search Input + Go + Fullscreen
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         val onBackAction: () -> Unit = {
                             if (webViewInstance?.canGoBack() == true) {
@@ -1095,7 +1142,9 @@ fun GoogleBrowserScreen(
                             viewModel.toggleVpnAdBlocker()
                             blockedAdsCounterRef.set(0)
                             blockedAdsCount = 0
+                            blockedPopupToast = null
                             webViewInstance?.let { wv ->
+                                attachOrDetachDocumentStartShield(wv, willEnable)
                                 if (willEnable) {
                                     wv.evaluateJavascript(BrowserAdBlocker.BRAVE_SHIELD_JS, null)
                                 } else {
@@ -1185,7 +1234,7 @@ fun GoogleBrowserScreen(
                                 unfocusedBorderColor = if (!isPanelDpadMode && hoveredTargetId == "btn_url_input") TvFocusBorder else DarkBorder,
                                 cursorColor = CyanAccent
                             ),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(
                                 onSearch = { submitBrowserSearch() },
@@ -1277,7 +1326,7 @@ fun GoogleBrowserScreen(
                             Row(
                                 modifier = Modifier
                                     .height(if (isTv) 44.dp else 36.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(
                                         when {
                                             isTvPlayerActive -> CyanAccent
@@ -1288,7 +1337,7 @@ fun GoogleBrowserScreen(
                                     .border(
                                         width = if (isTvPlayerActive) 2.dp else 1.dp,
                                         color = if (isTvPlayerActive) Color.White else NeonEmerald.copy(alpha = 0.85f),
-                                        shape = RoundedCornerShape(10.dp)
+                                        shape = RoundedCornerShape(12.dp)
                                     )
                                     .trackHover("btn_tv_player", hoverTargets, onTvPlayerClickAction)
                                     .focusable(interactionSource = tvPlayerInteraction)
@@ -1303,10 +1352,10 @@ fun GoogleBrowserScreen(
                                         }
                                     }
                                     .clickable(onClick = onTvPlayerClickAction)
-                                    .padding(horizontal = 10.dp)
+                                    .padding(horizontal = 12.dp)
                                     .testTag("browser_tv_player_btn"),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     if (isVideoExpanded) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
@@ -1416,7 +1465,7 @@ fun GoogleBrowserScreen(
                                     color = CyanAccent,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 8.dp)
                                 )
                             }
                         }
@@ -1433,6 +1482,7 @@ fun GoogleBrowserScreen(
                             items(defaultBrowserBookmarks) { bookmark ->
                                 val bookmarkId = "bm_${bookmark.title}"
                                 val onBookmarkClickAction: () -> Unit = {
+                                    BrowserAdBlocker.allowUserTypedUrl(bookmark.url)
                                     currentUrlInput = bookmark.url
                                     viewModel.setBrowserUrl(bookmark.url)
                                     webViewInstance?.loadUrl(bookmark.url)
@@ -1566,6 +1616,12 @@ fun GoogleBrowserScreen(
                                         val total = blockedAdsCounterRef.incrementAndGet()
                                         post { blockedAdsCount = total }
                                     }
+
+                                    @JavascriptInterface
+                                    fun reportBlockedPopup(label: String?) {
+                                        if (!adBlockerEnabledRef.get()) return
+                                        recordBlockedPopup(label.orEmpty(), this@apply)
+                                    }
                                 },
                                 "LocalCastVideoBridge"
                             )
@@ -1585,7 +1641,9 @@ fun GoogleBrowserScreen(
                                 textZoom = 100
                                 layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
                                 javaScriptCanOpenWindowsAutomatically = false
-                                setSupportMultipleWindows(false)
+                                // CRITICAL: true forces target="_blank" & window.open() popups through onCreateWindow()
+                                // so Brave Shields can block them instead of letting them hijack the current tab!
+                                setSupportMultipleWindows(true)
                                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                                 cacheMode = WebSettings.LOAD_DEFAULT
                                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
@@ -1843,10 +1901,17 @@ fun GoogleBrowserScreen(
                                     val uri = request?.url ?: return false
                                     val scheme = uri.scheme?.lowercase() ?: ""
                                     if (scheme == "http" || scheme == "https") {
-                                        if (adBlockerEnabledRef.get() && BrowserAdBlocker.isBlockedPopupRedirect(uri.toString())) {
-                                            val total = blockedAdsCounterRef.incrementAndGet()
-                                            view?.post { blockedAdsCount = total }
-                                            return true
+                                        if (adBlockerEnabledRef.get()) {
+                                            val blockedHost = BrowserAdBlocker.shouldBlockNavigation(
+                                                targetUrl = uri.toString(),
+                                                currentPageUrl = capturedPageUrlRef.get(),
+                                                hasGesture = request.hasGesture(),
+                                                isRedirect = request.isRedirect
+                                            )
+                                            if (blockedHost != null) {
+                                                recordBlockedPopup(blockedHost, view)
+                                                return true
+                                            }
                                         }
                                         return false
                                     }
@@ -1880,8 +1945,15 @@ fun GoogleBrowserScreen(
                                     resultMsg: android.os.Message?
                                 ): Boolean {
                                     if (adBlockerEnabledRef.get()) {
-                                        val total = blockedAdsCounterRef.incrementAndGet()
-                                        view?.post { blockedAdsCount = total }
+                                        recordBlockedPopup("popup", view)
+                                        return false
+                                    }
+                                    // When AdBlock is OFF, route requested popup/new-tab links cleanly in the current WebView
+                                    val transport = resultMsg?.obj as? WebView.WebViewTransport
+                                    if (transport != null && view != null) {
+                                        transport.webView = view
+                                        resultMsg.sendToTarget()
+                                        return true
                                     }
                                     return false
                                 }
@@ -2008,6 +2080,8 @@ fun GoogleBrowserScreen(
                                 false
                             }
 
+                            attachOrDetachDocumentStartShield(this, adBlockerEnabledRef.get())
+                            BrowserAdBlocker.allowUserTypedUrl(browserUrl)
                             loadUrl(browserUrl)
                             webViewInstance = this
                         }
@@ -2091,6 +2165,43 @@ fun GoogleBrowserScreen(
                             isBottomBarHidden = false
                         }
                     )
+                }
+
+                // Subtle auto-fading chip confirming Brave Shields blocked a popup or betting redirect
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = blockedPopupToast != null,
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(260)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = if (isTv) 12.dp else 8.dp, end = if (isTv) 14.dp else 10.dp)
+                ) {
+                    Surface(
+                        color = DarkSurface.copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.border(1.dp, NeonEmerald.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Security,
+                                contentDescription = null,
+                                tint = NeonEmerald,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Blocked: ${blockedPopupToast.orEmpty()}",
+                                color = TextPrimary,
+                                fontSize = if (isTv) 11.sp else 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
 
                 // Compact TV Pointer Helper Bar at bottom when top panel is visible in Mouse mode

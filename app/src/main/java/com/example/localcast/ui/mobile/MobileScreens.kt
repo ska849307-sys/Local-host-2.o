@@ -89,6 +89,8 @@ import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiTethering
@@ -174,6 +176,8 @@ import com.example.localcast.subtitle.MobileSubtitleManagerDialog
 import com.example.localcast.subtitle.QuickSubtitleSyncBar
 import com.example.localcast.subtitle.SubtitleManager
 import com.example.localcast.subtitle.SubtitleParser
+import com.example.localcast.ui.components.AppImageRatio
+import com.example.localcast.ui.components.LocalCastMediaImage
 import com.example.localcast.ui.components.NativeFallbackVideoSurface
 import com.example.localcast.ui.components.NativePlayerHandle
 import com.example.localcast.ui.components.QrCodeView
@@ -186,6 +190,7 @@ import com.example.localcast.util.VideoSortOrder
 import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.localcast.viewmodel.MobileScreen
 import com.example.ui.theme.AmberPending
+import com.example.ui.theme.BorderStrong
 import com.example.ui.theme.CoralWarning
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.DarkBackground
@@ -195,6 +200,8 @@ import com.example.ui.theme.DarkSurfaceCard
 import com.example.ui.theme.DarkSurfaceVariant
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.StatusError
+import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -265,7 +272,7 @@ fun ScreenHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -286,6 +293,7 @@ fun ScreenHeader(
                 text = title,
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = TextPrimary,
+                textAlign = TextAlign.Start,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -303,10 +311,27 @@ fun CategoryFilterChip(
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = { Text(label, fontWeight = FontWeight.SemiBold) },
+        leadingIcon = if (selected) {
+            {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = "Selected",
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        } else null,
+        label = { Text(label, fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold) },
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = BorderStrong,
+            selectedBorderColor = CyanAccent,
+            selectedBorderWidth = 1.5.dp
+        ),
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = ElectricBlue,
             selectedLabelColor = Color.White,
+            selectedLeadingIconColor = Color.White,
             containerColor = DarkSurfaceCard,
             labelColor = TextSecondary
         )
@@ -318,17 +343,35 @@ fun DiagnosticRow(label: String, value: String, isHealthy: Boolean = true) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
         Text(
-            text = value,
-            color = if (isHealthy) NeonEmerald else AmberPending,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-            textAlign = TextAlign.End
+            text = label,
+            color = TextSecondary,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Start,
+            modifier = Modifier.weight(1f)
         )
+        Spacer(Modifier.width(12.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = if (isHealthy) Icons.Default.CheckCircle else Icons.Default.Warning,
+                contentDescription = if (isHealthy) "Healthy" else "Attention",
+                tint = if (isHealthy) StatusSuccess else AmberPending,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = value,
+                color = if (isHealthy) StatusSuccess else AmberPending,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                textAlign = TextAlign.End
+            )
+        }
     }
 }
 
@@ -344,7 +387,7 @@ fun MobileSplashScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(DarkBackground)
-            .padding(28.dp),
+            .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -366,7 +409,7 @@ fun MobileSplashScreen(
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "100% Private local streaming (No internet needed)",
+            text = "Private streaming over local Wi-Fi",
             style = MaterialTheme.typography.bodyLarge,
             color = CyanAccent,
             textAlign = TextAlign.Center
@@ -375,7 +418,7 @@ fun MobileSplashScreen(
         Button(
             onClick = onContinue,
             colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth().height(52.dp)
         ) {
             Text("Get Started", fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -383,7 +426,7 @@ fun MobileSplashScreen(
         Spacer(Modifier.height(12.dp))
         OutlinedButton(
             onClick = onSkipToDashboard,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth().height(48.dp)
         ) {
             Text("Skip to Dashboard", color = TextSecondary)
@@ -409,17 +452,19 @@ fun MobileOnboardingScreen(
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
                 color = TextPrimary
             )
-            OnboardingFeatureCard(
+            OnboardingFeatureRow(
                 icon = Icons.Default.WifiTethering,
                 title = "Works Without Internet",
                 desc = "Connect Phone & Android TV over the same Wi-Fi router or Phone Hotspot."
             )
-            OnboardingFeatureCard(
+            HorizontalDivider(color = DarkBorder.copy(alpha = 0.6f))
+            OnboardingFeatureRow(
                 icon = Icons.Default.Lock,
                 title = "Folder-Level Privacy",
                 desc = "Only folders and videos you allow are visible on your TV."
             )
-            OnboardingFeatureCard(
+            HorizontalDivider(color = DarkBorder.copy(alpha = 0.6f))
+            OnboardingFeatureRow(
                 icon = Icons.Default.SettingsRemote,
                 title = "Built-in TV Remote & PSP Gamepad",
                 desc = "Control TV D-Pad, YouTube, cursor touchpad, or play PPSSPP games."
@@ -428,7 +473,7 @@ fun MobileOnboardingScreen(
         Button(
             onClick = onFinished,
             colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth().height(54.dp)
         ) {
             Text("Continue to Home", fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -437,27 +482,26 @@ fun MobileOnboardingScreen(
 }
 
 @Composable
-private fun OnboardingFeatureCard(icon: ImageVector, title: String, desc: String) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
+private fun OnboardingFeatureRow(icon: ImageVector, title: String, desc: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(ElectricBlue.copy(alpha = 0.2f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = null, tint = CyanAccent)
-            }
-            Spacer(Modifier.width(14.dp))
-            Column {
-                Text(title, color = TextPrimary, fontWeight = FontWeight.Bold)
-                Text(desc, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-            }
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(ElectricBlue.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = CyanAccent)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text(title, color = TextPrimary, fontWeight = FontWeight.Bold)
+            Text(desc, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -479,39 +523,46 @@ fun MobileDashboardScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(DarkBackground),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Local Server Status Card
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(
                         1.dp,
                         if (serverInfo.status == ServerStatus.SHARING) NeonEmerald.copy(alpha = 0.5f) else DarkBorder,
-                        RoundedCornerShape(20.dp)
+                        RoundedCornerShape(16.dp)
                     )
             ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(if (serverInfo.status == ServerStatus.SHARING) NeonEmerald else CoralWarning)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        ) {
+                            val isSharing = serverInfo.status == ServerStatus.SHARING
+                            Icon(
+                                imageVector = if (isSharing) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
+                                contentDescription = if (isSharing) "Active" else "Offline",
+                                tint = if (isSharing) StatusSuccess else StatusError,
+                                modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = if (serverInfo.status == ServerStatus.SHARING) "LocalCast Server Active" else "Server Offline",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = TextPrimary
+                                color = TextPrimary,
+                                textAlign = TextAlign.Start,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Box(
@@ -520,7 +571,7 @@ fun MobileDashboardScreen(
                                 .background(ElectricBlue.copy(alpha = 0.2f))
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Text("PIN ${serverInfo.pinCode}", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("PIN ${serverInfo.pinCode}", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
                         }
                     }
 
@@ -530,7 +581,7 @@ fun MobileDashboardScreen(
                         style = MaterialTheme.typography.bodyMedium
                     )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Button(
                             onClick = { onNavigate(MobileScreen.CONNECT_TV) },
                             colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
@@ -538,7 +589,7 @@ fun MobileDashboardScreen(
                         ) {
                             Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Connect TV", fontWeight = FontWeight.Bold)
+                            Text("Connect TV", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = { onNavigate(MobileScreen.TV_REMOTE) },
@@ -546,7 +597,7 @@ fun MobileDashboardScreen(
                         ) {
                             Icon(Icons.Default.SettingsRemote, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("TV Remote", color = CyanAccent, fontWeight = FontWeight.Bold)
+                            Text("TV Remote", color = CyanAccent, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -563,8 +614,8 @@ fun MobileDashboardScreen(
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     DashboardActionCard(
                         title = "Videos ($videoCount)",
                         subtitle = "Watch & Cast",
@@ -582,7 +633,7 @@ fun MobileDashboardScreen(
                         modifier = Modifier.weight(1f).testTag("card_photos")
                     )
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     DashboardActionCard(
                         title = "Music ($musicCount)",
                         subtitle = "Audio Player",
@@ -600,7 +651,7 @@ fun MobileDashboardScreen(
                         modifier = Modifier.weight(1f).testTag("card_all_files")
                     )
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     DashboardActionCard(
                         title = "File Access",
                         subtitle = "Folder Privacy",
@@ -618,7 +669,7 @@ fun MobileDashboardScreen(
                         modifier = Modifier.weight(1f).testTag("card_connections")
                     )
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     DashboardActionCard(
                         title = "Share File",
                         subtitle = "APK, Video & Files",
@@ -643,10 +694,10 @@ fun MobileDashboardScreen(
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, CyanAccent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    .border(1.dp, CyanAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                     .clickable { onNavigate(MobileScreen.BROWSER) }
             ) {
                 Row(
@@ -654,12 +705,15 @@ fun MobileDashboardScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.Public, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(28.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f).padding(end = 12.dp)
+                    ) {
+                        Icon(Icons.Default.Public, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(24.dp))
                         Spacer(Modifier.width(12.dp))
                         Column {
-                            Text("Google Browser • Free VPN", color = TextPrimary, fontWeight = FontWeight.Bold)
-                            Text("Fast private browser with built-in Wi-Fi speed tools", color = TextSecondary, fontSize = 12.sp)
+                            Text("Google Browser • Free VPN", color = TextPrimary, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Start)
+                            Text("Private browser & Wi-Fi speed test", color = TextSecondary, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Start)
                         }
                     }
                     Button(
@@ -690,15 +744,15 @@ fun DashboardActionCard(
             .border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(accent.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(22.dp))
+                Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(20.dp))
             }
             Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -730,11 +784,11 @@ fun MobileConnectTvScreen(
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                    shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(22.dp))
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(24.dp))
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(20.dp),
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -750,7 +804,7 @@ fun MobileConnectTvScreen(
                             color = CyanAccent
                         )
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedButton(
                                 onClick = {
                                     val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -777,14 +831,14 @@ fun MobileConnectTvScreen(
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(18.dp))
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("How to Connect Without Internet", color = CyanAccent, fontWeight = FontWeight.Bold)
-                        Text("1. Turn ON Mobile Hotspot on your phone (mobile data can be OFF).", color = TextSecondary, fontSize = 13.sp)
-                        Text("2. Connect your Android TV to this phone's Wi-Fi / Hotspot.", color = TextSecondary, fontSize = 13.sp)
-                        Text("3. Open LocalCast on TV — it will detect your phone automatically, or enter the IP and PIN above.", color = TextSecondary, fontSize = 13.sp)
+                        Text("1. Turn ON Mobile Hotspot (data can be OFF).", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        Text("2. Connect your TV to this phone's Wi-Fi or Hotspot.", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        Text("3. Open LocalCast on TV, or enter the IP and PIN above.", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -879,11 +933,11 @@ fun MobileFileAccessScreen(
             items(folders, key = { it.id }) { folder ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -993,8 +1047,8 @@ fun MobileVideosScreen(
         )
 
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Button(
                 onClick = { viewModel.refreshMediaFiles() },
@@ -1040,7 +1094,7 @@ fun MobileVideosScreen(
                         Icon(
                             imageVector = if (order == VideoSortOrder.RECENT) Icons.Default.Refresh else Icons.Default.SortByAlpha,
                             contentDescription = null,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     },
                     colors = FilterChipDefaults.filterChipColors(
@@ -1058,12 +1112,13 @@ fun MobileVideosScreen(
 
         if (filtered.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.VideoFile, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(56.dp))
-                    Text("No videos visible yet", color = TextPrimary, fontWeight = FontWeight.Bold)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Default.VideoFile, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(48.dp))
+                    Text("No videos yet", color = TextPrimary, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
                     Text(
-                        "Tap 'Pick File' to choose any video from your phone, or allow folders in File Access.",
+                        "Tap Pick File or allow folders in File Access.",
                         color = TextSecondary,
+                        style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -1085,9 +1140,9 @@ fun MobileVideosScreen(
                     }
                     Card(
                         colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
-                            .border(1.dp, if (hasResume) CyanAccent.copy(alpha = 0.55f) else DarkBorder, RoundedCornerShape(14.dp))
+                            .border(1.dp, if (hasResume) CyanAccent.copy(alpha = 0.55f) else DarkBorder, RoundedCornerShape(12.dp))
                             .combinedClickable(
                                 enabled = !showDeleteResumeOverlay,
                                 onClick = { selectedVideo = item },
@@ -1102,25 +1157,27 @@ fun MobileVideosScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(104.dp)
+                                        .aspectRatio(AppImageRatio.THUMBNAIL_WIDE)
                                         .background(DarkSurfaceVariant),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Movie, contentDescription = null, tint = TextMuted, modifier = Modifier.size(34.dp))
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context).data(thumbUrl).crossfade(true).build(),
+                                    LocalCastMediaImage(
+                                        data = thumbUrl,
                                         contentDescription = item.name,
                                         contentScale = ContentScale.Crop,
+                                        placeholderIcon = Icons.Default.Movie,
+                                        targetWidthPx = 480,
+                                        targetHeightPx = 270,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                     if (hasResume && saved != null) {
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopStart)
-                                                .padding(6.dp)
+                                                .padding(8.dp)
                                                 .clip(RoundedCornerShape(6.dp))
                                                 .background(CyanAccent)
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
                                         ) {
                                             Text("▶ ${saved.formattedPosition}", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                         }
@@ -1130,16 +1187,16 @@ fun MobileVideosScreen(
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.BottomStart)
-                                                .padding(6.dp)
+                                                .padding(8.dp)
                                                 .clip(RoundedCornerShape(6.dp))
                                                 .background(ElectricBlue.copy(alpha = 0.9f))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
                                         ) {
                                             Text(epBadge, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
-                                Column(modifier = Modifier.padding(10.dp)) {
+                                Column(modifier = Modifier.padding(12.dp)) {
                                     Text(item.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         text = "${item.resolution} • ${item.formattedSize}",
@@ -1167,7 +1224,7 @@ fun MobileVideosScreen(
         } else {
             LazyColumn(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(filtered, key = { it.id }) { item ->
@@ -1180,13 +1237,13 @@ fun MobileVideosScreen(
 
                     Card(
                         colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .border(
                                 width = 1.dp,
                                 color = if (hasResume) CyanAccent.copy(alpha = 0.6f) else DarkBorder,
-                                shape = RoundedCornerShape(14.dp)
+                                shape = RoundedCornerShape(12.dp)
                             )
                             .combinedClickable(
                                 enabled = !showDeleteResumeOverlay,
@@ -1199,22 +1256,24 @@ fun MobileVideosScreen(
                     ) {
                         Box(modifier = Modifier.fillMaxWidth()) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .width(106.dp)
-                                        .height(64.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .width(112.dp)
+                                        .aspectRatio(AppImageRatio.THUMBNAIL_WIDE)
+                                        .clip(RoundedCornerShape(12.dp))
                                         .background(DarkSurfaceVariant),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Movie, contentDescription = null, tint = TextMuted, modifier = Modifier.size(28.dp))
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context).data(thumbUrl).crossfade(true).build(),
+                                    LocalCastMediaImage(
+                                        data = thumbUrl,
                                         contentDescription = item.name,
                                         contentScale = ContentScale.Crop,
+                                        placeholderIcon = Icons.Default.Movie,
+                                        targetWidthPx = 320,
+                                        targetHeightPx = 180,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                     if (hasResume && saved != null) {
@@ -1222,9 +1281,9 @@ fun MobileVideosScreen(
                                             modifier = Modifier
                                                 .align(Alignment.TopStart)
                                                 .padding(4.dp)
-                                                .clip(RoundedCornerShape(5.dp))
+                                                .clip(RoundedCornerShape(6.dp))
                                                 .background(CyanAccent)
-                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                                .padding(horizontal = 4.dp, vertical = 1.dp)
                                         ) {
                                             Text("▶ ${saved.formattedPosition}", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                         }
@@ -1769,19 +1828,20 @@ fun MobileVideoPlayerDialog(
                         .border(1.dp, CoralWarning, RoundedCornerShape(16.dp))
                 ) {
                     Column(
-                        modifier = Modifier.padding(18.dp),
+                        modifier = Modifier.padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.Default.Warning, contentDescription = null, tint = CoralWarning, modifier = Modifier.size(34.dp))
-                        Text("Playback Failed", color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = CoralWarning, modifier = Modifier.size(32.dp))
+                        Text("Playback Failed", color = TextPrimary, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                         Text(
                             text = playerError.orEmpty(),
                             color = TextSecondary,
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.bodySmall
+                            textAlign = TextAlign.Start,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Button(
                                 onClick = {
                                     useNativeFallback = false
@@ -1878,7 +1938,7 @@ fun MobileVideoPlayerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color.Black.copy(alpha = 0.94f))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -1908,7 +1968,7 @@ fun MobileVideoPlayerDialog(
                     Spacer(Modifier.width(6.dp))
                     val hasActiveSub = loadedSubtitle != null && isExternalSubEnabled
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
@@ -1916,7 +1976,7 @@ fun MobileVideoPlayerDialog(
                                 hudInteractionSeq++
                                 showSubtitleDialog = true
                             },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("player_subtitle_button")
                         ) {
@@ -1951,7 +2011,7 @@ fun MobileVideoPlayerDialog(
                                 hudInteractionSeq++
                                 viewModel.savePlaybackPosition(video, 0L, durationMs)
                             },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("player_restart_button")
                         ) {
@@ -1972,7 +2032,7 @@ fun MobileVideoPlayerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color.Black.copy(alpha = 0.94f))
-                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     val fraction = if (durationMs > 0L) (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                     val remainingMs = (durationMs - currentPosMs).coerceAtLeast(0L)
@@ -1984,7 +2044,7 @@ fun MobileVideoPlayerDialog(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
                             text = formatDurationMs(currentPosMs),
@@ -2058,14 +2118,14 @@ fun MobileVideoPlayerDialog(
                                 },
                                 modifier = Modifier.testTag("player_prev_episode_button")
                             ) {
-                                Icon(Icons.Default.SkipPrevious, contentDescription = "Previous Episode", tint = Color.White, modifier = Modifier.size(30.dp))
+                                Icon(Icons.Default.SkipPrevious, contentDescription = "Previous Episode", tint = Color.White, modifier = Modifier.size(32.dp))
                             }
                         }
                         IconButton(
                             onClick = { triggerPhoneSkip(forward = false, fromHudButton = true) },
                             modifier = Modifier.testTag("player_rewind_button")
                         ) {
-                            Icon(Icons.Default.FastRewind, contentDescription = "Rewind 10s", tint = Color.White, modifier = Modifier.size(34.dp))
+                            Icon(Icons.Default.FastRewind, contentDescription = "Rewind 10s", tint = Color.White, modifier = Modifier.size(32.dp))
                         }
                         IconButton(
                             onClick = {
@@ -2078,14 +2138,14 @@ fun MobileVideoPlayerDialog(
                                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
                                 tint = CyanAccent,
-                                modifier = Modifier.size(42.dp)
+                                modifier = Modifier.size(48.dp)
                             )
                         }
                         IconButton(
                             onClick = { triggerPhoneSkip(forward = true, fromHudButton = true) },
                             modifier = Modifier.testTag("player_forward_button")
                         ) {
-                            Icon(Icons.Default.FastForward, contentDescription = "Forward 10s", tint = Color.White, modifier = Modifier.size(34.dp))
+                            Icon(Icons.Default.FastForward, contentDescription = "Forward 10s", tint = Color.White, modifier = Modifier.size(32.dp))
                         }
                         if (onSwitchVideo != null && nextVideo != null) {
                             IconButton(
@@ -2096,7 +2156,7 @@ fun MobileVideoPlayerDialog(
                                 },
                                 modifier = Modifier.testTag("player_next_episode_button")
                             ) {
-                                Icon(Icons.Default.SkipNext, contentDescription = "Next Episode", tint = Color.White, modifier = Modifier.size(30.dp))
+                                Icon(Icons.Default.SkipNext, contentDescription = "Next Episode", tint = Color.White, modifier = Modifier.size(32.dp))
                             }
                         }
                         if (loadedSubtitle != null) {
@@ -2105,7 +2165,7 @@ fun MobileVideoPlayerDialog(
                                     hudInteractionSeq++
                                     showQuickSyncBar = !showQuickSyncBar
                                 },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("player_quick_sync_toggle_button")
                             ) {
@@ -2113,7 +2173,7 @@ fun MobileVideoPlayerDialog(
                                     imageVector = Icons.Default.Schedule,
                                     contentDescription = "Subtitle Sync",
                                     tint = if (showQuickSyncBar) NeonEmerald else CyanAccent,
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
@@ -2258,10 +2318,15 @@ fun MobilePhotosScreen(
                         Text("${idx + 1}/${photos.size}", color = CyanAccent)
                     }
                     Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        AsyncImage(
-                            model = photo.contentUri ?: photo.thumbnailUri,
+                        LocalCastMediaImage(
+                            data = photo.contentUri ?: photo.thumbnailUri,
                             contentDescription = photo.name,
                             contentScale = ContentScale.Fit,
+                            placeholderIcon = Icons.Default.Image,
+                            placeholderBackground = Color.Black,
+                            targetWidthPx = 1920,
+                            targetHeightPx = 1080,
+                            crossfadeMs = 120,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -2303,9 +2368,13 @@ fun MobilePhotosScreen(
 
         if (photos.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.Image, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(56.dp))
-                    Text("No photos authorized", color = TextPrimary, fontWeight = FontWeight.Bold)
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.Image, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(48.dp))
+                    Text("No photos authorized", color = TextPrimary, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                     Button(onClick = {
                         photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     }) {
@@ -2317,22 +2386,25 @@ fun MobilePhotosScreen(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
                 contentPadding = PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(photos.size) { idx ->
                     val p = photos[idx]
                     Box(
                         modifier = Modifier
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(10.dp))
+                            .aspectRatio(AppImageRatio.SQUARE)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(DarkSurfaceCard)
                             .clickable { activePhotoIdx = idx }
                     ) {
-                        AsyncImage(
-                            model = p.thumbnailUri ?: p.contentUri,
+                        LocalCastMediaImage(
+                            data = p.thumbnailUri ?: p.contentUri,
                             contentDescription = p.name,
                             contentScale = ContentScale.Crop,
+                            placeholderIcon = Icons.Default.Image,
+                            targetWidthPx = 360,
+                            targetHeightPx = 360,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -2395,14 +2467,14 @@ fun MobileMusicScreen(
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (tracks.isEmpty()) {
                 item {
                     Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(54.dp))
-                            Text("No music files authorized", color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(48.dp))
+                            Text("No music files authorized", color = TextPrimary, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                             Button(onClick = { viewModel.refreshMediaFiles() }) {
                                 Text("Scan Media")
                             }
@@ -2414,13 +2486,13 @@ fun MobileMusicScreen(
                     val selected = track.id == currentTrack?.id
                     Card(
                         colors = CardDefaults.cardColors(containerColor = if (selected) ElectricBlue.copy(alpha = 0.18f) else DarkSurfaceCard),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .border(1.dp, if (selected) CyanAccent else DarkBorder, RoundedCornerShape(14.dp))
+                            .border(1.dp, if (selected) CyanAccent else DarkBorder, RoundedCornerShape(12.dp))
                             .clickable { viewModel.playTrack(track) }
                     ) {
-                        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.MusicNote, contentDescription = null, tint = if (selected) CyanAccent else TextSecondary)
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -2443,7 +2515,7 @@ fun MobileMusicScreen(
                 modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -2504,15 +2576,15 @@ fun MobileFilesScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(filtered, key = { it.id }) { item ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+                        .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
                         .clickable {
                             when (item.type) {
                                 MediaType.VIDEO -> selectedVideo = item
@@ -2521,7 +2593,7 @@ fun MobileFilesScreen(
                             }
                         }
                 ) {
-                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         val icon = when (item.type) {
                             MediaType.VIDEO -> Icons.Default.Movie
                             MediaType.PHOTO -> Icons.Default.Image
@@ -2557,7 +2629,7 @@ fun MobileConnectionsScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 Button(
@@ -2579,11 +2651,11 @@ fun MobileConnectionsScreen(
                         modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
                     ) {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(22.dp),
+                            modifier = Modifier.fillMaxWidth().padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.Tv, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(44.dp))
+                            Icon(Icons.Default.Tv, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(48.dp))
                             Text("No TV Connected Yet", color = TextPrimary, fontWeight = FontWeight.Bold)
                             Text("Scan QR or enter PIN on your Android TV", color = TextSecondary, textAlign = TextAlign.Center)
                         }
@@ -2601,9 +2673,9 @@ fun MobileConnectionsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text(client.name, color = TextPrimary, fontWeight = FontWeight.Bold)
-                                Text(client.ipAddress, color = NeonEmerald, fontSize = 12.sp)
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(client.name, color = TextPrimary, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(client.ipAddress, color = NeonEmerald, fontSize = 12.sp, textAlign = TextAlign.Start)
                             }
                             OutlinedButton(onClick = { viewModel.disconnectTv() }) {
                                 Text("Disconnect", color = CoralWarning)
@@ -2627,25 +2699,25 @@ fun MobileTransferScreen(
         ScreenHeader(title = "Offline Transfers", onBack = onBack)
 
         if (transfers.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Download, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(52.dp))
-                    Text("No active transfers", color = TextPrimary, fontWeight = FontWeight.Bold)
-                    Text("Files saved to TV over local Wi-Fi will appear here.", color = TextSecondary)
+                    Icon(Icons.Default.Download, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(48.dp))
+                    Text("No active transfers", color = TextPrimary, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                    Text("Files sent to TV appear here.", color = TextSecondary, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                 }
             }
         } else {
             LazyColumn(
                 contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(transfers, key = { it.id }) { t ->
                     Card(
                         colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
                     ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(t.fileName, color = TextPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(t.status.name, color = if (t.status == TransferStatus.COMPLETED) NeonEmerald else CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -2687,7 +2759,7 @@ fun MobileSettingsScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 Card(
@@ -2695,7 +2767,7 @@ fun MobileSettingsScreen(
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Local Server Port", color = CyanAccent, fontWeight = FontWeight.Bold)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
@@ -2736,12 +2808,10 @@ fun MobileSettingsScreen(
             }
 
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = { viewModel.navigateMobile(MobileScreen.BROWSER) },
                             colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
@@ -2784,7 +2854,6 @@ fun MobileSettingsScreen(
                             Text("Clear Watch History", color = CoralWarning)
                         }
                     }
-                }
             }
 
             item {
@@ -2817,31 +2886,26 @@ fun MobileDiagnosticsScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        DiagnosticRow("Server Status", diag.serverStatus, diag.serverStatus == "SHARING")
-                        HorizontalDivider(color = DarkBorder)
-                        DiagnosticRow("Local Wi-Fi / Hotspot IP", diag.localIp, !diag.localIp.startsWith("127."))
-                        HorizontalDivider(color = DarkBorder)
-                        DiagnosticRow("Interface", diag.networkInterface, true)
-                        HorizontalDivider(color = DarkBorder)
-                        DiagnosticRow("Streaming Port", "${diag.port}", diag.isPortAvailable)
-                        HorizontalDivider(color = DarkBorder)
-                        DiagnosticRow("HTTP 206 Seek Range", if (diag.rangeSupportVerified) "Verified OK" else "Check", diag.rangeSupportVerified)
-                        HorizontalDivider(color = DarkBorder)
-                        DiagnosticRow("Loopback Latency", "${diag.latencyMs} ms", true)
-                    }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    DiagnosticRow("Server Status", diag.serverStatus, diag.serverStatus == "SHARING")
+                    HorizontalDivider(color = DarkBorder)
+                    DiagnosticRow("Local Wi-Fi / Hotspot IP", diag.localIp, !diag.localIp.startsWith("127."))
+                    HorizontalDivider(color = DarkBorder)
+                    DiagnosticRow("Interface", diag.networkInterface, true)
+                    HorizontalDivider(color = DarkBorder)
+                    DiagnosticRow("Streaming Port", "${diag.port}", diag.isPortAvailable)
+                    HorizontalDivider(color = DarkBorder)
+                    DiagnosticRow("HTTP 206 Seek Range", if (diag.rangeSupportVerified) "Verified OK" else "Check", diag.rangeSupportVerified)
+                    HorizontalDivider(color = DarkBorder)
+                    DiagnosticRow("Loopback Latency", "${diag.latencyMs} ms", true)
                 }
             }
 
             item {
+                Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = { viewModel.runDiagnostics() },
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
@@ -2854,16 +2918,17 @@ fun MobileDiagnosticsScreen(
             }
 
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Troubleshooting Guide", color = CyanAccent, fontWeight = FontWeight.Bold)
-                        Text("• If you see a cellular IP (like 192.0.0.x), turn on Wi-Fi or Hotspot and tap 'Run Network Test'.", color = TextSecondary, fontSize = 13.sp)
-                        Text("• If a picked video fails to open, re-pick it with 'Pick File' so Android grants permanent read access.", color = TextSecondary, fontSize = 13.sp)
-                    }
+                    HorizontalDivider(color = DarkBorder.copy(alpha = 0.7f))
+                    Spacer(Modifier.height(4.dp))
+                    Text("Troubleshooting", color = CyanAccent, style = MaterialTheme.typography.titleSmall)
+                    Text("• Cellular IP (192.0.0.x)? Turn on Wi-Fi or Hotspot and tap Run Network Test.", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    Text("• Video won't open? Re-pick it with Pick File to restore read access.", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

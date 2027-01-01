@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,7 +50,13 @@ import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.DarkBorder
 import com.example.ui.theme.DarkSurfaceCard
 import com.example.ui.theme.DarkSurfaceVariant
+import com.example.ui.theme.EditorContentDark
+import com.example.ui.theme.EditorDisplayBg
+import com.example.ui.theme.EditorSurfaceDark
+import com.example.ui.theme.EditorSurfaceLight
 import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.OnBrandPrimary
+import com.example.ui.theme.SurfaceOverlay
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -84,9 +91,9 @@ fun PspHudEditorPanel(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val panelBg = Color(0xEC0D131F)
-    val tileLight = Color(0xFFE5EAF2)
-    val tileDark = Color(0xFF1A2232)
+    val panelBg = SurfaceOverlay
+    val tileLight = EditorSurfaceLight
+    val tileDark = EditorSurfaceDark
 
     Column(
         modifier = modifier.widthIn(min = 310.dp, max = 415.dp),
@@ -163,7 +170,7 @@ fun PspHudEditorPanel(
                     icon = Icons.AutoMirrored.Filled.ExitToApp,
                     contentDesc = "Cancel & Exit Editor",
                     bgColor = tileLight,
-                    contentColor = Color(0xFF111827),
+                    contentColor = EditorContentDark,
                     onClick = onCancel,
                     modifier = Modifier
                         .weight(0.95f)
@@ -173,7 +180,7 @@ fun PspHudEditorPanel(
                     icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                     contentDesc = "Previous Preset",
                     bgColor = tileLight,
-                    contentColor = Color(0xFF111827),
+                    contentColor = EditorContentDark,
                     onClick = onPreviousPreset,
                     modifier = Modifier
                         .weight(0.8f)
@@ -182,9 +189,10 @@ fun PspHudEditorPanel(
                 Box(
                     modifier = Modifier
                         .weight(1.45f)
+                        .minimumInteractiveComponentSize()
                         .height(32.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF070A10))
+                        .background(EditorDisplayBg)
                         .border(1.dp, AmberPending.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
                         .clickable(onClick = onNextPreset)
                         .testTag("hud_preset_label"),
@@ -202,7 +210,7 @@ fun PspHudEditorPanel(
                     icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDesc = "Next Preset",
                     bgColor = tileLight,
-                    contentColor = Color(0xFF111827),
+                    contentColor = EditorContentDark,
                     onClick = onNextPreset,
                     modifier = Modifier
                         .weight(0.8f)
@@ -213,7 +221,7 @@ fun PspHudEditorPanel(
                     label = "Save",
                     contentDesc = "Save HUD Preset",
                     bgColor = if (hasUnsavedChanges) AmberPending else tileDark,
-                    contentColor = if (hasUnsavedChanges) Color(0xFF0B0F17) else TextSecondary,
+                    contentColor = if (hasUnsavedChanges) OnBrandPrimary else TextSecondary,
                     onClick = onSave,
                     modifier = Modifier
                         .weight(1.25f)
@@ -244,7 +252,7 @@ fun PspHudEditorPanel(
                     label = "Reset Btn",
                     contentDesc = "Reset Selected Button",
                     bgColor = tileLight,
-                    contentColor = Color(0xFF111827),
+                    contentColor = EditorContentDark,
                     onClick = onResetSelected,
                     modifier = Modifier
                         .weight(1f)
@@ -400,6 +408,7 @@ fun PspHudEditorPanel(
         // Bottom Collapse Handle (▲) just like Free Fire's HUD panel
         Box(
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .width(58.dp)
                 .height(18.dp)
                 .clip(RoundedCornerShape(bottomStart = 10.dp, bottomEnd = 10.dp))
@@ -470,9 +479,9 @@ private fun NudgeKeyTile(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(5.dp))
-            .background(Color(0xFF070A10))
-            .border(1.dp, DarkBorder, RoundedCornerShape(5.dp))
+            .clip(RoundedCornerShape(6.dp))
+            .background(EditorDisplayBg)
+            .border(1.dp, DarkBorder, RoundedCornerShape(6.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {

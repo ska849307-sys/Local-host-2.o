@@ -106,13 +106,13 @@ fun BluetoothGamepadConnectDialog(
             modifier = Modifier
                 .fillMaxWidth(0.93f)
                 .heightIn(max = 640.dp)
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(DarkSurface)
-                .border(1.dp, DarkBorder, RoundedCornerShape(20.dp))
+                .border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState())
                 .testTag("bt_gamepad_dialog"),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Header
             Row(
@@ -167,15 +167,15 @@ fun BluetoothGamepadConnectDialog(
                 }
                 IconButton(
                     onClick = { LocalCastBluetoothGamepad.ensureInitializedAndRegistered(context) },
-                    modifier = Modifier.size(36.dp).testTag("bt_gamepad_refresh_button")
+                    modifier = Modifier.testTag("bt_gamepad_refresh_button")
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = CyanAccent, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = CyanAccent, modifier = Modifier.size(20.dp))
                 }
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(36.dp).testTag("bt_gamepad_close_button")
+                    modifier = Modifier.testTag("bt_gamepad_close_button")
                 ) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = TextSecondary, modifier = Modifier.size(20.dp))
                 }
             }
 
@@ -186,8 +186,8 @@ fun BluetoothGamepadConnectDialog(
                     .clip(RoundedCornerShape(12.dp))
                     .background(DarkSurfaceCard)
                     .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = "Bluetooth Mode (PPSSPP Compatibility)",
@@ -204,7 +204,7 @@ fun BluetoothGamepadConnectDialog(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(
                                     if (selected) CyanAccent.copy(alpha = 0.22f)
                                     else DarkBackground
@@ -212,7 +212,7 @@ fun BluetoothGamepadConnectDialog(
                                 .border(
                                     width = if (selected) 1.5.dp else 1.dp,
                                     color = if (selected) CyanAccent else DarkBorder,
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = RoundedCornerShape(12.dp)
                                 )
                                 .clickable { LocalCastBluetoothGamepad.setHidMode(context, mode) }
                                 .padding(horizontal = 8.dp, vertical = 8.dp)
@@ -257,7 +257,7 @@ fun BluetoothGamepadConnectDialog(
                         .clip(RoundedCornerShape(12.dp))
                         .background(CoralWarning.copy(alpha = 0.14f))
                         .border(1.dp, CoralWarning.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                        .padding(10.dp)
+                        .padding(12.dp)
                 ) {
                     Text(
                         text = "Bluetooth HID requires Android 9 or newer.",
@@ -305,7 +305,7 @@ fun BluetoothGamepadConnectDialog(
                         .clip(RoundedCornerShape(12.dp))
                         .background(NeonEmerald.copy(alpha = 0.12f))
                         .border(1.dp, NeonEmerald.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
-                        .padding(10.dp),
+                        .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
@@ -350,7 +350,7 @@ fun BluetoothGamepadConnectDialog(
                             onClick = { LocalCastBluetoothGamepad.sendTestPulse() },
                             colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f).testTag("bt_gamepad_test_pulse_button")
                         ) {
                             Text(
@@ -365,7 +365,7 @@ fun BluetoothGamepadConnectDialog(
                             onClick = { LocalCastBluetoothGamepad.sendTestDpadDown() },
                             colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f).testTag("bt_gamepad_test_down_button")
                         ) {
                             Text(
@@ -380,7 +380,7 @@ fun BluetoothGamepadConnectDialog(
                             OutlinedButton(
                                 onClick = onOpenTvBluetoothSettings,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f).testTag("bt_gamepad_open_tv_bt_connected_button")
                             ) {
                                 Text("TV BT", color = AmberPending, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -402,8 +402,8 @@ fun BluetoothGamepadConnectDialog(
                         .clip(RoundedCornerShape(12.dp))
                         .background(DarkSurfaceCard)
                         .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = "1-Time Setup (Zaroori Step):",
@@ -437,7 +437,7 @@ fun BluetoothGamepadConnectDialog(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f).testTag("bt_gamepad_make_visible_button")
                         ) {
                             Text("Make Phone Visible", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
@@ -446,7 +446,7 @@ fun BluetoothGamepadConnectDialog(
                             OutlinedButton(
                                 onClick = onOpenTvBluetoothSettings,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f).testTag("bt_gamepad_open_tv_bt_button")
                             ) {
                                 Text("Open TV Bluetooth", color = AmberPending, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -459,7 +459,7 @@ fun BluetoothGamepadConnectDialog(
                                     } catch (_: Exception) {}
                                 },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f).testTag("bt_gamepad_phone_bt_settings_button")
                             ) {
                                 Text("Phone BT Settings", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -493,7 +493,7 @@ fun BluetoothGamepadConnectDialog(
                             .clip(RoundedCornerShape(12.dp))
                             .background(DarkBackground)
                             .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
-                            .padding(14.dp),
+                            .padding(12.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -507,7 +507,7 @@ fun BluetoothGamepadConnectDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 190.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(btState.pairedDevices, key = { it.address }) { dev ->
                             val isThisConnected = btState.isConnected && btState.connectedDeviceAddress.equals(dev.address, ignoreCase = true)
@@ -534,7 +534,7 @@ fun BluetoothGamepadConnectDialog(
                                             LocalCastBluetoothGamepad.connectToDevice(context, dev.address)
                                         }
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .padding(horizontal = 12.dp, vertical = 12.dp)
                                     .testTag("bt_device_item_${dev.address}"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -576,7 +576,7 @@ fun BluetoothGamepadConnectDialog(
                                                 else -> DarkSurfaceVariant
                                             }
                                         )
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        .padding(horizontal = 12.dp, vertical = 4.dp)
                                 ) {
                                     Text(
                                         text = when {

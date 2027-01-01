@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -59,6 +60,8 @@ import com.example.ui.theme.DarkBorder
 import com.example.ui.theme.DarkSurfaceVariant
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.SurfaceOverlay
+import com.example.ui.theme.SurfaceScrim
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -98,7 +101,7 @@ fun TvExternalPlayerPickerDialog(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.78f))
+            .background(SurfaceScrim)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -108,12 +111,12 @@ fun TvExternalPlayerPickerDialog(
         contentAlignment = Alignment.Center
     ) {
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xF7121722)),
-            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = SurfaceOverlay),
+            shape = RoundedCornerShape(24.dp),
             modifier = Modifier
                 .widthIn(min = 420.dp, max = 560.dp)
                 .padding(24.dp)
-                .border(1.5.dp, CyanAccent.copy(alpha = 0.75f), RoundedCornerShape(22.dp))
+                .border(1.5.dp, CyanAccent.copy(alpha = 0.75f), RoundedCornerShape(24.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -123,7 +126,7 @@ fun TvExternalPlayerPickerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(22.dp),
+                    .padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -178,7 +181,7 @@ fun TvExternalPlayerPickerDialog(
                             .clip(RoundedCornerShape(8.dp))
                             .background(NeonEmerald.copy(alpha = 0.16f))
                             .border(1.dp, NeonEmerald.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = "Saves position: ${ExternalVideoPlayerHelper.formatResumeTime(resumePositionMs)} (sent to VLC / MX)",
@@ -229,7 +232,7 @@ fun TvExternalPlayerPickerDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     TvButton(
                         text = "All TV Apps",
@@ -289,7 +292,7 @@ private fun TvExternalPlayerRow(
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -301,6 +304,7 @@ private fun TvExternalPlayerRow(
                 Image(
                     bitmap = iconBitmap,
                     contentDescription = player.appName,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .size(34.dp)
                         .clip(RoundedCornerShape(8.dp))
@@ -337,9 +341,9 @@ private fun TvExternalPlayerRow(
                     if (player.isRecommended) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(NeonEmerald.copy(alpha = 0.2f))
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
                         ) {
                             Text(
                                 text = "BEST",
@@ -363,7 +367,7 @@ private fun TvExternalPlayerRow(
             imageVector = Icons.Default.PlayArrow,
             contentDescription = "Open in ${player.appName}",
             tint = if (isFocused) TvFocusBorder else CyanAccent,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(20.dp)
         )
     }
 }

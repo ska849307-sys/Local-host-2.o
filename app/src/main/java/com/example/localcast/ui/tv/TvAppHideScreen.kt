@@ -102,6 +102,7 @@ import com.example.ui.theme.AmberPending
 import com.example.ui.theme.CoralWarning
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.DarkBackground
+import com.example.ui.theme.BorderStrong
 import com.example.ui.theme.DarkBorder
 import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceCard
@@ -313,7 +314,7 @@ fun TvAppHideScreen(
                     Column {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
                                 text = "App Hide",
@@ -325,7 +326,7 @@ fun TvAppHideScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(NeonEmerald.copy(alpha = 0.18f))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
                                 ) {
                                     Text(
                                         text = "${hiddenApps.size} Hidden",
@@ -354,7 +355,7 @@ fun TvAppHideScreen(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // Direct Hide Mode Status Pill (Zero ADB!)
                     val hideModeLabel = when {
@@ -397,7 +398,7 @@ fun TvAppHideScreen(
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         EmptyHiddenAppsArtwork(modifier = Modifier.size(116.dp))
                         Text(
@@ -431,7 +432,7 @@ fun TvAppHideScreen(
                             .fillMaxSize()
                             .testTag("tv_hidden_apps_grid"),
                         contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp, start = 4.dp, end = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         items(hiddenApps, key = { it.packageName }) { record ->
@@ -549,7 +550,7 @@ private fun TvPickAppsToHideScreen(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 TvAppHideActionChip(
                     text = "My Apps ($userAppsCount)",
@@ -600,7 +601,7 @@ private fun TvPickAppsToHideScreen(
                     Column(
                         modifier = Modifier.align(Alignment.Center),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         EmptyHiddenAppsArtwork(modifier = Modifier.size(96.dp))
                         Text("No apps found", color = TextMuted, style = MaterialTheme.typography.titleMedium)
@@ -623,7 +624,7 @@ private fun TvPickAppsToHideScreen(
                             .testTag("tv_pick_hide_apps_grid"),
                         contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(visibleApps, key = { it.packageName }) { app ->
                             val isSelected = selectedMap.containsKey(app.packageName)
@@ -660,13 +661,13 @@ private fun TvPickAppsToHideScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.VisibilityOff,
@@ -753,7 +754,7 @@ private fun TvHiddenAppCard(
                 indication = LocalIndication.current,
                 onClick = onClick
             )
-            .padding(horizontal = 10.dp, vertical = 14.dp)
+            .padding(horizontal = 12.dp, vertical = 12.dp)
             .testTag("tv_hidden_app_card_${record.packageName}"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -781,7 +782,7 @@ private fun TvHiddenAppCard(
                         imageVector = Icons.Default.Android,
                         contentDescription = record.appName,
                         tint = NeonEmerald,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(32.dp)
                     )
                 }
             }
@@ -902,7 +903,7 @@ private fun TvSelectableAppTile(
             Box(
                 modifier = Modifier
                     .size(58.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(DarkSurfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
@@ -914,8 +915,8 @@ private fun TvSelectableAppTile(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(3.dp)
-                            .clip(RoundedCornerShape(11.dp))
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(12.dp))
                     )
                 } else {
                     Icon(
@@ -979,8 +980,8 @@ private fun EmptyHiddenAppsArtwork(modifier: Modifier = Modifier) {
         val tile = w * 0.28f
         val gap = w * 0.055f
         val radius = CornerRadius(w * 0.045f, w * 0.045f)
-        val dimColor = Color(0xFF2B3242)
-        val accentColor = Color(0xFF3E485E)
+        val dimColor = DarkSurfaceVariant
+        val accentColor = BorderStrong
 
         // Subtle tilted backdrop diamond
         rotate(degrees = -18f, pivot = Offset(w * 0.44f, h * 0.54f)) {
@@ -1112,7 +1113,7 @@ private fun TvAppHideIconButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = Color.White,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(20.dp)
         )
     }
 }
@@ -1136,7 +1137,7 @@ private fun TvAppHideActionChip(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(
                 when {
                     isFocused -> accentColor.copy(alpha = 0.28f)
@@ -1147,14 +1148,14 @@ private fun TvAppHideActionChip(
             .border(
                 width = if (isFocused) 2.5.dp else 1.dp,
                 color = if (isFocused) TvFocusBorder else accentColor.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(12.dp)
             )
             .clickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 onClick = onClick
             )
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1202,7 +1203,7 @@ private fun TvAppHidePrimaryHideButton(
                 indication = LocalIndication.current,
                 onClick = onClick
             )
-            .padding(horizontal = 22.dp, vertical = 12.dp),
+            .padding(horizontal = 24.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1239,51 +1240,51 @@ private fun TvDirectHideOptionsDialog(
     ) {
         Card(
             colors = CardDefaults.cardColors(containerColor = DarkSurface),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxWidth(0.92f)
                 .border(
                     width = 1.5.dp,
                     color = if (isDirectBlockOn || isPrivateHomeOn || isDeviceOwner) NeonEmerald else CyanAccent.copy(alpha = 0.7f),
-                    shape = RoundedCornerShape(22.dp)
+                    shape = RoundedCornerShape(24.dp)
                 )
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Security,
                         contentDescription = null,
                         tint = NeonEmerald,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                     Column {
                         Text(
-                            text = "Direct TV App Hide (No ADB / No PC)",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            text = "Hide TV apps",
+                            style = MaterialTheme.typography.titleLarge,
                             color = TextPrimary
                         )
                         Text(
-                            text = "Hide & lock TV apps directly with your remote — no commands required.",
+                            text = "Hide and lock apps with your remote.",
                             color = TextSecondary,
-                            fontSize = 13.sp
+                            style = MaterialTheme.typography.bodySmall
                         )
                     }
                 }
 
                 // Option 1: Direct App Block (Zero ADB — works right on stock TV Home!)
                 TvDirectHideOptionCard(
-                    title = "1. Direct App Block (1-Click)",
+                    title = "1. Direct App Block",
                     subtitle = if (isDirectBlockOn) {
-                        "ACTIVE: Hidden apps are blocked from opening on TV Home and only open inside LocalCast."
+                        "Active: Hidden apps open only inside LocalCast."
                     } else {
-                        "Turn ON LocalCast Accessibility once on TV. Hidden apps cannot be opened from TV Home — only from LocalCast!"
+                        "Enable Accessibility once. Hidden apps open only inside LocalCast."
                     },
                     icon = Icons.Default.Lock,
                     isActive = isDirectBlockOn,
@@ -1294,11 +1295,11 @@ private fun TvDirectHideOptionsDialog(
 
                 // Option 2: Direct Hide Icons from TV Home (Zero ADB Private TV Home Launcher)
                 TvDirectHideOptionCard(
-                    title = "2. Hide Icons from TV Home (No ADB)",
+                    title = "2. Private TV Home",
                     subtitle = if (isPrivateHomeOn) {
-                        "ACTIVE: LocalCast Private TV Home is active — hidden app icons are completely invisible on TV Home."
+                        "Active: Hidden app icons are removed from TV Home."
                     } else {
-                        "Use LocalCast's clean Private TV Home screen so hidden app icons disappear completely from TV Home."
+                        "Replace TV Home with Private Home to hide app icons."
                     },
                     icon = Icons.Default.Home,
                     isActive = isPrivateHomeOn,
@@ -1381,9 +1382,9 @@ private fun TvDirectHideOptionCard(
                 indication = LocalIndication.current,
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             modifier = Modifier
@@ -1400,7 +1401,7 @@ private fun TvDirectHideOptionCard(
             )
         }
 
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = title,
                 color = TextPrimary,
@@ -1417,9 +1418,9 @@ private fun TvDirectHideOptionCard(
 
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(if (isActive) NeonEmerald else ElectricBlue)
-                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Text(
                 text = actionText,
@@ -1445,29 +1446,29 @@ private fun TvSystemHideSetupDialog(
     ) {
         Card(
             colors = CardDefaults.cardColors(containerColor = DarkSurface),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .widthIn(max = 680.dp)
                 .fillMaxWidth(0.9f)
                 .border(
                     width = 1.5.dp,
                     color = if (isDeviceOwner) NeonEmerald else AmberPending.copy(alpha = 0.7f),
-                    shape = RoundedCornerShape(20.dp)
+                    shape = RoundedCornerShape(16.dp)
                 )
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
                         imageVector = if (isDeviceOwner) Icons.Default.CheckCircle else Icons.Default.Lock,
                         contentDescription = null,
                         tint = if (isDeviceOwner) NeonEmerald else AmberPending,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                     Text(
                         text = if (isDeviceOwner) "Advanced ADB Hide Active" else "Advanced: Stock Launcher ADB Setup (Optional)",
@@ -1478,15 +1479,15 @@ private fun TvSystemHideSetupDialog(
 
                 if (isDeviceOwner) {
                     Text(
-                        text = "LocalCast has official Android TV Device Owner permission. Hidden apps completely vanish from the stock Android TV / Google TV launcher too.",
+                        text = "Device Owner active — hidden apps are also removed from the system TV launcher.",
                         color = TextSecondary,
-                        fontSize = 14.sp
+                        style = MaterialTheme.typography.bodyMedium
                     )
                 } else {
                     Text(
-                        text = "Optional for power users who want hidden icons removed from the stock Google TV launcher without using LocalCast Private Home:",
+                        text = "Optional: remove hidden icons from the system launcher without Private Home:",
                         color = TextSecondary,
-                        fontSize = 14.sp
+                        style = MaterialTheme.typography.bodyMedium
                     )
 
                     Box(
@@ -1495,7 +1496,7 @@ private fun TvSystemHideSetupDialog(
                             .clip(RoundedCornerShape(12.dp))
                             .background(DarkBackground)
                             .border(1.dp, CyanAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                            .padding(14.dp)
+                            .padding(12.dp)
                     ) {
                         Text(
                             text = adbCommand,

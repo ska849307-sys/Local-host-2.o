@@ -143,15 +143,15 @@ fun SelectTvToSendDialog(
     ) {
         Card(
             colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .border(1.dp, CyanAccent.copy(alpha = 0.4f), RoundedCornerShape(22.dp))
+                .border(1.dp, CyanAccent.copy(alpha = 0.4f), RoundedCornerShape(24.dp))
                 .testTag("select_tv_send_dialog")
         ) {
             Column(
-                modifier = Modifier.padding(18.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Header
@@ -181,7 +181,7 @@ fun SelectTvToSendDialog(
                     }
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(32.dp).testTag("select_tv_dialog_close_btn")
+                        modifier = Modifier.testTag("select_tv_dialog_close_btn")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -200,7 +200,7 @@ fun SelectTvToSendDialog(
                         .clip(RoundedCornerShape(12.dp))
                         .background(NeonEmerald.copy(alpha = 0.12f))
                         .border(1.dp, NeonEmerald.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Text(
                         text = if (filesToSend.size == 1) {
@@ -269,13 +269,13 @@ fun SelectTvToSendDialog(
                         items(tvCandidates, key = { it.ipAddress }) { tv ->
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .border(
                                         1.dp,
                                         if (tv.isVerifiedReady) NeonEmerald.copy(alpha = 0.55f) else DarkBorder,
-                                        RoundedCornerShape(14.dp)
+                                        RoundedCornerShape(12.dp)
                                     )
                                     .clickable {
                                         onTvIpInputChange(tv.ipAddress)
@@ -292,7 +292,7 @@ fun SelectTvToSendDialog(
                                     Box(
                                         modifier = Modifier
                                             .size(40.dp)
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(12.dp))
                                             .background(NeonEmerald.copy(alpha = 0.16f)),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -300,7 +300,7 @@ fun SelectTvToSendDialog(
                                             imageVector = Icons.Default.Tv,
                                             contentDescription = tv.deviceName,
                                             tint = NeonEmerald,
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                     Spacer(Modifier.width(12.dp))
@@ -323,9 +323,9 @@ fun SelectTvToSendDialog(
                                     Spacer(Modifier.width(8.dp))
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(12.dp))
                                             .background(NeonEmerald)
-                                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
                                     ) {
                                         Text(
                                             text = "Send",

@@ -34,8 +34,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -756,22 +758,23 @@ fun BrowserNativeVideoPlayerOverlay(
         // Error Fallback Overlay (Retry / Web Player / External Player VLC) — clickable via Mouse too!
         errorMessage?.let { msg ->
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = DarkSurface.copy(alpha = 0.96f),
                 modifier = Modifier
                     .align(Alignment.Center)
+                    .widthIn(max = 460.dp)
                     .padding(24.dp)
-                    .border(1.5.dp, CoralWarning, RoundedCornerShape(18.dp))
+                    .border(1.5.dp, CoralWarning, RoundedCornerShape(16.dp))
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = CoralWarning, modifier = Modifier.size(36.dp))
-                    Text("Direct Playback Failed", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text(msg, color = TextSecondary, fontSize = 12.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = CoralWarning, modifier = Modifier.size(32.dp))
+                    Text("Direct Playback Failed", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, textAlign = TextAlign.Center)
+                    Text(msg, color = TextSecondary, fontSize = 12.sp, textAlign = TextAlign.Start, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val onRetry: () -> Unit = {
                             errorMessage = null
                             isBuffering = true
@@ -785,7 +788,7 @@ fun BrowserNativeVideoPlayerOverlay(
                                 .border(
                                     width = if (hoveredId == "err_retry") 2.dp else 0.dp,
                                     color = if (hoveredId == "err_retry") Color.White else Color.Transparent,
-                                    shape = RoundedCornerShape(20.dp)
+                                    shape = RoundedCornerShape(16.dp)
                                 )
                                 .trackPlayerHover("err_retry") { _, _ -> onRetry() }
                         ) {
@@ -802,7 +805,7 @@ fun BrowserNativeVideoPlayerOverlay(
                                 .border(
                                     width = if (hoveredId == "err_vlc") 2.dp else 0.dp,
                                     color = if (hoveredId == "err_vlc") Color.White else Color.Transparent,
-                                    shape = RoundedCornerShape(20.dp)
+                                    shape = RoundedCornerShape(16.dp)
                                 )
                                 .trackPlayerHover("err_vlc") { _, _ -> onExt() }
                         ) {
@@ -817,7 +820,7 @@ fun BrowserNativeVideoPlayerOverlay(
                                 .border(
                                     width = if (hoveredId == "err_web") 2.dp else 0.dp,
                                     color = if (hoveredId == "err_web") TvFocusBorder else Color.Transparent,
-                                    shape = RoundedCornerShape(20.dp)
+                                    shape = RoundedCornerShape(16.dp)
                                 )
                                 .trackPlayerHover("err_web") { _, _ -> onFallbackToWebFullscreen() }
                         ) {
@@ -846,9 +849,9 @@ fun BrowserNativeVideoPlayerOverlay(
                                 listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)
                             )
                         )
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     NativePlayerControlButton(
                         icon = Icons.AutoMirrored.Filled.ArrowBack,
@@ -918,7 +921,7 @@ fun BrowserNativeVideoPlayerOverlay(
                                 listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))
                             )
                         )
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (durationMs > 0L) {
@@ -927,7 +930,7 @@ fun BrowserNativeVideoPlayerOverlay(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(formatPlayerTime(currentPositionMs), color = CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             Box(
@@ -1063,7 +1066,7 @@ private fun NativePlayerControlButton(
     Row(
         modifier = modifier
             .height(42.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(
                 when {
                     active -> TvCardFocused
@@ -1074,7 +1077,7 @@ private fun NativePlayerControlButton(
             .border(
                 width = if (active) 2.dp else 1.dp,
                 color = if (active) TvFocusBorder else if (accent) CyanAccent else DarkBorder,
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(12.dp)
             )
             .focusable(interactionSource = interaction)
             .onKeyEvent { event ->
@@ -1091,7 +1094,7 @@ private fun NativePlayerControlButton(
             .padding(horizontal = 12.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Icon(
             icon,

@@ -43,6 +43,7 @@ import com.example.ui.theme.CoralWarning
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -82,6 +83,8 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Public
+import com.example.localcast.ui.components.AppIconSize
+import com.example.localcast.ui.components.LocalCastIcon
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
@@ -246,16 +249,16 @@ fun FreeVpnDialog(
             Surface(
                 modifier = Modifier
                     .width(if (isTv) 660.dp else 360.dp)
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .border(
                         1.5.dp,
                         if (vpnState.isConnected) NeonEmerald else DarkBorder,
-                        RoundedCornerShape(20.dp)
+                        RoundedCornerShape(16.dp)
                     ),
                 color = DarkBackground
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // Header with Refresh + Close
@@ -266,13 +269,13 @@ fun FreeVpnDialog(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(if (vpnState.isConnected) NeonEmerald.copy(alpha = 0.2f) else DarkSurfaceVariant),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -280,7 +283,7 @@ fun FreeVpnDialog(
                                     Icons.Default.Security,
                                     contentDescription = "VPN",
                                     tint = if (vpnState.isConnected) NeonEmerald else CyanAccent,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             Column {
@@ -327,19 +330,19 @@ fun FreeVpnDialog(
                         colors = CardDefaults.cardColors(
                             containerColor = if (vpnState.isConnected) NeonEmerald.copy(alpha = 0.14f) else DarkSurfaceCard
                         ),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .border(
                                 1.dp,
                                 if (vpnState.isConnected) NeonEmerald.copy(alpha = 0.6f) else DarkBorder,
-                                RoundedCornerShape(14.dp)
+                                RoundedCornerShape(12.dp)
                             )
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -385,7 +388,7 @@ fun FreeVpnDialog(
                     // Country Filter Chips (ALL available live countries!)
                     if (countries.isNotEmpty()) {
                         LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             item(key = "country_ALL") {
@@ -418,10 +421,10 @@ fun FreeVpnDialog(
                                 Column(
                                     modifier = Modifier.align(Alignment.Center),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     CircularProgressIndicator(color = CyanAccent, modifier = Modifier.size(32.dp))
-                                    Text("Loading live free country servers...", color = TextSecondary, fontSize = 12.sp)
+                                    Text("Loading free VPN servers…", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                             filteredServers.isEmpty() -> {
@@ -433,7 +436,9 @@ fun FreeVpnDialog(
                                     Text(
                                         vpnState.serverFetchError ?: "No live servers loaded yet.",
                                         color = TextMuted,
-                                        fontSize = 12.sp
+                                        fontSize = 12.sp,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 16.dp)
                                     )
                                     Button(
                                         onClick = { viewModel.loadRealVpnServers(forceRefresh = true) },
@@ -446,7 +451,7 @@ fun FreeVpnDialog(
                             else -> {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     items(filteredServers, key = { it.id }) { server ->
                                         VpnServerItem(
@@ -472,7 +477,7 @@ fun FreeVpnDialog(
                                 onClick = { startDirectConnect(selected) },
                                 enabled = !vpnState.isConnecting,
                                 colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(44.dp)
@@ -493,7 +498,7 @@ fun FreeVpnDialog(
                             OutlinedButton(
                                 onClick = { viewModel.probeSelectedVpnServerPing(selected) },
                                 enabled = !vpnState.isConnecting,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .height(44.dp)
                                     .testTag("vpn_ping_btn")
@@ -510,11 +515,11 @@ fun FreeVpnDialog(
             // Connecting / Verifying Live Server Loading Overlay
             if (vpnState.isConnecting) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = DarkSurface.copy(alpha = 0.97f),
                     modifier = Modifier
                         .width(if (isTv) 380.dp else 300.dp)
-                        .border(1.5.dp, CyanAccent, RoundedCornerShape(18.dp))
+                        .border(1.5.dp, CyanAccent, RoundedCornerShape(16.dp))
                         .testTag("vpn_connecting_overlay")
                 ) {
                     Column(
@@ -538,11 +543,13 @@ fun FreeVpnDialog(
                                 "Verifying live ${selected?.country ?: "country"} server..."
                             },
                             color = TextSecondary,
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedButton(
                             onClick = { viewModel.disconnectDirectVpn() },
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Text("Cancel", color = TextSecondary, fontSize = 12.sp)
                         }
@@ -553,11 +560,11 @@ fun FreeVpnDialog(
             // Successful VPN Connected Popup (Country Flag + Name + Verified IP + Continue Button)
             if (vpnState.showSuccessPopup) {
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = DarkBackground,
                     modifier = Modifier
                         .width(if (isTv) 420.dp else 320.dp)
-                        .border(2.dp, NeonEmerald, RoundedCornerShape(22.dp))
+                        .border(2.dp, NeonEmerald, RoundedCornerShape(24.dp))
                         .testTag("vpn_success_popup")
                 ) {
                     Column(
@@ -572,21 +579,30 @@ fun FreeVpnDialog(
                             modifier = Modifier.size(48.dp)
                         )
                         Text(
-                            "VPN Connected Successfully!",
+                            "VPN Connected",
                             color = NeonEmerald,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            textAlign = TextAlign.Center
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(DarkSurfaceCard)
-                                .border(1.dp, NeonEmerald.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-                                .padding(horizontal = 18.dp, vertical = 10.dp)
+                                .border(1.dp, NeonEmerald.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
                         ) {
-                            Text(vpnState.connectedFlag.ifBlank { "🌐" }, fontSize = 30.sp)
+                            if (vpnState.connectedFlag.isNotBlank()) {
+                                Text(vpnState.connectedFlag, fontSize = 30.sp)
+                            } else {
+                                LocalCastIcon(
+                                    imageVector = Icons.Default.Public,
+                                    contentDescription = "VPN Region",
+                                    size = AppIconSize.xl,
+                                    tint = NeonEmerald
+                                )
+                            }
                             Column {
                                 Text(
                                     vpnState.connectedCountry.ifBlank { "Connected Country" },
@@ -603,9 +619,11 @@ fun FreeVpnDialog(
                             }
                         }
                         Text(
-                            "Tap Continue to browse your website with this country VPN.",
+                            "Continue to browse via this country VPN.",
                             color = TextSecondary,
-                            fontSize = 12.sp
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
                         )
                         Button(
                             onClick = {
@@ -644,7 +662,7 @@ private fun VpnCountryFilterChip(
     val isFocused by interactionSource.collectIsFocusedAsState()
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(
                 when {
                     isFocused -> TvCardFocused
@@ -659,7 +677,7 @@ private fun VpnCountryFilterChip(
                     isSelected -> CyanAccent
                     else -> DarkBorder
                 },
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(12.dp)
             )
             .focusable(interactionSource = interactionSource)
             .onKeyEvent { event ->
@@ -673,7 +691,7 @@ private fun VpnCountryFilterChip(
                 }
             }
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -702,12 +720,12 @@ fun VpnServerItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (isFocused) TvCardFocused else if (isSelected) DarkSurfaceVariant else DarkSurfaceCard)
             .border(
                 width = if (isFocused) 2.dp else if (isSelected) 1.5.dp else 0.5.dp,
                 color = if (isFocused) TvFocusBorder else if (isSelected) NeonEmerald else DarkBorder,
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(12.dp)
             )
             .focusable(interactionSource = interactionSource)
             .onKeyEvent { event ->
@@ -727,7 +745,7 @@ fun VpnServerItem(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f)
         ) {
             Text(server.flagEmoji, fontSize = 20.sp)
@@ -754,7 +772,7 @@ fun VpnServerItem(
             Text(server.formattedSpeed, color = CyanAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(server.formattedPing, color = NeonEmerald, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 if (isSelected) {
@@ -781,11 +799,11 @@ fun MetricCard(
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-        shape = RoundedCornerShape(10.dp),
-        modifier = modifier.border(0.5.dp, DarkBorder, RoundedCornerShape(10.dp))
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.border(0.5.dp, DarkBorder, RoundedCornerShape(12.dp))
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(label, color = TextMuted, fontSize = 10.sp)
@@ -812,8 +830,8 @@ fun FreeWifiDialog(
         Surface(
             modifier = Modifier
                 .width(if (isTv) 580.dp else 360.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .border(1.5.dp, CyanAccent, RoundedCornerShape(20.dp)),
+                .clip(RoundedCornerShape(16.dp))
+                .border(1.5.dp, CyanAccent, RoundedCornerShape(16.dp)),
             color = DarkBackground
         ) {
             Column(
@@ -828,12 +846,13 @@ fun FreeWifiDialog(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(CyanAccent.copy(alpha = 0.2f)),
                             contentAlignment = Alignment.Center
                         ) {
@@ -866,23 +885,23 @@ fun FreeWifiDialog(
                 // Wi-Fi Connection Status Card
                 Card(
                     colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+                        .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text(wifiState.ssid, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text(wifiState.frequencyBand, color = CyanAccent, fontSize = 12.sp)
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(wifiState.ssid, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, textAlign = TextAlign.Start, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(wifiState.frequencyBand, color = CyanAccent, fontSize = 12.sp, textAlign = TextAlign.Start)
                             }
                             Box(
                                 modifier = Modifier
@@ -907,10 +926,10 @@ fun FreeWifiDialog(
                 // Live Speed Test Card
                 Card(
                     colors = CardDefaults.cardColors(containerColor = DarkSurfaceVariant),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, ElectricBlue.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                        .border(1.dp, ElectricBlue.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -923,10 +942,11 @@ fun FreeWifiDialog(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
                             ) {
                                 Icon(Icons.Default.Speed, contentDescription = "Speed Test", tint = ElectricBlue)
-                                Text("Wi-Fi Speed Meter", fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 13.sp)
+                                Text("Wi-Fi Speed Meter", fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 13.sp, textAlign = TextAlign.Start)
                             }
 
                             Button(
@@ -956,7 +976,7 @@ fun FreeWifiDialog(
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             MetricCard(
                                 label = "Download",
@@ -983,9 +1003,9 @@ fun FreeWifiDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Ultra-Fast 1.1.1.1 DNS Boost", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Accelerates web page loading and streaming", color = TextMuted, fontSize = 10.sp)
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("1.1.1.1 Fast DNS", color = TextPrimary, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Start)
+                        Text("Speeds up page loads and streaming", color = TextMuted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Start)
                     }
 
                     Button(

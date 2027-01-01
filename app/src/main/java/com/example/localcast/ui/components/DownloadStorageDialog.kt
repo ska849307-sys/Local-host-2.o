@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.example.localcast.model.TransferItem
 import com.example.localcast.storage.DownloadStorageOption
 import com.example.localcast.storage.DownloadStorageType
+import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.CoralWarning
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.DarkBorder
@@ -98,16 +99,16 @@ fun TvDownloadStorageDialog(
                 indication = null,
                 onClick = onDismiss
             )
-            .padding(32.dp),
+            .padding(AppSpacing.xl),
         contentAlignment = Alignment.Center
     ) {
         Card(
             colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             modifier = Modifier
-                .widthIn(min = 380.dp, max = 560.dp)
+                .widthIn(min = 320.dp, max = 560.dp)
                 .fillMaxWidth()
-                .border(1.5.dp, CyanAccent.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+                .border(1.5.dp, CyanAccent.copy(alpha = 0.55f), RoundedCornerShape(24.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -117,13 +118,13 @@ fun TvDownloadStorageDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(AppSpacing.dialogPadding),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                 ) {
                     Box(
                         modifier = Modifier
@@ -137,7 +138,7 @@ fun TvDownloadStorageDialog(
                             imageVector = Icons.Default.Download,
                             contentDescription = "Save location",
                             tint = CyanAccent,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -159,7 +160,7 @@ fun TvDownloadStorageDialog(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
                     storageOptions.forEachIndexed { index, option ->
                         val isSd = option.type == DownloadStorageType.SD_CARD
                         val accent = if (isSd) NeonEmerald else CyanAccent
@@ -174,21 +175,21 @@ fun TvDownloadStorageDialog(
                                 .heightIn(min = 68.dp)
                                 .graphicsLayer { scaleX = scale; scaleY = scale }
                                 .then(if (index == 0) Modifier.focusRequester(firstOptionFocus) else Modifier)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(if (isFocused) TvCardFocused else DarkSurfaceVariant.copy(alpha = 0.85f))
                                 .border(
                                     width = if (isFocused) 2.5.dp else 1.dp,
                                     color = if (isFocused) TvFocusBorder else accent.copy(alpha = 0.35f),
-                                    shape = RoundedCornerShape(14.dp)
+                                    shape = RoundedCornerShape(12.dp)
                                 )
                                 .focusable(interactionSource = interactionSource)
                                 .clickable(interactionSource = interactionSource, indication = null) {
                                     onSelect(option)
                                 }
                                 .testTag("download_storage_option_${option.id}")
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                .padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -247,7 +248,7 @@ fun TvDownloadStorageDialog(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(accent.copy(alpha = if (isFocused) 0.30f else 0.16f))
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    .padding(horizontal = AppSpacing.xs, vertical = AppSpacing.xxs)
                             ) {
                                 Text(
                                     text = if (isSd) "SD CARD" else "INTERNAL",
@@ -279,7 +280,7 @@ fun TvDownloadStorageDialog(
                         .focusable(interactionSource = cancelInteraction)
                         .clickable(interactionSource = cancelInteraction, indication = null) { onDismiss() }
                         .testTag("download_storage_cancel_btn")
-                        .padding(vertical = 12.dp),
+                        .padding(vertical = AppSpacing.sm),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -289,7 +290,7 @@ fun TvDownloadStorageDialog(
                             tint = if (cancelFocused) TextPrimary else TextSecondary,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(AppSpacing.xs))
                         Text(
                             text = "Cancel",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
@@ -316,11 +317,11 @@ fun LiveDownloadSpeedBadge(
     Column(
         modifier = modifier
             .widthIn(min = 210.dp, max = 290.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(Color.Black.copy(alpha = 0.78f))
-            .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+            .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+            .padding(horizontal = AppSpacing.sm, vertical = AppSpacing.xs),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -333,7 +334,7 @@ fun LiveDownloadSpeedBadge(
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(13.dp)
                 )
-                Spacer(modifier = Modifier.width(7.dp))
+                Spacer(modifier = Modifier.width(AppSpacing.xs))
                 Text(
                     text = "Saving to ${transfer.destinationLabel}",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),

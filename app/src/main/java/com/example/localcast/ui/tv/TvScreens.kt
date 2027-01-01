@@ -212,6 +212,7 @@ import com.example.localcast.remote.TvRemoteAction
 import com.example.localcast.storage.DownloadStorageOption
 import com.example.localcast.storage.StorageLocationHelper
 import com.example.localcast.ui.components.LiveDownloadSpeedBadge
+import com.example.localcast.ui.components.LocalCastMediaImage
 import com.example.localcast.ui.components.NativeFallbackVideoSurface
 import com.example.localcast.ui.components.NativePlayerHandle
 import com.example.localcast.ui.components.ResumeDeleteCardOverlay
@@ -223,6 +224,8 @@ import com.example.localcast.util.VideoSortOrder
 import com.example.localcast.viewmodel.LocalCastViewModel
 import com.example.localcast.viewmodel.TvScreen
 import com.example.ui.theme.AmberPending
+import com.example.ui.theme.BorderStrong
+import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CoralWarning
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.CyanGlow
@@ -234,6 +237,8 @@ import com.example.ui.theme.DarkSurfaceVariant
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueLight
 import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.SurfaceOverlay
+import com.example.ui.theme.TextDisabled
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -248,7 +253,7 @@ import kotlinx.coroutines.launch
  * TV Safe Margin Modifier: ensures UI elements do not clip on TV bezels (overscan).
  */
 fun Modifier.tvSafePadding(enabled: Boolean = true): Modifier = if (enabled) {
-    this.padding(horizontal = 48.dp, vertical = 28.dp)
+    this.padding(horizontal = 48.dp, vertical = 24.dp)
 } else {
     this.padding(horizontal = 24.dp, vertical = 16.dp)
 }
@@ -257,10 +262,10 @@ fun Modifier.tvSafePadding(paddingDp: Int): Modifier = tvSafePadding(paddingDp >
 
 // Hoisted TV rendering & focus animation primitives to avoid per-recomposition allocations
 private val TvFocusAnimSpec = tween<Float>(durationMillis = 95, easing = FastOutSlowInEasing)
-private val TvCardShape14 = RoundedCornerShape(14.dp)
+private val TvCardShape14 = RoundedCornerShape(12.dp)
 private val TvCardShape16 = RoundedCornerShape(16.dp)
-private val TvCardShape18 = RoundedCornerShape(18.dp)
-private val TvCardPlaceholderBrush = Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF0F172A)))
+private val TvCardShape18 = RoundedCornerShape(16.dp)
+private val TvCardPlaceholderBrush = Brush.linearGradient(listOf(DarkSurfaceVariant, DarkSurface))
 private val TvHeroOverlayBrush = Brush.horizontalGradient(
     colors = listOf(Color.Black.copy(alpha = 0.92f), Color.Black.copy(alpha = 0.2f))
 )
@@ -494,17 +499,17 @@ fun TvSplashScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Phone to TV Media Streaming • Zero Internet Required • 10-Foot UI",
+                text = "Local Phone-to-TV streaming",
                 style = MaterialTheme.typography.bodyLarge,
                 color = CyanAccent
             )
             Spacer(modifier = Modifier.height(36.dp))
             TvButton(
-                text = "Start TV Media Hub",
+                text = "Open TV Hub",
                 onClick = onContinue,
                 isPrimary = true,
                 focusRequester = startBtnFocusRequester,
-                modifier = Modifier.width(280.dp).height(56.dp)
+                modifier = Modifier.widthIn(min = 240.dp).height(56.dp)
             )
         }
     }
@@ -550,7 +555,7 @@ fun TvWelcomeScreen(
             .fillMaxSize()
             .background(DarkBackground)
             .tvSafePadding(overscan),
-        horizontalArrangement = Arrangement.spacedBy(28.dp)
+        horizontalArrangement = Arrangement.spacedBy(24.dp)
     ) {
         // Left Column: Connection Action Buttons (Two Options Only)
         Column(
@@ -594,7 +599,7 @@ fun TvWelcomeScreen(
                         .border(2.5.dp, NeonEmerald, RoundedCornerShape(16.dp))
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -606,7 +611,7 @@ fun TvWelcomeScreen(
                                     .background(NeonEmerald.copy(alpha = 0.2f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(26.dp))
+                                Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(24.dp))
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
@@ -670,11 +675,11 @@ fun TvWelcomeScreen(
         // Right Column: Hotspot Connection Instructions
         Card(
             colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .weight(0.9f)
                 .fillMaxSize()
-                .border(1.5.dp, DarkBorder, RoundedCornerShape(18.dp))
+                .border(1.5.dp, DarkBorder, RoundedCornerShape(16.dp))
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
@@ -688,22 +693,15 @@ fun TvWelcomeScreen(
                 TvInstructionStep(num = "1", text = "Turn ON Hotspot on mobile phone.")
                 TvInstructionStep(num = "2", text = "Connect TV Wi-Fi to phone's hotspot.")
                 TvInstructionStep(num = "3", text = "Open LocalCast on phone.")
-                TvInstructionStep(num = "4", text = "Phone name will appear automatically! Tap Connect.")
+                TvInstructionStep(num = "4", text = "Select your phone when it appears and press Connect.")
 
                 Spacer(modifier = Modifier.weight(1f))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(DarkSurfaceVariant)
-                        .padding(14.dp)
-                ) {
-                    Text(
-                        text = "ℹ️ Offline mode: Direct Phone to TV streaming over Hotspot with zero mobile data usage.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NeonEmerald
-                    )
-                }
+                HorizontalDivider(color = DarkBorder)
+                Text(
+                    text = "Offline mode: streams over Hotspot with zero mobile data.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NeonEmerald
+                )
             }
         }
     }
@@ -718,13 +716,13 @@ fun TvPairingApprovalDialog(
     Dialog(onDismissRequest = if (isApproved) ({}) else onCancel) {
         Card(
             colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .widthIn(max = 520.dp)
-                .border(2.5.dp, if (isApproved) NeonEmerald else CyanGlow, RoundedCornerShape(20.dp))
+                .border(2.5.dp, if (isApproved) NeonEmerald else CyanGlow, RoundedCornerShape(16.dp))
         ) {
             Column(
-                modifier = Modifier.padding(28.dp),
+                modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -752,7 +750,7 @@ fun TvPairingApprovalDialog(
                     )
 
                     Text(
-                        text = "Connected Successfully!\nOpening your media dashboard...",
+                        text = "Connected. Opening dashboard…",
                         style = MaterialTheme.typography.bodyMedium,
                         color = NeonEmerald,
                         textAlign = TextAlign.Center
@@ -780,7 +778,7 @@ fun TvPairingApprovalDialog(
                     )
 
                     Text(
-                        text = "A connection request was sent to your phone.\nPlease tap Allow & Connect on your mobile screen.",
+                        text = "Request sent. Tap Allow & Connect on your phone.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
                         textAlign = TextAlign.Center
@@ -844,8 +842,8 @@ fun TvDiscoveryScreen(
         if (pairingError != null) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = CoralWarning.copy(alpha = 0.15f)),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth().border(1.dp, CoralWarning, RoundedCornerShape(10.dp))
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().border(1.dp, CoralWarning, RoundedCornerShape(12.dp))
             ) {
                 Text(
                     text = pairingError ?: "",
@@ -858,14 +856,14 @@ fun TvDiscoveryScreen(
         }
 
         Text(
-            text = "Automatic Scan: TV is scanning your local Wi-Fi and Mobile Hotspot for phones running LocalCast:",
+            text = "Scanning Wi-Fi and Hotspot for LocalCast phones:",
             style = MaterialTheme.typography.bodyMedium,
             color = TextSecondary
         )
         Spacer(modifier = Modifier.height(14.dp))
 
         if (discoveredPhones.isNotEmpty()) {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(discoveredPhones) { phone ->
                     TvDeviceRow(
                         name = phone.name,
@@ -889,7 +887,7 @@ fun TvDiscoveryScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     CircularProgressIndicator(color = CyanAccent, modifier = Modifier.size(24.dp))
                     Text("Scanning local Wi-Fi and Hotspot for phones...", color = TextSecondary)
@@ -903,10 +901,10 @@ fun TvDiscoveryScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Searching for Mobile Phone...", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
-                    Text("1. Turn ON Hotspot on mobile, or connect both TV and phone to the same Wi-Fi.\n2. Open LocalCast on your phone.\n3. Your phone's name will appear here automatically with 1-Click Connect!", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    Text("Waiting for phone…", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("1. Turn ON Hotspot or join the same Wi-Fi.\n2. Open LocalCast on your phone.\n3. Select your phone here to connect.", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -1061,13 +1059,13 @@ fun TvPairingScreen(
             val phone = discoveredPhones.first()
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth(0.9f)
-                    .border(2.dp, NeonEmerald, RoundedCornerShape(14.dp))
+                    .border(2.dp, NeonEmerald, RoundedCornerShape(12.dp))
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -1082,7 +1080,7 @@ fun TvPairingScreen(
                                 .background(NeonEmerald.copy(alpha = 0.2f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(26.dp))
+                            Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(24.dp))
                         }
                         Spacer(modifier = Modifier.width(14.dp))
                         Column {
@@ -1113,7 +1111,7 @@ fun TvPairingScreen(
         // Host IP Address display / edit
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("Phone IP Address:", color = if (activeField == "IP") CyanAccent else TextSecondary, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (activeField == "IP") FontWeight.Bold else FontWeight.Normal))
             Box(
@@ -1122,7 +1120,7 @@ fun TvPairingScreen(
                     .background(DarkSurfaceVariant)
                     .border(2.dp, if (activeField == "IP") TvFocusBorder else CyanAccent.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
                     .clickable { activeField = "IP" }
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Text(
                     text = hostInput.ifEmpty { "192.168.43.1" } + ":8080" + if (activeField == "IP") " (Editing)" else "",
@@ -1166,9 +1164,9 @@ fun TvPairingScreen(
                 Box(
                     modifier = Modifier
                         .size(48.dp, 56.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(DarkSurfaceCard)
-                        .border(2.dp, if (activeField == "PIN" && isFilled) TvFocusBorder else if (activeField == "PIN") CyanAccent.copy(alpha = 0.5f) else DarkBorder, RoundedCornerShape(10.dp))
+                        .border(2.dp, if (activeField == "PIN" && isFilled) TvFocusBorder else if (activeField == "PIN") CyanAccent.copy(alpha = 0.5f) else DarkBorder, RoundedCornerShape(12.dp))
                         .clickable { activeField = "PIN" },
                     contentAlignment = Alignment.Center
                 ) {
@@ -1188,10 +1186,10 @@ fun TvPairingScreen(
 
         // TV On-Screen Remote D-Pad Keypad
         Column(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TvKeypadButton(label = "1", focusRequester = firstKeypadFocus, onClick = {
                     if (activeField == "IP") { if (hostInput.length < 15) hostInput += "1" } else { if (pinInput.length < 6) pinInput += "1" }
                 })
@@ -1202,7 +1200,7 @@ fun TvPairingScreen(
                     if (activeField == "IP") { if (hostInput.length < 15) hostInput += "3" } else { if (pinInput.length < 6) pinInput += "3" }
                 })
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TvKeypadButton(label = "4", onClick = {
                     if (activeField == "IP") { if (hostInput.length < 15) hostInput += "4" } else { if (pinInput.length < 6) pinInput += "4" }
                 })
@@ -1213,7 +1211,7 @@ fun TvPairingScreen(
                     if (activeField == "IP") { if (hostInput.length < 15) hostInput += "6" } else { if (pinInput.length < 6) pinInput += "6" }
                 })
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TvKeypadButton(label = "7", onClick = {
                     if (activeField == "IP") { if (hostInput.length < 15) hostInput += "7" } else { if (pinInput.length < 6) pinInput += "7" }
                 })
@@ -1224,7 +1222,7 @@ fun TvPairingScreen(
                     if (activeField == "IP") { if (hostInput.length < 15) hostInput += "9" } else { if (pinInput.length < 6) pinInput += "9" }
                 })
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (activeField == "IP") {
                     TvKeypadButton(label = ".", onClick = {
                         if (hostInput.length < 15 && !hostInput.endsWith(".")) hostInput += "."
@@ -1252,13 +1250,13 @@ fun TvPairingScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.85f)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(CoralWarning.copy(alpha = 0.15f))
-                    .border(1.dp, CoralWarning, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .border(1.dp, CoralWarning, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    Text(pairingError!!, color = CoralWarning, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                Column(horizontalAlignment = Alignment.Start, modifier = Modifier.fillMaxWidth()) {
+                    Text(pairingError!!, color = CoralWarning, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Start, modifier = Modifier.fillMaxWidth())
                     if (isMismatched && detectedSubnetGateway.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(8.dp))
                         TvNavPill("⚡ Switch to Wi-Fi ($detectedSubnetGateway) & Connect", Icons.Default.Wifi) {
@@ -1294,9 +1292,9 @@ fun TvPairingScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .background(CyanGlow.copy(alpha = 0.2f))
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     CircularProgressIndicator(color = CyanAccent, modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
                     Text("Connecting to Phone...", color = CyanAccent, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
@@ -1544,7 +1542,7 @@ fun TvDashboardScreen(
                     }
                     false
                 },
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
             contentPadding = PaddingValues(bottom = 28.dp)
         ) {
         // Top Connected Device Bar with Quick Navigation Actions
@@ -1563,7 +1561,10 @@ fun TvDashboardScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f).padding(end = 12.dp)
+                ) {
                     Box(
                         modifier = Modifier
                             .size(12.dp)
@@ -1578,10 +1579,13 @@ fun TvDashboardScreen(
                             "Not Connected"
                         },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = if (tvConnected) TextPrimary else AmberPending
+                        color = if (tvConnected) TextPrimary else AmberPending,
+                        textAlign = TextAlign.Start,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TvNavPill(
                         title = if (tvConnected) "Change Phone" else "Connect Phone",
                         icon = Icons.Default.Wifi
@@ -1598,14 +1602,14 @@ fun TvDashboardScreen(
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .onFocusChanged { if (it.hasFocus) focusTracker.onSectionFocused("connect_prompt") }
-                        .border(1.5.dp, CyanGlow, RoundedCornerShape(18.dp))
+                        .border(1.5.dp, CyanGlow, RoundedCornerShape(16.dp))
                 ) {
                     Row(
-                        modifier = Modifier.padding(22.dp),
+                        modifier = Modifier.padding(24.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -1618,7 +1622,7 @@ fun TvDashboardScreen(
                                         .background(CyanAccent.copy(alpha = 0.2f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Tv, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(22.dp))
+                                    Icon(Icons.Default.Tv, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(20.dp))
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
@@ -1667,7 +1671,7 @@ fun TvDashboardScreen(
                             }
                         }
                     },
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 TvCategoryCard("Videos (${videos.size})", Icons.Default.Movie, ElectricBlue, Modifier.weight(1f)) { onNavigate(TvScreen.VIDEOS) }
                 TvCategoryCard("Photos (${photos.size})", Icons.Default.Image, CyanAccent, Modifier.weight(1f)) { onNavigate(TvScreen.PHOTOS) }
@@ -1748,19 +1752,19 @@ fun TvDashboardScreen(
                         Column(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
-                                .padding(26.dp)
+                                .padding(24.dp)
                         ) {
-                            Text("DETECTED FROM MOBILE (PERMISSION GRANTED)", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = CyanAccent)
+                            Text("FEATURED FROM PHONE", style = MaterialTheme.typography.labelSmall, color = CyanAccent)
                             Spacer(modifier = Modifier.height(6.dp))
-                            Text(featuredVideo.name, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), color = TextPrimary)
+                            Text(featuredVideo.name, style = MaterialTheme.typography.headlineSmall, color = TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Spacer(modifier = Modifier.height(6.dp))
-                            Text("${featuredVideo.resolution} • ${featuredVideo.formattedDuration} • HTTP 206 Local Streaming", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                            Text("${featuredVideo.resolution} • ${featuredVideo.formattedDuration} • Local stream", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                             Spacer(modifier = Modifier.height(16.dp))
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(if (heroFocused) CyanAccent else ElectricBlue)
-                                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                                    .padding(horizontal = 24.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -1804,13 +1808,13 @@ fun TvDashboardScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Continue Watching • Resume (${continueWatching.size})",
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                text = "Continue Watching (${continueWatching.size})",
+                                style = MaterialTheme.typography.titleLarge,
                                 color = TextPrimary
                             )
                         }
                         Text(
-                            text = "Auto-saved • Click to resume • Hold to delete",
+                            text = "OK to resume • Hold to remove",
                             style = MaterialTheme.typography.bodySmall,
                             color = CyanAccent
                         )
@@ -1876,7 +1880,7 @@ fun TvDashboardScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Videos from Mobile Host (${videos.size})", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
+                    Text("Videos (${videos.size})", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
                     TvNavPill("View All (${videos.size})", Icons.Default.Movie) { onNavigate(TvScreen.VIDEOS) }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -1922,7 +1926,7 @@ fun TvDashboardScreen(
                         modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, TvCardShape14)
                     ) {
                         Row(
-                            modifier = Modifier.padding(18.dp),
+                            modifier = Modifier.padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -1953,8 +1957,8 @@ fun TvDashboardScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Photos from Mobile Host (${photos.size} Photos)", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
-                    TvNavPill("View Photos (${photos.size})", Icons.Default.Image) { onNavigate(TvScreen.PHOTOS) }
+                    Text("Photos (${photos.size})", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                    TvNavPill("View All (${photos.size})", Icons.Default.Image) { onNavigate(TvScreen.PHOTOS) }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 if (displayedPhotos.isNotEmpty()) {
@@ -2013,7 +2017,18 @@ fun TvDashboardScreen(
                                     .graphicsLayer { scaleX = photoScale; scaleY = photoScale }
                                     .border(if (photoFocused) 3.dp else 1.dp, if (photoFocused) TvFocusBorder else DarkBorder, TvCardShape14)
                             ) {
-                                Box(modifier = Modifier.fillMaxSize()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(DarkSurfaceVariant),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Image,
+                                        contentDescription = null,
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(32.dp)
+                                    )
                                     if (photoThumbRequest != null) {
                                         AsyncImage(
                                             model = photoThumbRequest,
@@ -2033,7 +2048,7 @@ fun TvDashboardScreen(
                         modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, TvCardShape14)
                     ) {
                         Row(
-                            modifier = Modifier.padding(18.dp),
+                            modifier = Modifier.padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -2186,7 +2201,7 @@ fun TvVideoLibraryScreen(
                     modifier = Modifier.widthIn(max = 520.dp).border(1.dp, CyanGlow, RoundedCornerShape(16.dp))
                 ) {
                     Column(
-                        modifier = Modifier.padding(28.dp),
+                        modifier = Modifier.padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
@@ -2196,13 +2211,13 @@ fun TvVideoLibraryScreen(
                                 .background(CyanAccent.copy(alpha = 0.2f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Wifi, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(36.dp))
+                            Icon(Icons.Default.Wifi, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(32.dp))
                         }
                         Spacer(modifier = Modifier.height(16.dp))
                         Text("No Phone Connected", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Please connect your mobile phone over Wi-Fi / Hotspot to stream movies and videos.",
+                            text = "Connect your phone on the same Wi-Fi or Hotspot to stream.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary,
                             textAlign = TextAlign.Center
@@ -2285,7 +2300,7 @@ fun TvVideoLibraryScreen(
                     modifier = Modifier.widthIn(max = 520.dp).border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
                 ) {
                     Column(
-                        modifier = Modifier.padding(28.dp),
+                        modifier = Modifier.padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
@@ -2295,13 +2310,13 @@ fun TvVideoLibraryScreen(
                                 .background(ElectricBlue.copy(alpha = 0.2f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Movie, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(36.dp))
+                            Icon(Icons.Default.Movie, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(32.dp))
                         }
                         Spacer(modifier = Modifier.height(16.dp))
                         Text("No Videos Shared from Phone", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Please allow file permission on the phone app or pick movies on your phone. Real videos will appear here automatically.",
+                            text = "Allow file access or pick videos on your phone to show them here.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary,
                             textAlign = TextAlign.Center
@@ -2583,7 +2598,7 @@ fun TvSidePanelItemCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -2604,7 +2619,7 @@ fun TvSidePanelItemCard(
                             Icons.Default.Check,
                             contentDescription = null,
                             tint = Color.Black,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -2632,7 +2647,7 @@ fun TvSidePanelItemCard(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .background(if (isSelected) CyanAccent.copy(alpha = 0.2f) else DarkSurfaceVariant)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = badge,
@@ -3874,23 +3889,23 @@ fun TvVideoPlayerScreen(
 
         blackScreenDialogText?.takeIf { playerErrorMessage == null }?.let { diagMsg ->
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xEC121722)),
-                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = SurfaceOverlay),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .widthIn(max = 640.dp)
                     .padding(24.dp)
-                    .border(1.5.dp, AmberPending, RoundedCornerShape(18.dp))
+                    .border(1.5.dp, AmberPending, RoundedCornerShape(16.dp))
             ) {
                 Column(
-                    modifier = Modifier.padding(22.dp),
+                    modifier = Modifier.padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Default.Warning, contentDescription = null, tint = AmberPending, modifier = Modifier.size(36.dp))
-                    Text("Video Black Screen Detected", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.White)
-                    Text(diagMsg, style = MaterialTheme.typography.bodySmall, color = TextSecondary, textAlign = TextAlign.Center)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.Warning, contentDescription = null, tint = AmberPending, modifier = Modifier.size(32.dp))
+                    Text("Video Black Screen Detected", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.White, textAlign = TextAlign.Center)
+                    Text(diagMsg, style = MaterialTheme.typography.bodySmall, color = TextSecondary, textAlign = TextAlign.Start, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TvButton(
                             text = if (useSurfaceView) "Try Texture" else "Try Surface",
                             isPrimary = true,
@@ -3922,23 +3937,23 @@ fun TvVideoPlayerScreen(
 
         playerErrorMessage?.let { errMsg ->
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xF0121722)),
-                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = SurfaceOverlay),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .widthIn(max = 640.dp)
                     .padding(24.dp)
-                    .border(1.5.dp, CoralWarning, RoundedCornerShape(18.dp))
+                    .border(1.5.dp, CoralWarning, RoundedCornerShape(16.dp))
             ) {
                 Column(
                     modifier = Modifier.padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Default.Warning, contentDescription = null, tint = CoralWarning, modifier = Modifier.size(40.dp))
-                    Text("Playback Error", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.White)
-                    Text(errMsg, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, textAlign = TextAlign.Center)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.Warning, contentDescription = null, tint = CoralWarning, modifier = Modifier.size(48.dp))
+                    Text("Playback Error", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.White, textAlign = TextAlign.Center)
+                    Text(errMsg, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, textAlign = TextAlign.Start, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TvButton(
                             text = "Play in Other App",
                             icon = Icons.AutoMirrored.Filled.OpenInNew,
@@ -4000,13 +4015,13 @@ fun TvVideoPlayerScreen(
             exit = fadeOut() + scaleOut(targetScale = 0.9f),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 36.dp)
+                .padding(top = 32.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(32.dp))
+                    .clip(RoundedCornerShape(24.dp))
                     .background(Color.Black.copy(alpha = 0.68f))
-                    .padding(horizontal = 32.dp, vertical = 14.dp),
+                    .padding(horizontal = 32.dp, vertical = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -4045,7 +4060,7 @@ fun TvVideoPlayerScreen(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 24.dp, end = 28.dp)
+                .padding(top = 24.dp, end = 24.dp)
         ) {
             activeTransfer?.let { transfer ->
                 LiveDownloadSpeedBadge(transfer = transfer)
@@ -4063,7 +4078,7 @@ fun TvVideoPlayerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.68f))
-                    .padding(horizontal = 40.dp, vertical = 28.dp)
+                    .padding(horizontal = 40.dp, vertical = 24.dp)
             ) {
                 // Top Info Bar
                 Row(
@@ -4098,7 +4113,7 @@ fun TvVideoPlayerScreen(
                             color = CyanAccent
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TvNavPill(
                             title = "Restart (0:00)",
                             icon = Icons.Default.Refresh
@@ -4369,7 +4384,7 @@ fun TvVideoPlayerScreen(
                 .widthIn(min = 380.dp, max = 440.dp)
         ) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xF2121722)),
+                colors = CardDefaults.cardColors(containerColor = SurfaceOverlay),
                 shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
                 modifier = Modifier
                     .fillMaxHeight()
@@ -4383,7 +4398,7 @@ fun TvVideoPlayerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 22.dp, vertical = 20.dp)
+                        .padding(horizontal = 24.dp, vertical = 24.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
@@ -4437,16 +4452,16 @@ fun TvVideoPlayerScreen(
                     // 2. Fast Download to TV Section
                     Card(
                         colors = CardDefaults.cardColors(containerColor = DarkSurfaceVariant.copy(alpha = 0.7f)),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .border(1.dp, if (isDownloaded) NeonEmerald else CyanGlow.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                            .border(1.dp, if (isDownloaded) NeonEmerald else CyanGlow.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -4471,7 +4486,7 @@ fun TvVideoPlayerScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(if (isDownloaded) NeonEmerald.copy(alpha = 0.2f) else ElectricBlue.copy(alpha = 0.3f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
                                     Text(
                                         text = if (isDownloaded) "SAVED OFFLINE" else "NO INTERNET",
@@ -4557,7 +4572,7 @@ fun TvVideoPlayerScreen(
                                     transfers.find { it.mediaId == v.id && it.status == com.example.localcast.model.TransferStatus.FAILED }
                                 }
                                 if (failedTransfer != null) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(
                                             text = "Download Issue: ${failedTransfer.errorMessage ?: "Could not complete transfer"}",
                                             color = CoralWarning,
@@ -4737,7 +4752,7 @@ fun TvVideoPlayerScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(DarkSurfaceVariant.copy(alpha = 0.5f))
                                     .padding(12.dp)
                             ) {
@@ -4906,7 +4921,7 @@ fun TvVideoPlayerScreen(
                             }
                         )
 
-                        HorizontalDivider(color = DarkBorder, modifier = Modifier.padding(vertical = 6.dp))
+                        HorizontalDivider(color = DarkBorder, modifier = Modifier.padding(vertical = 8.dp))
 
                         Text(
                             text = "OPEN IN OTHER PLAYER",
@@ -5114,7 +5129,7 @@ fun TvPhotoViewerScreen(
                     modifier = Modifier.widthIn(max = 520.dp).border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
                 ) {
                     Column(
-                        modifier = Modifier.padding(28.dp),
+                        modifier = Modifier.padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
@@ -5124,7 +5139,7 @@ fun TvPhotoViewerScreen(
                                 .background(CyanAccent.copy(alpha = 0.2f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Image, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(36.dp))
+                            Icon(Icons.Default.Image, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(32.dp))
                         }
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
@@ -5135,9 +5150,9 @@ fun TvPhotoViewerScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = if (!tvConnected) {
-                                "Please connect your mobile phone over Wi-Fi / Hotspot to stream photos."
+                                "Connect your phone on the same Wi-Fi or Hotspot to view photos."
                             } else {
-                                "Please allow file permission on the phone app or add photos to your phone. Real gallery photos will appear here automatically."
+                                "Allow file access or add photos on your phone to show them here."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary,
@@ -5190,7 +5205,7 @@ fun TvPhotoViewerScreen(
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .background(Color.Black.copy(alpha = 0.65f))
-                .padding(horizontal = 40.dp, vertical = 18.dp),
+                .padding(horizontal = 40.dp, vertical = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -5271,17 +5286,21 @@ fun TvMusicPlayerScreen(
             Box(
                 modifier = Modifier
                     .size(250.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(24.dp))
                     .background(DarkSurfaceCard)
-                    .border(2.5.dp, TvFocusBorder, RoundedCornerShape(22.dp)),
+                    .border(2.5.dp, TvFocusBorder, RoundedCornerShape(24.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 if (currentTrack?.thumbnailUri != null) {
-                    AsyncImage(
-                        model = currentTrack!!.thumbnailUri,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
+                    LocalCastMediaImage(
+                        data = currentTrack!!.thumbnailUri,
+                        contentDescription = "${currentTrack?.name ?: "Track"} album art",
+                        contentScale = ContentScale.Crop,
+                        placeholderIcon = Icons.Default.MusicNote,
+                        placeholderTint = CyanAccent,
+                        targetWidthPx = 500,
+                        targetHeightPx = 500,
+                        modifier = Modifier.fillMaxSize()
                     )
                 } else {
                     Icon(Icons.Default.MusicNote, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(90.dp))
@@ -5316,7 +5335,7 @@ fun TvMusicPlayerScreen(
 
                 Spacer(modifier = Modifier.height(22.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     TvControlCircle(Icons.Default.SkipPrevious) { viewModel.prevTrack() }
                     TvControlCircle(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, size = 60.dp) {
                         viewModel.toggleMusicPlayPause()
@@ -5379,8 +5398,8 @@ fun TvFolderBrowserScreen(
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
             ) {
                 items(
@@ -5409,8 +5428,8 @@ fun TvFolderBrowserScreen(
                             .graphicsLayer { scaleX = scale; scaleY = scale }
                             .border(if (isFocused) 3.dp else 1.5.dp, if (isFocused) TvFocusBorder else DarkBorder, TvCardShape16)
                     ) {
-                        Column(modifier = Modifier.padding(20.dp)) {
-                            Icon(Icons.Default.Folder, contentDescription = null, tint = if (isFocused) Color.White else CyanAccent, modifier = Modifier.size(40.dp))
+                        Column(modifier = Modifier.padding(24.dp)) {
+                            Icon(Icons.Default.Folder, contentDescription = null, tint = if (isFocused) Color.White else CyanAccent, modifier = Modifier.size(48.dp))
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(folder.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(folder.path, style = MaterialTheme.typography.bodySmall, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -5469,12 +5488,11 @@ fun TvDownloadsScreen(
         Spacer(modifier = Modifier.height(20.dp))
 
         if (downloads.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Default.Download, contentDescription = null, tint = TextMuted, modifier = Modifier.size(64.dp))
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text("No Files Copied to TV Storage Yet", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
-                    Text("You can stream directly over Wi-Fi without downloading, or save files for offline TV playback.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                    Text("No offline downloads", style = MaterialTheme.typography.titleLarge, color = TextPrimary, textAlign = TextAlign.Center)
+                    Text("Stream over Wi-Fi or save files for offline playback.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary, textAlign = TextAlign.Center)
                 }
             }
         } else {
@@ -5501,7 +5519,7 @@ fun TvDownloadsScreen(
 
             LazyColumn(
                 state = downloadsListState,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
                 items(
@@ -5542,10 +5560,10 @@ fun TvDownloadsScreen(
                             .border(if (isFocused) 3.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, TvCardShape14)
                     ) {
                         Row(
-                            modifier = Modifier.padding(18.dp),
+                            modifier = Modifier.padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Movie, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(36.dp))
+                            Icon(Icons.Default.Movie, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(32.dp))
                             Spacer(modifier = Modifier.width(18.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(item.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -5609,7 +5627,7 @@ fun TvSettingsScreen(
             .fillMaxSize()
             .background(DarkBackground)
             .tvSafePadding(overscan),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             TvHeader(title = "TV Settings & Preferences", onBack = onBack)
@@ -5622,7 +5640,7 @@ fun TvSettingsScreen(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
             ) {
-                Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Connection Status", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = CyanAccent)
                     if (tvConnected) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -5696,11 +5714,11 @@ fun TvSettingsScreen(
                     .border(1.5.dp, CyanAccent.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
             ) {
                 Row(
-                    modifier = Modifier.padding(22.dp),
+                    modifier = Modifier.padding(24.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Google Browser", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = CyanAccent)
                             Box(
@@ -5713,7 +5731,7 @@ fun TvSettingsScreen(
                             }
                         }
                         Text(
-                            "TV-optimized web explorer: Google search, streaming video sites with remote scrolling & zoom, built-in Free VPN privacy shield, and Wi-Fi speed analyzer.",
+                            "Browse, stream video with remote zoom and scroll, connect VPN, and test Wi-Fi speed.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )
@@ -5741,11 +5759,11 @@ fun TvSettingsScreen(
                     .border(1.5.dp, NeonEmerald.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
             ) {
                 Row(
-                    modifier = Modifier.padding(22.dp),
+                    modifier = Modifier.padding(24.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("App Hide", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = NeonEmerald)
                             Box(
@@ -5787,7 +5805,7 @@ fun TvSettingsScreen(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
             ) {
-                Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Text("10-Foot Television Optimizations", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = CyanAccent)
 
                     TvSettingToggleRow(
@@ -5846,7 +5864,7 @@ fun TvSettingsScreen(
                 modifier = Modifier.fillMaxWidth().border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
             ) {
                 Row(
-                    modifier = Modifier.padding(22.dp),
+                    modifier = Modifier.padding(24.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -5888,7 +5906,7 @@ fun TvSettingsScreen(
                         RoundedCornerShape(16.dp)
                     )
             ) {
-                Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -5902,16 +5920,16 @@ fun TvSettingsScreen(
                                     .background(CyanAccent.copy(alpha = 0.2f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.SettingsRemote, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(26.dp))
+                                Icon(Icons.Default.SettingsRemote, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(24.dp))
                             }
                             Column {
                                 Text(
-                                    text = "TV Background & Universal Remote Permissions",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    text = "Background & Remote Permissions",
+                                    style = MaterialTheme.typography.titleMedium,
                                     color = TextPrimary
                                 )
                                 Text(
-                                    text = "Controls app & external TV apps (YouTube, Netflix) with phone remote in background",
+                                    text = "Keep remote control working across TV apps in the background",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = CyanAccent
                                 )
@@ -5943,19 +5961,18 @@ fun TvSettingsScreen(
                         Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "1. Background Running (Battery Optimization)",
+                                    text = "1. Keep Running in Background",
                                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
                                     color = TextPrimary
                                 )
                                 Text(
                                     text = if (isBatteryOptIgnored) "Active ✓" else "Restricted",
                                     color = if (isBatteryOptIgnored) NeonEmerald else AmberPending,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
+                                    style = MaterialTheme.typography.labelSmall
                                 )
                             }
                             Text(
-                                text = "Keeps HTTP server and remote control listening when you switch apps or turn off TV display.",
+                                text = "Keeps streaming and remote active across apps or screen off.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextMuted
                             )
@@ -5980,19 +5997,18 @@ fun TvSettingsScreen(
                         Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "2. Universal TV Remote (Accessibility Service)",
+                                    text = "2. Universal Remote (Accessibility)",
                                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
                                     color = TextPrimary
                                 )
                                 Text(
                                     text = if (isAccessibilityEnabled) "Active ✓" else "Disabled",
                                     color = if (isAccessibilityEnabled) NeonEmerald else AmberPending,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
+                                    style = MaterialTheme.typography.labelSmall
                                 )
                             }
                             Text(
-                                text = "Enables phone remote to navigate other TV apps (YouTube, Netflix, Prime) and system Back/Home.",
+                                text = "Lets your phone navigate TV apps, Back, and Home.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextMuted
                             )
@@ -6017,19 +6033,18 @@ fun TvSettingsScreen(
                         Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "3. Background Remote Receiver (Port 8088)",
+                                    text = "3. Remote Receiver (Port 8088)",
                                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
                                     color = TextPrimary
                                 )
                                 Text(
                                     text = if (isBackgroundServiceRunning) "Running ✓" else "Offline",
                                     color = if (isBackgroundServiceRunning) NeonEmerald else AmberPending,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
+                                    style = MaterialTheme.typography.labelSmall
                                 )
                             }
                             Text(
-                                text = "Continuous wake-lock foreground service receiving commands from your phone.",
+                                text = "Foreground service that receives phone remote commands.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextMuted
                             )
@@ -6054,23 +6069,22 @@ fun TvSettingsScreen(
                         Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "4. PPSSPP / PSP Gamepad Input (Virtual Keyboard)",
+                                    text = "4. PSP Gamepad Keyboard",
                                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
                                     color = TextPrimary
                                 )
                                 Text(
                                     text = when {
-                                        isGamepadImeSelected -> "Active for PPSSPP ✓"
-                                        isGamepadImeEnabled -> "Select as Current Keyboard"
+                                        isGamepadImeSelected -> "Active ✓"
+                                        isGamepadImeEnabled -> "Select Keyboard"
                                         else -> "Disabled"
                                     },
                                     color = if (isGamepadImeSelected) NeonEmerald else AmberPending,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
+                                    style = MaterialTheme.typography.labelSmall
                                 )
                             }
                             Text(
-                                text = "Required for PPSSPP Emulator Control Mapping & all PSP buttons (X, O, □, △, L1/R1, L2/R2, Analog, Start, Select). Enable & select 'LocalCast PSP Gamepad' in TV Keyboard settings.",
+                                text = "Required for PPSSPP button mapping. Enable and select 'LocalCast PSP Gamepad' in TV Keyboard settings.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextMuted
                             )
@@ -6111,9 +6125,9 @@ fun TvSettingToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (isFocused) TvCardFocused else Color.Transparent)
-            .border(if (isFocused) 2.dp else 0.dp, if (isFocused) TvFocusBorder else Color.Transparent, RoundedCornerShape(10.dp))
+            .border(if (isFocused) 2.dp else 0.dp, if (isFocused) TvFocusBorder else Color.Transparent, RoundedCornerShape(12.dp))
             .focusable(interactionSource = interactionSource)
             .clickable { onCheckedChange(!checked) }
             .padding(8.dp),
@@ -6160,52 +6174,57 @@ fun TvDiagnosticsScreen(
     ) {
         TvHeader(title = "Network Diagnostics", onBack = onBack)
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = DarkSurfaceCard),
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth().border(1.5.dp, DarkBorder, RoundedCornerShape(18.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(modifier = Modifier.padding(26.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("NETWORK TELEMETRY", style = MaterialTheme.typography.labelSmall, color = CyanAccent, fontWeight = FontWeight.Bold)
+            Text("NETWORK TELEMETRY", style = MaterialTheme.typography.labelSmall, color = CyanAccent, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(4.dp))
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Phone IP:", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        if (tvConnected && tvHost.isNotBlank()) "$tvHost:$tvPort" else if (tvHost.isNotBlank()) "$tvHost:$tvPort (Unpaired)" else "No Phone Connected",
-                        color = if (tvConnected) TextPrimary else AmberPending,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Latency:", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
-                    Text(if (tvConnected) "12 ms" else "-- ms", color = if (tvConnected) NeonEmerald else TextMuted, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Pairing Status:", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        if (tvConnected) "Connected" else "Not Connected",
-                        color = if (tvConnected) NeonEmerald else AmberPending,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Serde:", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
-                    Text("1.12+", color = TextPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Kotlin Capability:", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
-                    Text("1.74s", color = TextPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Range Support:", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
-                    Text("True (HTTP 206 Partial Content)", color = NeonEmerald, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                TvButton(text = "Run Test", icon = Icons.Default.Refresh, onClick = { viewModel.runDiagnostics() }, isPrimary = true)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Phone IP", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    if (tvConnected && tvHost.isNotBlank()) "$tvHost:$tvPort" else if (tvHost.isNotBlank()) "$tvHost:$tvPort (Unpaired)" else "No Phone Connected",
+                    color = if (tvConnected) TextPrimary else AmberPending,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyLarge
+                )
             }
+            HorizontalDivider(color = DarkBorder.copy(alpha = 0.6f))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Latency", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
+                Text(if (tvConnected) "12 ms" else "-- ms", color = if (tvConnected) NeonEmerald else TextMuted, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+            }
+            HorizontalDivider(color = DarkBorder.copy(alpha = 0.6f))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Pairing Status", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    if (tvConnected) "Connected" else "Not Connected",
+                    color = if (tvConnected) NeonEmerald else AmberPending,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyLarge
+                )
+            }
+            HorizontalDivider(color = DarkBorder.copy(alpha = 0.6f))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Serde", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
+                Text("1.12+", color = TextPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+            }
+            HorizontalDivider(color = DarkBorder.copy(alpha = 0.6f))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Kotlin Capability", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
+                Text("1.74s", color = TextPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+            }
+            HorizontalDivider(color = DarkBorder.copy(alpha = 0.6f))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Range Support", color = TextSecondary, style = MaterialTheme.typography.bodyLarge)
+                Text("True (HTTP 206 Partial Content)", color = NeonEmerald, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            TvButton(text = "Run Test", icon = Icons.Default.Refresh, onClick = { viewModel.runDiagnostics() }, isPrimary = true)
         }
     }
 }
@@ -6224,14 +6243,14 @@ fun TvRemoteGuideDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(16.dp),
             color = DarkSurfaceCard,
             modifier = Modifier
                 .width(580.dp)
-                .border(2.dp, TvFocusBorder, RoundedCornerShape(20.dp))
+                .border(2.dp, TvFocusBorder, RoundedCornerShape(16.dp))
         ) {
             Column(
-                modifier = Modifier.padding(26.dp),
+                modifier = Modifier.padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Row(
@@ -6247,7 +6266,7 @@ fun TvRemoteGuideDialog(
                     TvIconButton(icon = Icons.Default.Close, contentDescription = "Close", onClick = onDismiss)
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     RemoteShortcutRow("🎮 D-Pad ◄ / ► / ▲ / ▼", "Navigate items, shelves, and cards")
                     RemoteShortcutRow("🔘 Center / OK Button", "Select, Play video, or Start slideshow")
                     RemoteShortcutRow("⏪ / ⏩ Rewind / Fast Forward", "Skip 10 seconds during video playback")
@@ -6276,7 +6295,7 @@ fun RemoteShortcutRow(key: String, desc: String) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(DarkSurfaceVariant)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(key, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = CyanAccent, modifier = Modifier.weight(1.2f))
@@ -6307,6 +6326,7 @@ fun TvHeader(
             text = title,
             style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
             color = TextPrimary,
+            textAlign = TextAlign.Start,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -6378,38 +6398,42 @@ fun TvButton(
     isPrimary: Boolean = true,
     icon: ImageVector? = null,
     focusRequester: FocusRequester? = null,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.07f else 1f,
+        targetValue = if (isFocused && enabled) 1.07f else 1f,
         animationSpec = TvFocusAnimSpec,
         label = "btnScale"
     )
 
     val containerColor = when {
+        !enabled -> DarkSurface.copy(alpha = 0.55f)
         isFocused -> TvFocusBorder
         isPrimary -> ElectricBlue
         else -> DarkSurfaceVariant
     }
     val textColor = when {
+        !enabled -> TextDisabled
         isFocused -> Color.Black
         isPrimary -> Color.White
         else -> TextPrimary
     }
 
-    var baseModifier = modifier.zIndex(if (isFocused) 2f else 0f)
+    var baseModifier = modifier.zIndex(if (isFocused && enabled) 2f else 0f)
     if (focusRequester != null) {
         baseModifier = baseModifier.focusRequester(focusRequester)
     }
 
     Button(
         onClick = onClick,
+        enabled = enabled,
         interactionSource = interactionSource,
         modifier = baseModifier
             .onKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown &&
+                if (enabled && event.type == KeyEventType.KeyDown &&
                     (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.Spacebar)) {
                     if (event.nativeKeyEvent.repeatCount == 0) {
                         onClick()
@@ -6419,11 +6443,19 @@ fun TvButton(
             }
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .border(
-                if (isFocused) 3.dp else 1.dp,
-                if (isFocused) TvFocusBorder else DarkBorder,
+                if (isFocused && enabled) 3.dp else 1.dp,
+                when {
+                    !enabled -> BorderSubtle
+                    isFocused -> TvFocusBorder
+                    else -> BorderStrong
+                },
                 RoundedCornerShape(12.dp)
             ),
-        colors = ButtonDefaults.buttonColors(containerColor = containerColor),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = containerColor,
+            disabledContainerColor = DarkSurface.copy(alpha = 0.55f),
+            disabledContentColor = TextDisabled
+        ),
         shape = RoundedCornerShape(12.dp)
     ) {
         if (icon != null) {
@@ -6552,7 +6584,7 @@ fun TvDeviceRow(
             )
     ) {
         Row(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -6562,7 +6594,7 @@ fun TvDeviceRow(
                     .background(NeonEmerald.copy(alpha = 0.2f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(26.dp))
+                Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(24.dp))
             }
             Spacer(modifier = Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -6574,7 +6606,7 @@ fun TvDeviceRow(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (isFocused) NeonEmerald else NeonEmerald.copy(alpha = 0.2f))
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Text("Connect", color = if (isFocused) Color.Black else NeonEmerald, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
             }
@@ -6682,7 +6714,7 @@ fun TvVideoCard(
                             Icons.Default.Movie,
                             contentDescription = null,
                             tint = CyanAccent.copy(alpha = 0.35f),
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(32.dp)
                         )
                     }
                     if (thumbRequest != null) {
@@ -6699,10 +6731,10 @@ fun TvVideoCard(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .padding(6.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .padding(8.dp)
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(CyanAccent.copy(alpha = 0.95f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
                             Text(
                                 text = "▶ Resume ${playbackProgress!!.formattedPosition}",
@@ -6719,7 +6751,7 @@ fun TvVideoCard(
                                 .align(Alignment.BottomStart)
                                 .padding(8.dp)
                                 .background(ElectricBlue.copy(alpha = 0.88f), RoundedCornerShape(4.dp))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
                             Text(
                                 text = episodeBadge,
@@ -6734,7 +6766,7 @@ fun TvVideoCard(
                             .align(Alignment.BottomEnd)
                             .padding(8.dp)
                             .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
                         Text(item.formattedDuration, style = MaterialTheme.typography.labelSmall, color = Color.White)
                     }
@@ -6896,7 +6928,7 @@ fun TvContinueWatchingCard(
                             Icons.Default.Movie,
                             contentDescription = null,
                             tint = CyanAccent.copy(alpha = 0.35f),
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(32.dp)
                         )
                     }
                     if (thumbRequest != null) {
@@ -6915,7 +6947,7 @@ fun TvContinueWatchingCard(
                             .padding(8.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(CyanAccent.copy(alpha = 0.95f))
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = "▶ Resume • ${record.formattedPosition}",
@@ -6930,7 +6962,7 @@ fun TvContinueWatchingCard(
                             .align(Alignment.BottomEnd)
                             .padding(8.dp)
                             .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
                         Text(record.formattedDuration, style = MaterialTheme.typography.labelSmall, color = Color.White)
                     }
@@ -7027,7 +7059,7 @@ fun TvCategoryCard(
             .border(if (isFocused) 3.dp else 1.dp, if (isFocused) TvFocusBorder else DarkBorder, TvCardShape16)
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier.padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
@@ -7037,7 +7069,7 @@ fun TvCategoryCard(
                     .background(color.copy(alpha = 0.2f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = title, tint = color, modifier = Modifier.size(26.dp))
+                Icon(icon, contentDescription = title, tint = color, modifier = Modifier.size(24.dp))
             }
             Spacer(modifier = Modifier.height(10.dp))
             Text(
@@ -7084,7 +7116,7 @@ fun TvNavPill(
                 onClick = onClick
             )
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(
                 when {
                     isFocused -> ElectricBlue.copy(alpha = 0.55f)
@@ -7093,19 +7125,19 @@ fun TvNavPill(
                 }
             )
             .border(
-                width = if (isFocused) 2.5.dp else if (isSelected) 1.5.dp else 1.dp,
+                width = if (isFocused) 2.5.dp else if (isSelected) 2.dp else 1.dp,
                 color = when {
                     isFocused -> TvFocusBorder
                     isSelected -> CyanAccent
-                    else -> DarkBorder
+                    else -> BorderStrong
                 },
-                shape = RoundedCornerShape(20.dp)
+                shape = RoundedCornerShape(16.dp)
             )
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            icon,
+            if (isSelected) Icons.Default.Check else icon,
             contentDescription = null,
             tint = if (isFocused) Color.White else CyanAccent,
             modifier = Modifier.size(16.dp)
@@ -7116,7 +7148,8 @@ fun TvNavPill(
             color = if (isFocused || isSelected) Color.White else TextPrimary,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (isFocused || isSelected) FontWeight.Bold else FontWeight.Normal,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

@@ -232,10 +232,10 @@ fun InstalledAppsPickerDialog(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
                     .testTag("apps_picker_search_input"),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = CyanAccent,
@@ -249,7 +249,7 @@ fun InstalledAppsPickerDialog(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -349,7 +349,7 @@ fun InstalledAppsPickerDialog(
                                 .fillMaxSize()
                                 .testTag("installed_apps_grid"),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(filteredApps, key = { it.packageName }) { app ->
@@ -382,7 +382,7 @@ fun InstalledAppsPickerDialog(
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -405,14 +405,14 @@ fun InstalledAppsPickerDialog(
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             OutlinedButton(
                                 onClick = {
                                     onAddToQueue(selectedList)
                                     onDismiss()
                                 },
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(50.dp)
@@ -428,7 +428,7 @@ fun InstalledAppsPickerDialog(
                                     onDismiss()
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .weight(1.4f)
                                     .height(50.dp)
@@ -482,14 +482,14 @@ private fun InstalledAppGridTile(
                 scaleX = tileScale
                 scaleY = tileScale
             }
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(
                 if (isSelected) NeonEmerald.copy(alpha = 0.14f) else Color.Transparent
             )
             .border(
                 width = if (isSelected) 1.5.dp else 0.dp,
                 color = if (isSelected) NeonEmerald else Color.Transparent,
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(12.dp)
             )
             .clickable(onClick = onToggle)
             .padding(horizontal = 4.dp, vertical = 8.dp)
@@ -504,12 +504,12 @@ private fun InstalledAppGridTile(
             Box(
                 modifier = Modifier
                     .size(56.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(DarkSurfaceCard)
                     .border(
                         width = if (isSelected) 1.5.dp else 1.dp,
                         color = if (isSelected) NeonEmerald.copy(alpha = 0.8f) else DarkBorder.copy(alpha = 0.7f),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(12.dp)
                     ),
                 contentAlignment = Alignment.Center
             ) {
@@ -521,15 +521,15 @@ private fun InstalledAppGridTile(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(3.dp)
-                            .clip(RoundedCornerShape(11.dp))
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(12.dp))
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Default.Android,
                         contentDescription = app.appName,
                         tint = NeonEmerald,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(32.dp)
                     )
                 }
             }

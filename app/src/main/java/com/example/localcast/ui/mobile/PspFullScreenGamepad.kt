@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -88,6 +89,7 @@ import com.example.ui.theme.PspDpadPressed
 import com.example.ui.theme.PspDpadSlate
 import com.example.ui.theme.PspSquarePink
 import com.example.ui.theme.PspTriangleGreen
+import com.example.ui.theme.SurfaceOverlay
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
@@ -225,11 +227,7 @@ fun FullScreenHorizontalPspGamepad(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(Color(0xFF121C2E), DarkSurface, DarkBackground)
-                )
-            )
+            .background(DarkBackground)
             .windowInsetsPadding(WindowInsets.displayCutout)
             .padding(horizontal = 8.dp, vertical = 6.dp)
             .testTag("psp_fullscreen_container")
@@ -377,7 +375,7 @@ fun FullScreenHorizontalPspGamepad(
                         PspHudButtonId.CIRCLE,
                         PspHudButtonId.SQUARE,
                         PspHudButtonId.TRIANGLE -> CircleShape
-                        else -> RoundedCornerShape(14.dp)
+                        else -> RoundedCornerShape(12.dp)
                     }
                     Box(
                         modifier = Modifier
@@ -463,9 +461,9 @@ fun FullScreenHorizontalPspGamepad(
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(DarkSurfaceCard.copy(alpha = 0.88f))
-                    .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+                    .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
                     .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -539,6 +537,7 @@ fun FullScreenHorizontalPspGamepad(
                 // Quick Home button for TV
                 Box(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .size(32.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(DarkSurfaceVariant)
@@ -553,6 +552,7 @@ fun FullScreenHorizontalPspGamepad(
                 // Edit HUD Button (Enters Free Fire HUD Editor)
                 Row(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .height(32.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(DarkSurfaceVariant)
@@ -567,13 +567,14 @@ fun FullScreenHorizontalPspGamepad(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Default.Tune, contentDescription = "Edit HUD", tint = CyanAccent, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Default.Tune, contentDescription = "Edit HUD", tint = CyanAccent, modifier = Modifier.size(16.dp))
                     Text("Edit HUD", color = CyanAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
 
                 // Exit Full Screen
                 Row(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .height(32.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(CyanAccent.copy(alpha = 0.16f))
@@ -601,9 +602,9 @@ fun FullScreenHorizontalPspGamepad(
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xE60B111C))
-                    .border(1.dp, NeonEmerald.copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SurfaceOverlay)
+                    .border(1.dp, NeonEmerald.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
                     .padding(horizontal = 16.dp, vertical = 7.dp)
             ) {
                 Text(
@@ -863,9 +864,9 @@ private fun HudDirArm(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (isPressed) CyanAccent.copy(alpha = 0.35f) else PspDpadSlate)
-            .border(1.dp, if (isPressed) CyanAccent else PspDpadPressed, RoundedCornerShape(10.dp))
+            .border(1.dp, if (isPressed) CyanAccent else PspDpadPressed, RoundedCornerShape(12.dp))
             .pspHoldGesture(
                 enabled = isPlayInteractive,
                 onPressedChange = { isPressed = it },
@@ -1061,9 +1062,9 @@ private fun HudShoulderControl(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (isPressed) accent.copy(alpha = 0.32f) else PspDpadSlate.copy(alpha = 0.92f))
-            .border(if (isPressed) 2.dp else 1.5.dp, accent.copy(alpha = if (isPressed) 0.95f else 0.5f), RoundedCornerShape(14.dp))
+            .border(if (isPressed) 2.dp else 1.5.dp, accent.copy(alpha = if (isPressed) 0.95f else 0.5f), RoundedCornerShape(12.dp))
             .pspHoldGesture(
                 enabled = isPlayInteractive,
                 onPressedChange = { isPressed = it },
