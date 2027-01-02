@@ -54,9 +54,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -90,6 +87,8 @@ import com.example.localcast.transfer.QueuedSendFile
 import com.example.localcast.transfer.SharedFileCategory
 import com.example.localcast.ui.browser.GoogleBrowserScreen
 import com.example.localcast.ui.common.DeviceSetupScreen
+import com.example.localcast.ui.components.GlowNavTab
+import com.example.localcast.ui.components.GlowTrailNavigationBar
 import com.example.localcast.ui.components.LocalCastHeader
 import com.example.localcast.ui.mobile.MobileConnectTvScreen
 import com.example.localcast.ui.mobile.MobileConnectionsScreen
@@ -529,103 +528,66 @@ fun LocalCastApp(
         },
         bottomBar = {
             if (showChrome) {
-                NavigationBar(
-                    containerColor = DarkSurface,
-                    tonalElevation = AppElevation.high,
-                    modifier = Modifier.navigationBarsPadding()
-                ) {
-                    val isHome = mobileScreen == MobileScreen.DASHBOARD
-                    val isMedia = mobileScreen in setOf(
-                        MobileScreen.VIDEOS,
-                        MobileScreen.PHOTOS,
-                        MobileScreen.MUSIC,
-                        MobileScreen.ALL_FILES,
-                        MobileScreen.FILE_ACCESS
-                    )
-                    val isConnect = mobileScreen in setOf(
-                        MobileScreen.CONNECT_TV,
-                        MobileScreen.CONNECTIONS,
-                        MobileScreen.SHARE_FILE,
-                        MobileScreen.DIAGNOSTICS
-                    )
-                    val isSettings = mobileScreen in setOf(
-                        MobileScreen.SETTINGS,
-                        MobileScreen.TRANSFER
-                    )
-
-                    NavigationBarItem(
-                        selected = isHome,
-                        onClick = { viewModel.navigateMobile(MobileScreen.DASHBOARD) },
-                        icon = {
-                            Icon(
-                                imageVector = if (isHome) Icons.Filled.Home else Icons.Outlined.Home,
-                                contentDescription = "Home"
-                            )
-                        },
-                        label = { Text("Home", fontSize = 11.sp) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Color.White,
-                            selectedTextColor = CyanAccent,
-                            indicatorColor = ElectricBlue,
-                            unselectedIconColor = TextMuted,
-                            unselectedTextColor = TextMuted
-                        )
-                    )
-                    NavigationBarItem(
-                        selected = isMedia,
-                        onClick = { viewModel.navigateMobile(MobileScreen.VIDEOS) },
-                        icon = {
-                            Icon(
-                                imageVector = if (isMedia) Icons.Filled.Folder else Icons.Outlined.Folder,
-                                contentDescription = "Media"
-                            )
-                        },
-                        label = { Text("Media", fontSize = 11.sp) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Color.White,
-                            selectedTextColor = CyanAccent,
-                            indicatorColor = ElectricBlue,
-                            unselectedIconColor = TextMuted,
-                            unselectedTextColor = TextMuted
-                        )
-                    )
-                    NavigationBarItem(
-                        selected = isConnect,
-                        onClick = { viewModel.navigateMobile(MobileScreen.CONNECT_TV) },
-                        icon = {
-                            Icon(
-                                imageVector = if (isConnect) Icons.Filled.CastConnected else Icons.Outlined.Cast,
-                                contentDescription = "Connect"
-                            )
-                        },
-                        label = { Text("Connect", fontSize = 11.sp) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Color.White,
-                            selectedTextColor = CyanAccent,
-                            indicatorColor = ElectricBlue,
-                            unselectedIconColor = TextMuted,
-                            unselectedTextColor = TextMuted
-                        )
-                    )
-                    NavigationBarItem(
-                        selected = isSettings,
-                        onClick = { viewModel.navigateMobile(MobileScreen.SETTINGS) },
-                        icon = {
-                            Icon(
-                                imageVector = if (isSettings) Icons.Filled.Settings else Icons.Outlined.Settings,
-                                contentDescription = "Settings"
-                            )
-                        },
-                        label = { Text("Settings", fontSize = 11.sp) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Color.White,
-                            selectedTextColor = CyanAccent,
-                            indicatorColor = ElectricBlue,
-                            unselectedIconColor = TextMuted,
-                            unselectedTextColor = TextMuted
+                val isHome = mobileScreen == MobileScreen.DASHBOARD
+                val isMedia = mobileScreen in setOf(
+                    MobileScreen.VIDEOS,
+                    MobileScreen.PHOTOS,
+                    MobileScreen.MUSIC,
+                    MobileScreen.ALL_FILES,
+                    MobileScreen.FILE_ACCESS
+                )
+                val isConnect = mobileScreen in setOf(
+                    MobileScreen.CONNECT_TV,
+                    MobileScreen.CONNECTIONS,
+                    MobileScreen.SHARE_FILE,
+                    MobileScreen.DIAGNOSTICS
+                )
+                val isSettings = mobileScreen in setOf(
+                    MobileScreen.SETTINGS,
+                    MobileScreen.TRANSFER
+                )
+                val selectedTabIndex = when {
+                    isMedia -> 1
+                    isConnect -> 2
+                    isSettings -> 3
+                    else -> 0
+                }
+                val navTabs = remember(viewModel) {
+                    listOf(
+                        GlowNavTab(
+                            label = "Home",
+                            selectedIcon = Icons.Filled.Home,
+                            unselectedIcon = Icons.Outlined.Home,
+                            testTag = "nav_tab_home",
+                            onClick = { viewModel.navigateMobile(MobileScreen.DASHBOARD) }
+                        ),
+                        GlowNavTab(
+                            label = "Media",
+                            selectedIcon = Icons.Filled.Folder,
+                            unselectedIcon = Icons.Outlined.Folder,
+                            testTag = "nav_tab_media",
+                            onClick = { viewModel.navigateMobile(MobileScreen.VIDEOS) }
+                        ),
+                        GlowNavTab(
+                            label = "Connect",
+                            selectedIcon = Icons.Filled.CastConnected,
+                            unselectedIcon = Icons.Outlined.Cast,
+                            testTag = "nav_tab_connect",
+                            onClick = { viewModel.navigateMobile(MobileScreen.CONNECT_TV) }
+                        ),
+                        GlowNavTab(
+                            label = "Settings",
+                            selectedIcon = Icons.Filled.Settings,
+                            unselectedIcon = Icons.Outlined.Settings,
+                            testTag = "nav_tab_settings",
+                            onClick = { viewModel.navigateMobile(MobileScreen.SETTINGS) }
                         )
                     )
                 }
+                GlowTrailNavigationBar(
+                    tabs = navTabs,
+                    selectedIndex = selectedTabIndex
+                )
             }
         }
     ) { innerPadding ->

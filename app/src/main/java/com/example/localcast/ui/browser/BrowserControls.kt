@@ -115,7 +115,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -911,14 +910,21 @@ fun TvMouseCursorOverlay(
     isClicking: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val arrowPath = remember { Path() }
+    val shadowPath = remember { Path() }
+    val lastPathWidth = remember { FloatArray(1) { -1f } }
+
     Box(
         modifier = modifier.fillMaxSize()
     ) {
-        // Visual click ripple circle at hotspot
+        // Visual click ripple circle at hotspot (GPU-translated, zero relayout)
         if (isClicking) {
             Box(
                 modifier = Modifier
-                    .offset { IntOffset((cursorXProvider() - 22f).toInt(), (cursorYProvider() - 22f).toInt()) }
+                    .graphicsLayer {
+                        translationX = cursorXProvider() - 22.dp.toPx()
+                        translationY = cursorYProvider() - 22.dp.toPx()
+                    }
                     .size(44.dp)
                     .clip(CircleShape)
                     .background(CyanAccent.copy(alpha = 0.4f))
@@ -926,37 +932,40 @@ fun TvMouseCursorOverlay(
             )
         }
 
-        // PC-style Mouse Pointer Arrow Canvas
+        // PC-style Mouse Pointer Arrow Canvas (GPU-translated with cached Path geometry)
         Canvas(
             modifier = Modifier
-                .offset { IntOffset(cursorXProvider().toInt(), cursorYProvider().toInt()) }
+                .graphicsLayer {
+                    translationX = cursorXProvider()
+                    translationY = cursorYProvider()
+                }
                 .size(34.dp)
         ) {
             val scale = size.width / 32f
+            if (lastPathWidth[0] != size.width) {
+                lastPathWidth[0] = size.width
+                arrowPath.reset()
+                arrowPath.moveTo(0f * scale, 0f * scale)
+                arrowPath.lineTo(0f * scale, 25f * scale)
+                arrowPath.lineTo(6.5f * scale, 19f * scale)
+                arrowPath.lineTo(11f * scale, 29f * scale)
+                arrowPath.lineTo(15.5f * scale, 27f * scale)
+                arrowPath.lineTo(11f * scale, 17f * scale)
+                arrowPath.lineTo(19f * scale, 17f * scale)
+                arrowPath.close()
 
-            // Precise arrow cursor geometry
-            val path = Path().apply {
-                moveTo(0f * scale, 0f * scale)
-                lineTo(0f * scale, 25f * scale)
-                lineTo(6.5f * scale, 19f * scale)
-                lineTo(11f * scale, 29f * scale)
-                lineTo(15.5f * scale, 27f * scale)
-                lineTo(11f * scale, 17f * scale)
-                lineTo(19f * scale, 17f * scale)
-                close()
+                shadowPath.reset()
+                shadowPath.moveTo(1.5f * scale, 1.5f * scale)
+                shadowPath.lineTo(1.5f * scale, 26.5f * scale)
+                shadowPath.lineTo(8f * scale, 20.5f * scale)
+                shadowPath.lineTo(12.5f * scale, 30.5f * scale)
+                shadowPath.lineTo(17f * scale, 28.5f * scale)
+                shadowPath.lineTo(12.5f * scale, 18.5f * scale)
+                shadowPath.lineTo(20.5f * scale, 18.5f * scale)
+                shadowPath.close()
             }
 
             // Drop shadow for visibility on light websites
-            val shadowPath = Path().apply {
-                moveTo(1.5f * scale, 1.5f * scale)
-                lineTo(1.5f * scale, 26.5f * scale)
-                lineTo(8f * scale, 20.5f * scale)
-                lineTo(12.5f * scale, 30.5f * scale)
-                lineTo(17f * scale, 28.5f * scale)
-                lineTo(12.5f * scale, 18.5f * scale)
-                lineTo(20.5f * scale, 18.5f * scale)
-                close()
-            }
             drawPath(
                 path = shadowPath,
                 color = Color.Black.copy(alpha = 0.6f),
@@ -965,7 +974,7 @@ fun TvMouseCursorOverlay(
 
             // Outer dark bold border
             drawPath(
-                path = path,
+                path = arrowPath,
                 color = Color.Black,
                 style = Stroke(
                     width = 4.5f * scale,
@@ -976,7 +985,7 @@ fun TvMouseCursorOverlay(
 
             // Cyan accent outline for high TV visibility
             drawPath(
-                path = path,
+                path = arrowPath,
                 color = TvFocusBorder,
                 style = Stroke(
                     width = 2.5f * scale,
@@ -987,7 +996,7 @@ fun TvMouseCursorOverlay(
 
             // Crisp white inner fill
             drawPath(
-                path = path,
+                path = arrowPath,
                 color = Color.White,
                 style = Fill
             )

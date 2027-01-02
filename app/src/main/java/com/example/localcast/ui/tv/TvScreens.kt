@@ -3989,7 +3989,7 @@ fun TvVideoPlayerScreen(
             }
         }
 
-        // YouTube-Style Curved Dome + Ripple + Wave Chevrons Skip Effect Overlay
+        // Clean Minimal Frosted-Pill TV Skip Indicator Overlay
         val tvTargetTimeText = seekTargetPreviewMs?.let { targetMs ->
             val tSec = (targetMs / 1000L).coerceAtLeast(0L)
             val dSec = (durationMs / 1000L).coerceAtLeast(0L)

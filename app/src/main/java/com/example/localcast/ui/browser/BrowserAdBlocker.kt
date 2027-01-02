@@ -1,5 +1,6 @@
 package com.example.localcast.ui.browser
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -34,7 +35,8 @@ object BrowserAdBlocker {
     private const val TAG = "BrowserAdBlocker"
     private const val CACHE_FILE_NAME = "brave_shield_domains_v2.txt"
     private const val CACHE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
-    private const val MAX_DYNAMIC_DOMAINS = 90_000
+    private const val MAX_DYNAMIC_DOMAINS = 60_000
+    private const val MAX_DYNAMIC_DOMAINS_LOW_RAM = 25_000
 
     private val dynamicLoadStarted = AtomicBoolean(false)
     private val dynamicBlockedDomains: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -54,10 +56,12 @@ object BrowserAdBlocker {
             .build()
     }
 
-    // Reliable, fast, low-false-positive public plain-text ad/tracker/popup filter lists
+    // Reliable, fast, low-false-positive public plain-text ad/tracker/popup filter lists (with CDN mirrors)
     private val remoteFilterListUrls = listOf(
         "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=plain&showintro=0&mimetype=plaintext",
         "https://adaway.org/hosts.txt",
+        "https://raw.githubusercontent.com/anudeepND/blacklist/master/adservers.txt",
+        "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/domains/light.txt",
         "https://small.oisd.nl/domainswild"
     )
 
@@ -339,18 +343,114 @@ object BrowserAdBlocker {
         "amplitude.com",
         "branch.io",
         "appsflyer.com",
-        "adjust.com"
+        "adjust.com",
+        // Extra rotating popunder, video-ad & Indian betting/rummy networks
+        "exdynsrv.com",
+        "mnaspm.com",
+        "xlirdr.com",
+        "xlviiirdr.com",
+        "rmhfrtnd.com",
+        "onclckmn.com",
+        "onclckinpg.com",
+        "boudja.com",
+        "pubfuture.com",
+        "pubadx.one",
+        "pub.network",
+        "bidgear.com",
+        "adtelligent.com",
+        "vidverto.io",
+        "targetvideo.com",
+        "gumgum.com",
+        "seedtag.com",
+        "ogury.com",
+        "showheroes.com",
+        "yellowblue.io",
+        "3lift.com",
+        "connect.facebook.net",
+        "analytics.tiktok.com",
+        "ads-twitter.com",
+        "ads.linkedin.com",
+        "ads.pinterest.com",
+        "ads.reddit.com",
+        "ads.snapchat.com",
+        "mc.yandex.ru",
+        "an.yandex.ru",
+        "yandexadexchange.net",
+        "upskittyan.com",
+        "gloaphoo.net",
+        "deqik.com",
+        "vemtoutcheeg.com",
+        "dolohen.com",
+        "groleegni.net",
+        "tzegilo.com",
+        "whoursie.com",
+        "grunoaph.net",
+        "steepto.com",
+        "profitabledisplaynetwork.com",
+        "highcpmgate.com",
+        "wayfarerorthodox.com",
+        "darnobedience.com",
+        "skinnydeception.com",
+        "spoilslurping.com",
+        "bizarrepondering.com",
+        "dolefulunbiased.com",
+        "bluetailcoat.com",
+        "waisthood.com",
+        "blossomrefuse.com",
+        "reminiscentcap.com",
+        "labadena.com",
+        "preferencenotification.com",
+        "lotame.com",
+        "crwdcntrl.net",
+        "liveramp.com",
+        "id5-sync.com",
+        "inmobi.com",
+        "fyber.com",
+        "smaato.net",
+        "fundingchoicesmessages.google.com",
+        "adtrafficquality.google",
+        "lotus365.com",
+        "lotus365.in",
+        "lotus365.blue",
+        "skyexchange.com",
+        "diamondexch.com",
+        "reddybook.com",
+        "mahadevbook.com",
+        "cricbet99.com",
+        "winbuzz.in",
+        "fairplay24.in",
+        "kheloyar.net",
+        "yolo247.com",
+        "stake.ac",
+        "stake.games",
+        "bcgame.im",
+        "duelbits.com",
+        "shuffle.com",
+        "gamdom.com",
+        "1xbit.com",
+        "melbet.org",
+        "mostbet.org",
+        "betbazar.com",
+        "pm-bet.com",
+        "pari-match.in",
+        "1win.xyz",
+        "1win.top",
+        "4rabet.xyz",
+        "4rabet.pro"
     )
 
     // Keywords catching rotating clone domains of betting/casino/popunder advertisers (e.g. parimatch-xyz123.shop)
     private val blockedBrandKeywords = Regex(
-        "(parimatch|pari-match|1xbet|1x-bet|1win|mostbet|melbet|4rabet|fourrabet|pin-?up\\.|dafabet|betway|bet365|linebet|megapari|baterybet|rajabets|roobet|bc\\.game|fairplay|mahadevbook|casinodays|leovegas|jeetwin|crickex|khelraja|indibet|fun88|paripesa|22bet|betwinner|10cric|jungleerummy|rummycircle|rummyculture|aviator-?game|stripchat|chaturbate|bongacams|livejasmin|jerkmate|popunder|popads|popcash|adsterra|exoclick|clickadu|monetag|propellerads|admaven|hilltopads|highperformanceformat|effectivegatecpm|profitableratecpm)",
+        "(parimatch|pari-match|1xbet|1x-bet|1win|mostbet|melbet|4rabet|fourrabet|pin-?up\\.|dafabet|betway|bet365|linebet|megapari|baterybet|rajabets|roobet|bc\\.game|fairplay|mahadevbook|lotus365|skyexchange|diamondexch|reddybook|cricbet99|winbuzz|kheloyar|yolo247|betbazar|casinodays|leovegas|jeetwin|crickex|khelraja|indibet|fun88|paripesa|22bet|betwinner|10cric|jungleerummy|rummycircle|rummyculture|aviator|stripchat|chaturbate|bongacams|livejasmin|jerkmate|popunder|popads|popcash|popmyads|adcash|adsterra|exoclick|exdynsrv|magsrv|pemsrv|realsrv|tsyndicate|clickadu|monetag|propellerads|admaven|onclck|hilltopads|galaksion|richads|evadav|adskeeper|bidgear|vidoomy|aniview|connatix|springserve|highperformanceformat|effectivegatecpm|profitableratecpm|topcreativeformat|highcpm|fundingchoices|imasdk|doubleclick|googlesyndication|googleadservices)",
         RegexOption.IGNORE_CASE
     )
 
-    // Disposable TLDs heavily abused by popunder redirect gateways when bouncing cross-origin
+    // Disposable TLDs heavily abused by popunder redirect gateways when bouncing cross-origin via 301/302
     private val suspiciousRedirectTlds: Set<String> = hashSetOf(
-        "cfd", "sbs", "rest", "icu", "monster", "buzz", "click", "top", "cam", "cyou", "lat", "bond", "qpon", "quest", "skin", "vip", "bet", "casino"
+        "cfd", "sbs", "rest", "icu", "monster", "buzz", "click", "top", "cam", "cyou", "lat", "bond",
+        "qpon", "quest", "skin", "vip", "bet", "casino", "xyz", "shop", "site", "online", "fun",
+        "space", "store", "club", "live", "info", "lol", "link", "pw", "ws", "tk", "ml", "ga", "cf",
+        "gq", "win", "bid", "work", "party", "gdn", "mom", "tokyo", "blue"
     )
 
     // Safe hosts we NEVER block so search, login, CAPTCHA, CDNs & videos keep working
@@ -390,26 +490,33 @@ object BrowserAdBlocker {
         Regex("/ad_status\\.js", RegexOption.IGNORE_CASE),
         Regex("/adsbygoogle\\.js", RegexOption.IGNORE_CASE),
         Regex("/ima3\\.js", RegexOption.IGNORE_CASE),
-        Regex("/vast(?:\\.xml|\\?)", RegexOption.IGNORE_CASE),
-        Regex("/vpaid(?:\\.js|\\?)", RegexOption.IGNORE_CASE),
+        Regex("/vast(?:\\.xml|\\?|/|\\.js)", RegexOption.IGNORE_CASE),
+        Regex("/vpaid(?:\\.js|\\?|/)", RegexOption.IGNORE_CASE),
         Regex("/popunder(?:\\.|/|\\?|-|_)", RegexOption.IGNORE_CASE),
         Regex("/pop(?:up|js)?\\.js(?:\\?|$)", RegexOption.IGNORE_CASE),
         Regex("/prebid(?:\\.|/|\\?|-|_)", RegexOption.IGNORE_CASE),
         Regex("/adserver/", RegexOption.IGNORE_CASE),
         Regex("/adframe(?:\\.|/|\\?)", RegexOption.IGNORE_CASE),
         Regex("/afu\\.php", RegexOption.IGNORE_CASE),
-        Regex("/ads/(?:banner|popup|video|preroll|midroll|overlay)", RegexOption.IGNORE_CASE),
+        Regex("/ads/(?:banner|popup|video|preroll|midroll|postroll|overlay|interstitial)", RegexOption.IGNORE_CASE),
+        Regex("/(?:preroll|midroll|postroll|ad_break|video-?ad|vast-?ad)/", RegexOption.IGNORE_CASE),
         Regex("/fuckadblock|blockadblock|adblock(?:er)?-detect|anti-?adblock", RegexOption.IGNORE_CASE),
-        Regex("(?:\\?|&)(?:ad_?type|adformat|zoneid|clickid|subid|popunder|banner_id)=", RegexOption.IGNORE_CASE)
+        Regex("(?:\\?|&)(?:ad_?type|adformat|zoneid|zone_id|clickid|click_id|subid|sub_id|popunder|banner_id|aff_id|affid|btag)=", RegexOption.IGNORE_CASE)
+    )
+
+    // Video ad media URL pattern checked BEFORE allowing real movie/video segments
+    private val blockedVideoAdPathPattern = Regex(
+        "/(?:ads|adserver|preroll|midroll|postroll|ad_break|video-?ad|vast-?ad|commercials?)/(?:[^?#]*\\.(?:mp4|m3u8|webm|mpd|ts|m4s)|.*)",
+        RegexOption.IGNORE_CASE
     )
 
     private val popupRedirectQueryPattern = Regex(
-        "(?:\\?|&)(?:clickid|click_id|zoneid|zone_id|subid|sub_id|aff_id|affid|campaign_id|banner_id|popunder|ad_id|pub_id|btag|utm_source=pop|utm_medium=pop)=",
+        "(?:\\?|&)(?:clickid|click_id|zoneid|zone_id|subid|sub_id|aff_id|affid|campaign_id|banner_id|popunder|ad_id|pub_id|btag|offer_id|source_id|utm_source=pop|utm_medium=pop)=",
         RegexOption.IGNORE_CASE
     )
 
     private val popupRedirectPathPattern = Regex(
-        "/(?:afu\\.php|popunder|click\\.php|redirect\\.php|go\\.php|out\\.php|track/click|lp/casino|lp/aviator|bonus/ipl|promo/bet)",
+        "/(?:afu\\.php|popunder|click\\.php|redirect\\.php|go\\.php|out\\.php|track/click|lp/casino|lp/aviator|bonus/ipl|promo/bet|casino/|sportsbook/)",
         RegexOption.IGNORE_CASE
     )
 
@@ -431,23 +538,34 @@ object BrowserAdBlocker {
     /**
      * Loads cached real community ad-block filter lists immediately, then refreshes once every 24h.
      */
+    private fun resolveMaxDynamicDomains(context: Context): Int {
+        return try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            if (am?.isLowRamDevice == true) MAX_DYNAMIC_DOMAINS_LOW_RAM else MAX_DYNAMIC_DOMAINS
+        } catch (_: Throwable) {
+            MAX_DYNAMIC_DOMAINS_LOW_RAM
+        }
+    }
+
     suspend fun ensureFilterListsLoaded(context: Context) {
         if (!dynamicLoadStarted.compareAndSet(false, true)) return
+        val appContext = context.applicationContext
+        val maxDomains = resolveMaxDynamicDomains(appContext)
         withContext(Dispatchers.IO) {
             try {
-                val cacheFile = File(context.filesDir, CACHE_FILE_NAME)
+                val cacheFile = File(appContext.filesDir, CACHE_FILE_NAME)
                 if (cacheFile.exists() && cacheFile.length() > 10_000L) {
-                    val count = loadDomainsFromFile(cacheFile)
-                    Log.i(TAG, "Loaded $count cached Brave Shield domains")
+                    val count = loadDomainsFromFile(cacheFile, maxDomains)
+                    Log.i(TAG, "Loaded $count cached Brave Shield domains (cap=$maxDomains)")
                     if (System.currentTimeMillis() - cacheFile.lastModified() < CACHE_MAX_AGE_MS) {
                         loadedRuleCount = blockedDomainSuffixes.size + dynamicBlockedDomains.size
                         return@withContext
                     }
                 }
 
-                val collected = HashSet<String>(50_000)
+                val collected = HashSet<String>(maxDomains.coerceAtMost(25_000))
                 for (url in remoteFilterListUrls) {
-                    if (collected.size >= MAX_DYNAMIC_DOMAINS) break
+                    if (collected.size >= maxDomains) break
                     try {
                         val req = Request.Builder()
                             .url(url)
@@ -457,7 +575,7 @@ object BrowserAdBlocker {
                             if (resp.isSuccessful) {
                                 resp.body?.charStream()?.buffered()?.useLines { lines ->
                                     for (rawLine in lines) {
-                                        if (collected.size >= MAX_DYNAMIC_DOMAINS) break
+                                        if (collected.size >= maxDomains) break
                                         val domain = parseFilterDomainLine(rawLine) ?: continue
                                         if (!hostMatches(domain, safeHostSuffixes)) {
                                             collected.add(domain)
@@ -472,7 +590,10 @@ object BrowserAdBlocker {
                 }
 
                 if (collected.isNotEmpty()) {
-                    dynamicBlockedDomains.addAll(collected)
+                    for (d in collected) {
+                        if (dynamicBlockedDomains.size >= maxDomains) break
+                        dynamicBlockedDomains.add(d)
+                    }
                     loadedRuleCount = blockedDomainSuffixes.size + dynamicBlockedDomains.size
                     runCatching {
                         cacheFile.bufferedWriter().use { w ->
@@ -482,9 +603,14 @@ object BrowserAdBlocker {
                             }
                         }
                     }
+                    collected.clear()
                     Log.i(TAG, "Updated Brave Shield list: ${dynamicBlockedDomains.size} live domains")
                 } else {
                     loadedRuleCount = blockedDomainSuffixes.size + dynamicBlockedDomains.size
+                    if (dynamicBlockedDomains.isEmpty()) {
+                        // Allow retry on next browser open when offline / ISP temporarily blocked filter lists
+                        dynamicLoadStarted.set(false)
+                    }
                 }
             } catch (e: Throwable) {
                 Log.w(TAG, "Filter list loader error: ${e.message}")
@@ -493,7 +619,7 @@ object BrowserAdBlocker {
         }
     }
 
-    private fun loadDomainsFromFile(file: File): Int {
+    private fun loadDomainsFromFile(file: File, maxDomains: Int = MAX_DYNAMIC_DOMAINS): Int {
         var added = 0
         runCatching {
             file.bufferedReader().useLines { lines ->
@@ -501,7 +627,7 @@ object BrowserAdBlocker {
                     val d = line.trim().lowercase()
                     if (d.isNotEmpty() && d.contains('.') && !d.startsWith("#")) {
                         if (dynamicBlockedDomains.add(d)) added++
-                        if (dynamicBlockedDomains.size >= MAX_DYNAMIC_DOMAINS) break
+                        if (dynamicBlockedDomains.size >= maxDomains) break
                     }
                 }
             }
@@ -576,12 +702,27 @@ object BrowserAdBlocker {
     }
 
     private fun isSafeWhitelisted(host: String, url: String): Boolean {
-        if (host.equals("imasdk.googleapis.com", ignoreCase = true)) return false
-        if (host.equals("pagead2.googlesyndication.com", ignoreCase = true)) return false
-        if (host.equals("googleadservices.com", ignoreCase = true) || host.endsWith(".googleadservices.com", ignoreCase = true)) return false
-        if (host.equals("doubleclick.net", ignoreCase = true) || host.endsWith(".doubleclick.net", ignoreCase = true)) return false
+        val h = host.lowercase()
+        if (h == "imasdk.googleapis.com" ||
+            h == "pagead2.googlesyndication.com" ||
+            h == "fundingchoicesmessages.google.com" ||
+            h == "adservice.google.com" ||
+            h == "adservice.google.co.in" ||
+            h == "ads.google.com" ||
+            h == "pagead2.googleadservices.com" ||
+            h == "googleadservices.com" || h.endsWith(".googleadservices.com") ||
+            h == "doubleclick.net" || h.endsWith(".doubleclick.net") ||
+            h == "adtrafficquality.google" || h.endsWith(".adtrafficquality.google")
+        ) {
+            return false
+        }
         if (url.contains("/recaptcha", ignoreCase = true)) return true
-        if (url.contains("/pagead/", ignoreCase = true) || url.contains("/api/stats/ads", ignoreCase = true) || url.contains("/get_midroll_info", ignoreCase = true)) {
+        if (url.contains("/pagead/", ignoreCase = true) ||
+            url.contains("/api/stats/ads", ignoreCase = true) ||
+            url.contains("/get_midroll_info", ignoreCase = true) ||
+            url.contains("/youtubei/v1/player/ad_break", ignoreCase = true) ||
+            url.contains("/ptracking", ignoreCase = true)
+        ) {
             return false
         }
         return hostMatches(host, safeHostSuffixes)
@@ -615,15 +756,20 @@ object BrowserAdBlocker {
 
         if (isMainFrame) {
             if (isRecentlyAllowedByUser(host)) return false
-            return isBlockedHost(host) || popupRedirectPathPattern.containsMatchIn(rawUrl)
+            return isBlockedHost(host) ||
+                popupRedirectPathPattern.containsMatchIn(rawUrl) ||
+                popupRedirectQueryPattern.containsMatchIn(rawUrl)
         }
 
         if (isBlockedHost(host)) return true
 
-        // Allow genuine video playback segments unless served from a blocked ad domain above
+        val pathAndQuery = (uri.encodedPath.orEmpty()) + (uri.encodedQuery?.let { "?$it" }.orEmpty())
+        // Block video ad segments (preroll/midroll/vast/ad_break) BEFORE allowing real movie streams
+        if (blockedVideoAdPathPattern.containsMatchIn(pathAndQuery)) return true
+
+        // Allow genuine video playback segments unless served from a blocked ad domain or ad path above
         if (looksLikeRealMediaSegment(rawUrl)) return false
 
-        val pathAndQuery = (uri.encodedPath.orEmpty()) + (uri.encodedQuery?.let { "?$it" }.orEmpty())
         return blockedSubresourcePatterns.any { it.containsMatchIn(pathAndQuery) }
     }
 
@@ -685,6 +831,38 @@ object BrowserAdBlocker {
     }
 
     /**
+     * Clean dark blocked notice page returned when a main-frame ad/betting URL is stopped
+     * via shouldInterceptRequest (avoids showing a confusing blank white screen).
+     */
+    fun buildBlockedMainFrameResponse(rawUrl: String?): WebResourceResponse {
+        val safeHost = extractHost(rawUrl)?.replace("<", "")?.replace(">", "") ?: "ad page"
+        val html = """
+            <!DOCTYPE html>
+            <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>
+            body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0b1120;color:#e2e8f0;font-family:sans-serif;text-align:center;padding:24px;box-sizing:border-box;}
+            .card{max-width:420px;background:#111827;border:1px solid #10b981;border-radius:16px;padding:24px;}
+            h2{margin:0 0 8px;color:#34d399;font-size:20px;}
+            p{margin:0 0 18px;color:#94a3b8;font-size:14px;word-break:break-word;}
+            button{background:#10b981;color:#052e16;border:none;border-radius:10px;padding:12px 24px;font-weight:700;font-size:15px;cursor:pointer;}
+            </style></head>
+            <body><div class="card">
+            <h2>Ad / Popup Blocked</h2>
+            <p>LocalCast Shield blocked <b>$safeHost</b>.</p>
+            <button onclick="history.back()">Go Back</button>
+            </div></body></html>
+        """.trimIndent()
+        return WebResourceResponse(
+            "text/html",
+            "UTF-8",
+            200,
+            "OK",
+            mapOf("Cache-Control" to "no-store"),
+            ByteArrayInputStream(html.toByteArray(Charsets.UTF_8))
+        )
+    }
+
+    /**
      * Returns a stealth HTTP 200 empty response matching the requested resource type
      * so anti-adblock checks don't observe blocked network errors.
      */
@@ -738,10 +916,16 @@ object BrowserAdBlocker {
                 window.__lcBraveShieldInjected = true;
                 window.__lcBraveShieldActive = true;
 
-                var lcAdUrlRe = /(parimatch|pari-match|1xbet|1x-bet|1win|mostbet|melbet|4rabet|pin-?up|dafabet|betway|bet365|linebet|megapari|batery|rajabets|roobet|bc\.game|fairplay|casinodays|leovegas|jeetwin|crickex|khelraja|indibet|fun88|paripesa|22bet|betwinner|10cric|jungleerummy|rummycircle|aviator|popads|popcash|propeller|adsterra|exoclick|juicyads|trafficjunky|clickadu|monetag|admaven|onclick|hilltopads|doubleclick|googlesyndication|googleadservices|tsyndicate|adcash|highperformanceformat|effectivegatecpm|profitableratecpm|galaksion|richads|evadav|stripchat|chaturbate|bongacams|jerkmate|clickid=|zoneid=|subid=|aff_id=|popunder|afu\.php)/i;
+                var lcAdUrlRe = /(parimatch|pari-match|1xbet|1x-bet|1win|mostbet|melbet|4rabet|pin-?up|dafabet|betway|bet365|linebet|megapari|batery|rajabets|roobet|bc\.game|fairplay|lotus365|skyexchange|diamondexch|reddybook|cricbet99|winbuzz|kheloyar|yolo247|betbazar|casinodays|leovegas|jeetwin|crickex|khelraja|indibet|fun88|paripesa|22bet|betwinner|10cric|jungleerummy|rummycircle|aviator|popads|popcash|popmyads|propeller|adsterra|exoclick|exdynsrv|magsrv|pemsrv|realsrv|juicyads|trafficjunky|clickadu|monetag|admaven|onclck|onclick|hilltopads|doubleclick|googlesyndication|googleadservices|imasdk|fundingchoices|tsyndicate|adcash|highperformanceformat|effectivegatecpm|profitableratecpm|topcreativeformat|highcpm|galaksion|richads|evadav|bidgear|vidoomy|aniview|connatix|springserve|spotx|stripchat|chaturbate|bongacams|jerkmate|clickid=|click_id=|zoneid=|zone_id=|subid=|sub_id=|aff_id=|btag=|popunder|afu\.php|\/vast(?:\.xml|\?|\/)|\/vpaid(?:\.js|\?|\/)|\/pagead\/|\/get_midroll_info|\/ad_break|\/preroll\/|\/midroll\/)/i;
 
+                var lcIsYoutube = /(?:^|\.)(?:youtube\.com|youtu\.be)$/i.test(window.location.hostname || '');
+
+                var lcLastNotify = 0;
                 function lcNotifyBlocked(label) {
                     try {
+                        var now = Date.now ? Date.now() : 0;
+                        if (now && (now - lcLastNotify) < 250) return;
+                        lcLastNotify = now;
                         if (window.LocalCastVideoBridge) {
                             if (window.LocalCastVideoBridge.reportBlockedPopup && label) {
                                 window.LocalCastVideoBridge.reportBlockedPopup(String(label));
@@ -788,6 +972,48 @@ object BrowserAdBlocker {
                     document: { write: function() {}, open: function() {}, close: function() {} }
                 };
 
+                // 0) Strip YouTube ad payloads (pre-roll, mid-roll, adSlots) before player initializes
+                function lcStripYtAds(obj) {
+                    try {
+                        if (!obj || typeof obj !== 'object') return obj;
+                        if (obj.adPlacements) obj.adPlacements = [];
+                        if (obj.playerAds) obj.playerAds = [];
+                        if (obj.adSlots) obj.adSlots = [];
+                        if (obj.playerResponse && typeof obj.playerResponse === 'object') {
+                            if (obj.playerResponse.adPlacements) obj.playerResponse.adPlacements = [];
+                            if (obj.playerResponse.playerAds) obj.playerResponse.playerAds = [];
+                            if (obj.playerResponse.adSlots) obj.playerResponse.adSlots = [];
+                        }
+                    } catch (_) {}
+                    return obj;
+                }
+
+                if (lcIsYoutube && !window.__lcYtHooksInstalled) {
+                    window.__lcYtHooksInstalled = true;
+                    try {
+                        var _ytInit = window.ytInitialPlayerResponse;
+                        Object.defineProperty(window, 'ytInitialPlayerResponse', {
+                            configurable: true,
+                            get: function() { return _ytInit; },
+                            set: function(val) {
+                                _ytInit = window.__lcBraveShieldActive ? lcStripYtAds(val) : val;
+                            }
+                        });
+                        if (_ytInit) lcStripYtAds(_ytInit);
+                    } catch (_) {}
+                    try {
+                        var origJsonParse = JSON.parse;
+                        JSON.parse = function(text, reviver) {
+                            var res = origJsonParse.call(this, text, reviver);
+                            if (window.__lcBraveShieldActive && typeof text === 'string' &&
+                                (text.indexOf('"adPlacements"') !== -1 || text.indexOf('"playerAds"') !== -1 || text.indexOf('"adSlots"') !== -1)) {
+                                return lcStripYtAds(res);
+                            }
+                            return res;
+                        };
+                    } catch (_) {}
+                }
+
                 // 1) Block window.open() popups & popunders BEFORE site scripts run
                 var origOpen = window.open;
                 window.__lcOrigWindowOpen = origOpen;
@@ -803,7 +1029,64 @@ object BrowserAdBlocker {
                     return origOpen ? origOpen.apply(window, arguments) : null;
                 };
 
-                // 2) Block script-synthesized clicks on hidden <a target="_blank"> ad traps
+                // 2) Intercept fetch() and XMLHttpRequest for ad/VAST/YouTube-ad requests
+                if (window.fetch && !window.__lcFetchHooked) {
+                    window.__lcFetchHooked = true;
+                    var origFetch = window.fetch;
+                    window.fetch = function(input, init) {
+                        if (!window.__lcBraveShieldActive) {
+                            return origFetch.apply(this, arguments);
+                        }
+                        try {
+                            var reqUrl = (typeof input === 'string') ? input : ((input && input.url) ? input.url : '');
+                            if (reqUrl && lcAdUrlRe.test(reqUrl)) {
+                                lcNotifyBlocked(lcHostLabel(reqUrl));
+                                var isVast = /vast|xml/i.test(reqUrl);
+                                var body = isVast ? '<VAST version="3.0"></VAST>' : '{}';
+                                var ct = isVast ? 'application/xml' : 'application/json';
+                                return Promise.resolve(new Response(body, { status: 200, headers: { 'Content-Type': ct } }));
+                            }
+                            if (lcIsYoutube && reqUrl && reqUrl.indexOf('/youtubei/v1/player') !== -1) {
+                                return origFetch.apply(this, arguments).then(function(resp) {
+                                    try {
+                                        var origJson = resp.json.bind(resp);
+                                        resp.json = function() {
+                                            return origJson().then(function(d) { return lcStripYtAds(d); });
+                                        };
+                                    } catch (_) {}
+                                    return resp;
+                                });
+                            }
+                        } catch (_) {}
+                        return origFetch.apply(this, arguments);
+                    };
+                }
+
+                if (window.XMLHttpRequest && XMLHttpRequest.prototype && !XMLHttpRequest.prototype.__lcXhrHooked) {
+                    XMLHttpRequest.prototype.__lcXhrHooked = true;
+                    var origXhrOpen = XMLHttpRequest.prototype.open;
+                    var origXhrSend = XMLHttpRequest.prototype.send;
+                    XMLHttpRequest.prototype.open = function(method, url) {
+                        this.__lcBlocked = false;
+                        try {
+                            var u = String(url || '');
+                            if (window.__lcBraveShieldActive && u && lcAdUrlRe.test(u)) {
+                                this.__lcBlocked = true;
+                                lcNotifyBlocked(lcHostLabel(u));
+                            }
+                        } catch (_) {}
+                        return origXhrOpen.apply(this, arguments);
+                    };
+                    XMLHttpRequest.prototype.send = function() {
+                        if (this.__lcBlocked && window.__lcBraveShieldActive) {
+                            try { this.abort(); } catch (_) {}
+                            return;
+                        }
+                        return origXhrSend.apply(this, arguments);
+                    };
+                }
+
+                // 3) Block script-synthesized clicks on hidden <a target="_blank"> ad traps
                 if (typeof HTMLAnchorElement !== 'undefined' && HTMLAnchorElement.prototype) {
                     var origAnchorClick = HTMLAnchorElement.prototype.click;
                     HTMLAnchorElement.prototype.click = function() {
@@ -819,22 +1102,63 @@ object BrowserAdBlocker {
                     };
                 }
 
-                // 3) Stop click events on external ad/popup <a target="_blank"> anchors in capture phase
-                document.addEventListener('click', function(e) {
-                    if (!window.__lcBraveShieldActive) return;
-                    var node = e.target;
-                    while (node && node.tagName !== 'A') node = node.parentElement;
-                    if (!node) return;
-                    var href = node.getAttribute('href') || node.href || '';
-                    var target = (node.getAttribute('target') || '').toLowerCase();
-                    if (href && (lcAdUrlRe.test(href) || (target === '_blank' && !lcIsSameHost(href)))) {
-                        e.preventDefault();
-                        e.stopImmediatePropagation();
-                        lcNotifyBlocked(lcHostLabel(href));
-                    }
-                }, true);
+                // 4) Block <form target="_blank"> popup submissions used by movie/streaming sites
+                if (typeof HTMLFormElement !== 'undefined' && HTMLFormElement.prototype && !HTMLFormElement.prototype.__lcFormHooked) {
+                    HTMLFormElement.prototype.__lcFormHooked = true;
+                    var origFormSubmit = HTMLFormElement.prototype.submit;
+                    HTMLFormElement.prototype.submit = function() {
+                        if (window.__lcBraveShieldActive) {
+                            var action = this.getAttribute('action') || this.action || '';
+                            var target = (this.getAttribute('target') || '').toLowerCase();
+                            if (lcAdUrlRe.test(action) || (target === '_blank' && action && !lcIsSameHost(action))) {
+                                lcNotifyBlocked(lcHostLabel(action));
+                                return;
+                            }
+                        }
+                        return origFormSubmit.apply(this, arguments);
+                    };
+                    document.addEventListener('submit', function(e) {
+                        if (!window.__lcBraveShieldActive) return;
+                        var f = e.target;
+                        if (!f || f.tagName !== 'FORM') return;
+                        var action = f.getAttribute('action') || f.action || '';
+                        var target = (f.getAttribute('target') || '').toLowerCase();
+                        if (lcAdUrlRe.test(action) || (target === '_blank' && action && !lcIsSameHost(action))) {
+                            e.preventDefault();
+                            e.stopImmediatePropagation();
+                            lcNotifyBlocked(lcHostLabel(action));
+                        }
+                    }, true);
+                }
 
-                // 4) Intercept location.assign / location.replace to known betting/ad gateways
+                // 5) Stop click/pointerdown events on external ad/popup <a target="_blank"> anchors in capture phase
+                ['click', 'pointerdown', 'mousedown'].forEach(function(evName) {
+                    document.addEventListener(evName, function(e) {
+                        if (!window.__lcBraveShieldActive) return;
+                        var node = e.target;
+                        while (node && node.tagName !== 'A') node = node.parentElement;
+                        if (!node) return;
+                        var href = node.getAttribute('href') || node.href || '';
+                        var target = (node.getAttribute('target') || '').toLowerCase();
+                        if (href && (lcAdUrlRe.test(href) || (target === '_blank' && !lcIsSameHost(href)))) {
+                            e.preventDefault();
+                            e.stopImmediatePropagation();
+                            if (evName === 'click') lcNotifyBlocked(lcHostLabel(href));
+                        }
+                    }, true);
+                });
+
+                // 6) Block push-notification ad spam prompts & beforeunload traps
+                try {
+                    if (window.Notification) {
+                        window.Notification.requestPermission = function() {
+                            return Promise.resolve('denied');
+                        };
+                    }
+                    window.onbeforeunload = null;
+                } catch (_) {}
+
+                // 7) Intercept location.assign / location.replace to known betting/ad gateways
                 try {
                     var origAssign = window.location.assign ? window.location.assign.bind(window.location) : null;
                     if (origAssign) {
@@ -858,7 +1182,7 @@ object BrowserAdBlocker {
                     }
                 } catch (_) {}
 
-                // 5) Anti-Adblock stealth spoofing (prevents "Ad blocker detected" scripts)
+                // 8) Anti-Adblock stealth spoofing & Google IMA / popunder SDK stubs
                 var defineReadOnly = function(obj, prop, val) {
                     try {
                         Object.defineProperty(obj, prop, {
@@ -885,6 +1209,47 @@ object BrowserAdBlocker {
                     try { window.adsbygoogle = stubAds; } catch (_) {}
                 }
 
+                // Stub popunder globals so scripts think popunder already loaded
+                ['PopAds', 'popns', '_pop', 'ExoLoader', 'atOptions'].forEach(function(g) {
+                    try {
+                        if (!window[g]) window[g] = { add: function() {}, push: function() {} };
+                    } catch (_) {}
+                });
+
+                // Stub Google IMA video ad SDK so HTML5 players skip pre-roll straight to the video
+                try {
+                    if (!window.google) window.google = {};
+                    if (!window.google.ima) {
+                        var noopFn = function() {};
+                        var ImaEvt = function() {};
+                        ImaEvt.prototype.getAdsManager = function() {
+                            return {
+                                init: noopFn, start: noopFn, stop: noopFn, resize: noopFn,
+                                destroy: noopFn, setVolume: noopFn, getVolume: function() { return 0; },
+                                addEventListener: noopFn, removeEventListener: noopFn, skip: noopFn
+                            };
+                        };
+                        var ImaLoader = function() {
+                            this.addEventListener = noopFn;
+                            this.requestAds = noopFn;
+                            this.contentComplete = noopFn;
+                            this.destroy = noopFn;
+                        };
+                        window.google.ima = {
+                            AdDisplayContainer: function() { this.initialize = noopFn; this.destroy = noopFn; },
+                            AdsLoader: ImaLoader,
+                            AdsRequest: function() {},
+                            AdsRenderingSettings: function() {},
+                            AdsManagerLoadedEvent: { Type: { ADS_MANAGER_LOADED: 'adsManagerLoaded' } },
+                            AdErrorEvent: { Type: { AD_ERROR: 'adError' } },
+                            AdEvent: { Type: { ALL_ADS_COMPLETED: 'allAdsCompleted', CONTENT_RESUME_REQUESTED: 'contentResumeRequested', COMPLETE: 'complete', LOADED: 'loaded', STARTED: 'started' } },
+                            settings: { setVpaidMode: noopFn, setLocale: noopFn, setNumRedirects: noopFn, setDisableCustomPlaybackForIOS10Plus: noopFn },
+                            ViewMode: { NORMAL: 'normal', FULLSCREEN: 'fullscreen' },
+                            UiElements: { AD_ATTRIBUTION: 'adAttribution', COUNTDOWN: 'countdown' }
+                        };
+                    }
+                } catch (_) {}
+
                 var stubDetector = {
                     onDetected: function() { return this; },
                     onNotDetected: function(cb) { try { if (typeof cb === 'function') setTimeout(cb, 20); } catch (_) {} return this; },
@@ -900,7 +1265,7 @@ object BrowserAdBlocker {
                     } catch (_) {}
                 });
 
-                // 6) Cosmetic CSS filter (banners, sticky footers, popups, native ads, YouTube ad layers)
+                // 9) Cosmetic CSS filter (banners, sticky footers, popups, native ads, YouTube ad layers)
                 function ensureCosmeticCss() {
                     if (!window.__lcBraveShieldActive) return;
                     if (document.getElementById('localcast-brave-shield-css')) return;
@@ -914,25 +1279,41 @@ object BrowserAdBlocker {
                         '.mgbox, [id^="mgid"], .revcontent, [class*="sponsored-widget"],',
                         '.video-ads, .ytp-ad-module, .ytp-ad-overlay-container, .ytp-ad-image-overlay,',
                         '.ytp-ad-player-overlay, .ytp-ad-player-overlay-instream-info,',
+                        'ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-promoted-sparkles-web-renderer,',
+                        'ytd-banner-promo-renderer, ytd-video-masthead-ad-v3-renderer, ytm-promoted-sparkles-web-renderer,',
+                        'ytm-companion-ad-renderer, ytm-statement-banner-renderer, ad-slot-renderer, #player-ads, #masthead-ad, #offer-module,',
                         '[class*="popunder"], [id*="popunder"], .ad-overlay, .ads-overlay,',
+                        '[class*="pop-ad" i], [class*="popup-ad" i], [class*="floating-ad" i], [class*="banner-ad" i], [class*="modal-ad" i],',
                         '.ad-banner, .ad-wrapper, .ad-container, .ad-slot, .sticky-ad, .bottom-ad,',
                         '.interstitial-ad, #interstitial, .floating-ad, .adhesion-ad,',
                         'iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"],',
-                        'iframe[src*="popads"], iframe[src*="exoclick"], iframe[src*="adsterra"],',
+                        'iframe[src*="popads"], iframe[src*="exoclick"], iframe[src*="exdynsrv"], iframe[src*="magsrv"],',
+                        'iframe[src*="pemsrv"], iframe[src*="realsrv"], iframe[src*="tsyndicate"], iframe[src*="adsterra"],',
+                        'iframe[src*="highperformanceformat"], iframe[src*="effectivegatecpm"], iframe[src*="profitableratecpm"],',
                         'iframe[src*="juicyads"], iframe[src*="trafficjunky"], iframe[src*="clickadu"],',
                         'iframe[src*="propeller"], iframe[src*="monetag"], iframe[src*="taboola"],',
                         'iframe[src*="outbrain"], iframe[src*="mgid"], iframe[src*="parimatch"],',
                         'iframe[src*="1xbet"], iframe[src*="mostbet"], iframe[src*="melbet"],',
                         'a[href*="parimatch"], a[href*="1xbet"], a[href*="mostbet"], a[href*="melbet"],',
-                        'a[href*="4rabet"], a[href*="1win"], a[href*="popads"], a[href*="adsterra"]',
+                        'a[href*="4rabet"], a[href*="1win"], a[href*="lotus365"], a[href*="skyexchange"],',
+                        'a[href*="reddybook"], a[href*="cricbet99"], a[href*="winbuzz"], a[href*="aviator"],',
+                        'a[href*="popads"], a[href*="adsterra"]',
                         '{ display: none !important; visibility: hidden !important; pointer-events: none !important; height: 0 !important; min-height: 0 !important; }'
                     ].join(' ');
                     parent.appendChild(css);
                 }
 
-                // 7) Remove anti-adblock modal walls & betting overlay screens, restore scrolling
+                // 10) Neutralize dynamic <meta http-equiv="refresh"> ad redirects & remove overlay walls
                 function clearAntiAdblockAndPopupWalls() {
                     if (!window.__lcBraveShieldActive) return;
+                    var metas = document.querySelectorAll('meta[http-equiv="refresh" i]');
+                    for (var m = 0; m < metas.length; m++) {
+                        var mc = metas[m].getAttribute('content') || '';
+                        if (lcAdUrlRe.test(mc)) {
+                            metas[m].parentNode && metas[m].parentNode.removeChild(metas[m]);
+                            lcNotifyBlocked('meta redirect');
+                        }
+                    }
                     var phrases = [
                         'ad blocker detected',
                         'adblock detected',
@@ -948,17 +1329,20 @@ object BrowserAdBlocker {
                         'enjoy casino games',
                         'ipl slot bonus'
                     ];
-                    var candidates = document.querySelectorAll('div, section, aside, dialog');
-                    for (var i = 0; i < candidates.length; i++) {
+                    var candidates = document.querySelectorAll(
+                        'dialog, [role="dialog"], [class*="modal" i], [id*="modal" i], [class*="popup" i], [id*="popup" i], [class*="overlay" i], [id*="overlay" i], [class*="adblock" i], [id*="adblock" i], [class*="interstitial" i], [style*="fixed"], [style*="z-index"]'
+                    );
+                    var maxScan = Math.min(candidates.length, 100);
+                    for (var i = 0; i < maxScan; i++) {
                         var el = candidates[i];
                         if (!el || el.tagName === 'BODY' || el.tagName === 'HTML') continue;
                         if (el.querySelector && el.querySelector('video, iframe[src*="player"], iframe[src*="embed"]')) continue;
                         var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
-                        if (!style) continue;
+                        if (!style || style.display === 'none') continue;
                         var pos = style.position;
                         var z = parseInt(style.zIndex || '0', 10);
                         if ((pos === 'fixed' || pos === 'absolute' || el.tagName === 'DIALOG') && z >= 50) {
-                            var txt = (el.innerText || '').toLowerCase();
+                            var txt = (el.textContent || '').toLowerCase();
                             if (txt.length > 0 && txt.length < 900) {
                                 for (var p = 0; p < phrases.length; p++) {
                                     if (txt.indexOf(phrases[p]) !== -1) {
@@ -981,13 +1365,14 @@ object BrowserAdBlocker {
                     }
                 }
 
-                // 8) Remove invisible click-jacking overlays sitting over video players (stops 1st-click popups!)
+                // 11) Remove invisible click-jacking overlays on ALL pages (catalog, download & player pages!)
                 function removeClickjackOverlays() {
                     if (!window.__lcBraveShieldActive) return;
-                    var videos = document.querySelectorAll('video, iframe');
-                    if (!videos || videos.length === 0) return;
-                    var els = document.querySelectorAll('a, div, span');
-                    for (var i = 0; i < els.length; i++) {
+                    var els = document.querySelectorAll(
+                        'a[href][target="_blank"], a[style*="fixed"], a[style*="absolute"], div[style*="fixed"], div[style*="absolute"], div[style*="z-index"], span[style*="fixed"], span[style*="absolute"]'
+                    );
+                    var maxEls = Math.min(els.length, 80);
+                    for (var i = 0; i < maxEls; i++) {
                         var el = els[i];
                         if (!el || el.children.length > 2) continue;
                         if (el.tagName === 'A') {
@@ -999,7 +1384,7 @@ object BrowserAdBlocker {
                             }
                         }
                         var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
-                        if (!style) continue;
+                        if (!style || style.display === 'none') continue;
                         var pos = style.position;
                         var z = parseInt(style.zIndex || '0', 10);
                         if ((pos === 'fixed' || pos === 'absolute') && z >= 500) {
@@ -1015,9 +1400,9 @@ object BrowserAdBlocker {
                     }
                 }
 
-                // 9) Video pre-roll / mid-roll ad skipper & muted fast-forwarder
+                // 12) Video pre-roll / mid-roll ad skipper & muted fast-forwarder
                 function skipVideoAds() {
-                    if (!window.__lcBraveShieldActive) return;
+                    if (!window.__lcBraveShieldActive || document.hidden) return;
                     var skipSelectors = [
                         '.ytp-ad-skip-button',
                         '.ytp-skip-ad-button',
@@ -1035,7 +1420,10 @@ object BrowserAdBlocker {
                         var btns = document.querySelectorAll(skipSelectors[s]);
                         for (var b = 0; b < btns.length; b++) {
                             try {
-                                btns[b].click();
+                                var btn = btns[b];
+                                if (!btn || (btn.dataset && btn.dataset.lcSkipped) || btn.offsetParent === null) continue;
+                                if (btn.dataset) btn.dataset.lcSkipped = '1';
+                                btn.click();
                                 lcNotifyBlocked('video ad');
                             } catch (_) {}
                         }
@@ -1051,14 +1439,28 @@ object BrowserAdBlocker {
                                 } else {
                                     v.playbackRate = 16.0;
                                 }
+                                lcNotifyBlocked('video ad');
                             } catch (_) {}
                         }
                     }
                 }
 
+                if (!window.__lcScrollPerfHooked) {
+                    window.__lcScrollPerfHooked = true;
+                    window.__lcLastScrollTs = 0;
+                    window.addEventListener('scroll', function() {
+                        window.__lcLastScrollTs = Date.now ? Date.now() : 0;
+                    }, { passive: true, capture: true });
+                }
+
                 function runShieldSweep() {
-                    if (!window.__lcBraveShieldActive) return;
+                    if (!window.__lcBraveShieldActive || document.hidden) return;
                     ensureCosmeticCss();
+                    // Never trigger layout/style scans mid-scroll on low-end Android TVs!
+                    var nowTs = Date.now ? Date.now() : 0;
+                    if (nowTs && window.__lcLastScrollTs && (nowTs - window.__lcLastScrollTs) < 700) {
+                        return;
+                    }
                     clearAntiAdblockAndPopupWalls();
                     removeClickjackOverlays();
                     skipVideoAds();
@@ -1066,11 +1468,19 @@ object BrowserAdBlocker {
 
                 runShieldSweep();
                 if (!window.__lcBraveShieldTimer) {
-                    window.__lcBraveShieldTimer = setInterval(runShieldSweep, 750);
+                    window.__lcBraveShieldTimer = setInterval(runShieldSweep, 1800);
+                }
+                if (lcIsYoutube && !window.__lcYtAdTimer) {
+                    // Ultra-cheap O(1) YouTube ad skipper so video ads vanish immediately
+                    window.__lcYtAdTimer = setInterval(skipVideoAds, 350);
                 }
                 if (window.MutationObserver && document.documentElement && !window.__lcBraveObs) {
                     window.__lcBraveObs = new MutationObserver(function() {
-                        ensureCosmeticCss();
+                        if (!window.__lcBraveShieldActive || window.__lcBraveObsTimer) return;
+                        window.__lcBraveObsTimer = setTimeout(function() {
+                            window.__lcBraveObsTimer = null;
+                            ensureCosmeticCss();
+                        }, 400);
                     });
                     window.__lcBraveObs.observe(document.documentElement, { childList: true, subtree: true });
                 }
@@ -1085,6 +1495,14 @@ object BrowserAdBlocker {
                 if (window.__lcBraveShieldTimer) {
                     clearInterval(window.__lcBraveShieldTimer);
                     window.__lcBraveShieldTimer = null;
+                }
+                if (window.__lcYtAdTimer) {
+                    clearInterval(window.__lcYtAdTimer);
+                    window.__lcYtAdTimer = null;
+                }
+                if (window.__lcBraveObsTimer) {
+                    clearTimeout(window.__lcBraveObsTimer);
+                    window.__lcBraveObsTimer = null;
                 }
                 if (window.__lcBraveObs) {
                     try { window.__lcBraveObs.disconnect(); } catch (_) {}

@@ -2,10 +2,14 @@ package com.example.localcast.ui.browser
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -23,7 +27,11 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.widget.FrameLayout
 import android.widget.TextView
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
+import kotlin.math.exp
 import androidx.activity.compose.BackHandler
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -121,6 +129,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.mutableIntStateOf
@@ -134,6 +143,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.webkit.ScriptHandler
+import androidx.webkit.ServiceWorkerClientCompat
+import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.localcast.network.VpnGateRepository
@@ -193,12 +204,12 @@ class TvPointerWebView(context: android.content.Context) : WebView(context) {
     var onDpadKey: ((keyCode: Int, event: KeyEvent) -> Boolean)? = null
 
     init {
-        // Full GPU hardware acceleration for silky-smooth 60fps web browsing and scrolling
-        try {
-            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
-        } catch (_: Throwable) {}
+        // Chromium WebView is already GPU-accelerated under android:hardwareAccelerated="true".
+        // Avoid forcing an extra LAYER_TYPE_HARDWARE offscreen texture that doubles VRAM on low-RAM Android TVs.
         isVerticalScrollBarEnabled = false
         isHorizontalScrollBarEnabled = false
+        overScrollMode = View.OVER_SCROLL_NEVER
+        isNestedScrollingEnabled = false
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -294,16 +305,72 @@ fun GoogleBrowserScreen(
     val capturedStreamRef = remember { AtomicReference<BrowserVideoLaunchRequest?>(null) }
     var hasCapturedStream by remember { mutableStateOf(false) }
     // Brave-style Ad Blocker state (thread-safe refs for shouldInterceptRequest on IO threads)
-    val adBlockerEnabledRef = remember { java.util.concurrent.atomic.AtomicBoolean(vpnState.adBlockerEnabled) }
-    val blockedAdsCounterRef = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val adBlockerEnabledRef = remember { AtomicBoolean(vpnState.adBlockerEnabled) }
+    val blockedAdsCounterRef = remember { AtomicInteger(0) }
+    val blockedUiFlushPending = remember { AtomicBoolean(false) }
+    val isWebViewDestroyed = remember { AtomicBoolean(false) }
+    val shieldStageThisLoad = remember { AtomicInteger(0) }
+    val videoOptInjectedThisLoad = remember { AtomicBoolean(false) }
     val shieldScriptHandlerRef = remember { AtomicReference<ScriptHandler?>(null) }
+    var webViewCrashKey by remember { mutableIntStateOf(0) }
+    var rendererCrashed by remember { mutableStateOf(false) }
     var blockedAdsCount by remember { mutableIntStateOf(0) }
     var blockedPopupToast by remember { mutableStateOf<String?>(null) }
     val capturedPageUrlRef = remember { AtomicReference(browserUrl) }
     val capturedPageTitleRef = remember { AtomicReference("Video") }
 
-    fun attachOrDetachDocumentStartShield(wv: WebView?, enabled: Boolean) {
+    fun safeEvaluateJs(wv: WebView?, js: String, callback: ((String?) -> Unit)? = null) {
+        if (wv == null || isWebViewDestroyed.get()) return
+        try {
+            wv.evaluateJavascript(js, callback)
+        } catch (_: Throwable) {}
+    }
+
+    fun scheduleBlockedAdsFlush() {
+        if (blockedUiFlushPending.compareAndSet(false, true)) {
+            mainHandler.postDelayed({
+                blockedUiFlushPending.set(false)
+                if (!isWebViewDestroyed.get()) {
+                    blockedAdsCount = blockedAdsCounterRef.get()
+                }
+            }, 250L)
+        }
+    }
+
+    fun destroyWebViewSafely(wv: WebView?) {
+        try {
+            shieldScriptHandlerRef.getAndSet(null)?.remove()
+        } catch (_: Throwable) {}
         if (wv == null) return
+        try {
+            wv.stopLoading()
+            wv.onPause()
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.removeAllViews()
+            wv.destroy()
+        } catch (_: Throwable) {}
+    }
+
+    fun recoverFromRendererCrash(targetUrl: String? = null) {
+        val urlToLoad = targetUrl?.takeIf { it.isNotBlank() }
+            ?: capturedPageUrlRef.get()?.takeIf { it.isNotBlank() }
+            ?: currentUrlInput.ifBlank { "https://www.google.com" }
+        BrowserAdBlocker.allowUserTypedUrl(urlToLoad)
+        viewModel.setBrowserUrl(urlToLoad)
+        currentUrlInput = urlToLoad
+        capturedPageUrlRef.set(urlToLoad)
+        isWebViewDestroyed.set(false)
+        shieldStageThisLoad.set(0)
+        videoOptInjectedThisLoad.set(false)
+        rendererCrashed = false
+        isLoading = true
+        webViewInstance = null
+        webViewCrashKey++
+    }
+
+    fun attachOrDetachDocumentStartShield(wv: WebView?, enabled: Boolean) {
+        if (wv == null || isWebViewDestroyed.get()) return
         try {
             shieldScriptHandlerRef.getAndSet(null)?.remove()
             if (enabled && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -318,16 +385,11 @@ fun GoogleBrowserScreen(
     }
 
     fun recordBlockedPopup(hostLabel: String, wv: WebView? = webViewInstance) {
-        val total = blockedAdsCounterRef.incrementAndGet()
+        blockedAdsCounterRef.incrementAndGet()
         val label = hostLabel.ifBlank { "popup" }.take(30)
-        val applyUi = {
-            blockedAdsCount = total
+        mainHandler.post {
+            blockedAdsCount = blockedAdsCounterRef.get()
             blockedPopupToast = label
-        }
-        if (wv != null) {
-            wv.post(applyUi)
-        } else {
-            applyUi()
         }
     }
 
@@ -375,7 +437,17 @@ fun GoogleBrowserScreen(
     var isDownHeld by remember { mutableStateOf(false) }
     var isLeftHeld by remember { mutableStateOf(false) }
     var isRightHeld by remember { mutableStateOf(false) }
+    var isScrollUpHeld by remember { mutableStateOf(false) }
+    var isScrollDownHeld by remember { mutableStateOf(false) }
     var lastKeyDownUptime by remember { mutableLongStateOf(0L) }
+
+    // Ultra-smooth 60fps momentum scroll engine state (zero allocations during scroll)
+    val smoothScrollPendingPx = remember { floatArrayOf(0f) }
+    val smoothScrollSubPx = remember { floatArrayOf(0f) }
+    val edgeScrollSubPx = remember { floatArrayOf(0f) }
+    val pendingJsScrollDelta = remember { floatArrayOf(0f) }
+    val lastJsScrollUptimeMs = remember { longArrayOf(0L) }
+    var scrollAnimWakeToken by remember { mutableIntStateOf(0) }
 
     // Hover targets registry for all top header buttons, bottom fullscreen bar & bookmarks
     val hoverTargets = remember { mutableStateMapOf<String, BrowserHoverTarget>() }
@@ -399,8 +471,17 @@ fun GoogleBrowserScreen(
         val target = viewModel.browserUrl.value
         BrowserAdBlocker.allowUserTypedUrl(target)
         currentUrlInput = target
-        webViewInstance?.loadUrl(target)
-        webViewInstance?.requestFocus()
+        capturedPageUrlRef.set(target)
+        if (rendererCrashed || isWebViewDestroyed.get() || webViewInstance == null) {
+            recoverFromRendererCrash(target)
+        } else {
+            try {
+                webViewInstance?.loadUrl(target)
+                webViewInstance?.requestFocus()
+            } catch (_: Throwable) {
+                recoverFromRendererCrash(target)
+            }
+        }
         try {
             webViewFocusRequester.requestFocus()
         } catch (_: Throwable) {}
@@ -678,25 +759,26 @@ fun GoogleBrowserScreen(
                 ?.replace("\\\"", "\"")?.replace("\\\\", "\\").orEmpty()
             val domUrl = Regex("\"url\"\\s*:\\s*\"([^\"]+)\"").find(cleaned)?.groupValues?.getOrNull(1)
             val domPos = Regex("\"pos\"\\s*:\\s*(\\d+)").find(cleaned)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+            val capturedNow = capturedStreamRef.get()
             when {
-                isDirectPlayableMediaUrl(domUrl) -> {
-                    val pageUrl = wv.url ?: currentUrlInput
+                !domUrl.isNullOrBlank() && isDirectPlayableMediaUrl(domUrl) -> {
+                    val pageUrl = runCatching { wv.url }.getOrNull() ?: currentUrlInput
                     openNativeFullscreenPlayer(
                         BrowserVideoLaunchRequest(
-                            url = domUrl!!,
+                            url = domUrl,
                             title = pageTitle,
                             referer = pageUrl,
                             origin = runCatching {
                                 val u = android.net.Uri.parse(pageUrl)
                                 "${u.scheme}://${u.host}"
                             }.getOrDefault(""),
-                            userAgent = wv.settings.userAgentString.orEmpty(),
+                            userAgent = runCatching { wv.settings.userAgentString.orEmpty() }.getOrDefault(""),
                             startPositionMs = domPos
                         )
                     )
                 }
-                capturedStreamRef.get() != null -> {
-                    openNativeFullscreenPlayer(capturedStreamRef.get()!!)
+                capturedNow != null -> {
+                    openNativeFullscreenPlayer(capturedNow)
                 }
                 else -> {
                     toggleForceVideoFullscreen(!isVideoExpanded)
@@ -707,36 +789,62 @@ fun GoogleBrowserScreen(
 
     fun scrollBrowserVertically(deltaPx: Int) {
         val wv = webViewInstance ?: return
+        if (deltaPx == 0 || isWebViewDestroyed.get()) return
         val dir = if (deltaPx > 0) 1 else -1
         if (wv.canScrollVertically(dir)) {
+            pendingJsScrollDelta[0] = 0f
             wv.scrollBy(0, deltaPx)
         } else {
-            // Fallback for modern video websites that scroll inside an inner overflow-y container
-            wv.evaluateJavascript(
+            // Batch and throttle inner-container JS scrolling so SPA/video sites never choke TV frames!
+            pendingJsScrollDelta[0] += deltaPx.toFloat()
+            val now = SystemClock.uptimeMillis()
+            if (now - lastJsScrollUptimeMs[0] < 28L) return
+            val batch = pendingJsScrollDelta[0].toInt()
+            if (batch == 0) return
+            pendingJsScrollDelta[0] = 0f
+            lastJsScrollUptimeMs[0] = now
+            safeEvaluateJs(
+                wv,
                 """
                 (function() {
-                    var dy = $deltaPx;
+                    var dy = $batch;
                     var prev = window.pageYOffset || document.documentElement.scrollTop || 0;
                     window.scrollBy(0, dy);
                     var after = window.pageYOffset || document.documentElement.scrollTop || 0;
-                    if (Math.abs(after - prev) < 1) {
-                        var nodes = document.querySelectorAll('div, main, section, article');
-                        for (var i = 0; i < nodes.length; i++) {
-                            var el = nodes[i];
-                            if (el.scrollHeight > el.clientHeight + 20) {
-                                var st = window.getComputedStyle(el);
-                                if (st.overflowY === 'auto' || st.overflowY === 'scroll') {
-                                    el.scrollTop += dy;
-                                    break;
-                                }
+                    if (Math.abs(after - prev) >= 1) return;
+                    var cached = window.__lcScrollEl;
+                    if (cached && cached.isConnected && cached.scrollHeight > cached.clientHeight + 20) {
+                        cached.scrollTop += dy;
+                        return;
+                    }
+                    window.__lcScrollEl = null;
+                    var nodes = document.querySelectorAll('main, [role="main"], section, article, div');
+                    var maxN = Math.min(nodes.length, 100);
+                    for (var i = 0; i < maxN; i++) {
+                        var el = nodes[i];
+                        if (el.scrollHeight > el.clientHeight + 40 && el.clientHeight > 120) {
+                            var st = window.getComputedStyle(el);
+                            if (st.overflowY === 'auto' || st.overflowY === 'scroll') {
+                                window.__lcScrollEl = el;
+                                el.scrollTop += dy;
+                                break;
                             }
                         }
                     }
                 })();
-                """.trimIndent(),
-                null
+                """.trimIndent()
             )
         }
+    }
+
+    fun enqueueSmoothScroll(deltaPx: Float) {
+        // Flip direction cleanly when user reverses scroll; stack momentum smoothly in same direction
+        if ((deltaPx > 0f && smoothScrollPendingPx[0] < 0f) || (deltaPx < 0f && smoothScrollPendingPx[0] > 0f)) {
+            smoothScrollPendingPx[0] = 0f
+            smoothScrollSubPx[0] = 0f
+        }
+        smoothScrollPendingPx[0] = (smoothScrollPendingPx[0] + deltaPx).coerceIn(-2400f, 2400f)
+        scrollAnimWakeToken++
     }
 
     fun resolveHoverTargetAt(x: Float, y: Float): String? {
@@ -787,6 +895,12 @@ fun GoogleBrowserScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            isWebViewDestroyed.set(true)
+            smoothScrollPendingPx[0] = 0f
+            smoothScrollSubPx[0] = 0f
+            edgeScrollSubPx[0] = 0f
+            pendingJsScrollDelta[0] = 0f
+            mainHandler.removeCallbacksAndMessages(null)
             try {
                 customVideoDecorContainer?.let { container ->
                     (container.parent as? ViewGroup)?.removeView(container)
@@ -796,6 +910,8 @@ fun GoogleBrowserScreen(
             customViewCallback = null
             customVideoDecorContainer = null
             customVideoView = null
+            destroyWebViewSafely(webViewInstance)
+            webViewInstance = null
             setSystemBarsHidden(false)
         }
     }
@@ -821,19 +937,71 @@ fun GoogleBrowserScreen(
         }
     }
 
-    // Buttery-smooth 60fps continuous cursor glide engine with smart edge scrolling (UP & DOWN)
-    LaunchedEffect(isUpHeld, isDownHeld, isLeftHeld, isRightHeld, cursorSpeedMultiplier, webViewTopY, isFullscreen, isPanelDpadMode) {
-        if (isPanelDpadMode || (!isUpHeld && !isDownHeld && !isLeftHeld && !isRightHeld)) {
+    // Ultra-smooth 60fps momentum / inertia scroll loop (runs only while actively scrolling!)
+    LaunchedEffect(scrollAnimWakeToken, isScrollUpHeld, isScrollDownHeld) {
+        if (!isScrollUpHeld && !isScrollDownHeld && abs(smoothScrollPendingPx[0]) < 0.5f) {
             return@LaunchedEffect
         }
         var lastNanos = System.nanoTime()
-        var currentSpeed = 520f * cursorSpeedMultiplier
-        val maxSpeed = 1400f * cursorSpeedMultiplier
-        val accelRate = 1600f * cursorSpeedMultiplier
+        var holdSpeed = 720f * cursorSpeedMultiplier
+        val maxHoldSpeed = 1650f * cursorSpeedMultiplier
+        val holdAccel = 2100f * cursorSpeedMultiplier
+
+        while (isActive && (isScrollUpHeld || isScrollDownHeld || abs(smoothScrollPendingPx[0]) >= 0.5f)) {
+            withFrameNanos { nowNanos ->
+                val dt = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.033f)
+                lastNanos = nowNanos
+
+                if ((isScrollUpHeld || isScrollDownHeld) && SystemClock.uptimeMillis() - lastKeyDownUptime > 250L) {
+                    isScrollUpHeld = false
+                    isScrollDownHeld = false
+                }
+
+                var frameDelta = 0f
+                if (isScrollUpHeld || isScrollDownHeld) {
+                    holdSpeed = (holdSpeed + holdAccel * dt).coerceAtMost(maxHoldSpeed)
+                    val dir = if (isScrollDownHeld) 1f else -1f
+                    frameDelta += dir * holdSpeed * dt
+                } else if (abs(smoothScrollPendingPx[0]) >= 0.5f) {
+                    // Exponential ease-out glide: buttery launch & crisp deceleration
+                    val remaining = smoothScrollPendingPx[0]
+                    val factor = 1f - exp(-11.5f * dt)
+                    val step = remaining * factor
+                    frameDelta += step
+                    smoothScrollPendingPx[0] = remaining - step
+                    if (abs(smoothScrollPendingPx[0]) < 0.5f) {
+                        frameDelta += smoothScrollPendingPx[0]
+                        smoothScrollPendingPx[0] = 0f
+                    }
+                }
+
+                val total = frameDelta + smoothScrollSubPx[0]
+                val intStep = total.toInt()
+                smoothScrollSubPx[0] = total - intStep
+                if (intStep != 0) {
+                    scrollBrowserVertically(intStep)
+                }
+            }
+        }
+        smoothScrollSubPx[0] = 0f
+    }
+
+    // Buttery-smooth 60fps continuous cursor glide engine with smart edge scrolling (UP & DOWN)
+    LaunchedEffect(isUpHeld, isDownHeld, isLeftHeld, isRightHeld, cursorSpeedMultiplier, webViewTopY, isFullscreen, isPanelDpadMode) {
+        if (isPanelDpadMode || (!isUpHeld && !isDownHeld && !isLeftHeld && !isRightHeld)) {
+            edgeScrollSubPx[0] = 0f
+            return@LaunchedEffect
+        }
+        var lastNanos = System.nanoTime()
+        var currentSpeed = 560f * cursorSpeedMultiplier
+        val maxSpeed = 1480f * cursorSpeedMultiplier
+        val accelRate = 1750f * cursorSpeedMultiplier
+        var edgeScrollSpeed = 820f * cursorSpeedMultiplier
+        val maxEdgeScrollSpeed = 1650f * cursorSpeedMultiplier
 
         while (isActive && (isUpHeld || isDownHeld || isLeftHeld || isRightHeld)) {
             withFrameNanos { nowNanos ->
-                val dt = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                val dt = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.033f)
                 lastNanos = nowNanos
 
                 // Remote watchdog: stop gracefully if remote dropped ACTION_UP
@@ -842,6 +1010,7 @@ fun GoogleBrowserScreen(
                     isDownHeld = false
                     isLeftHeld = false
                     isRightHeld = false
+                    edgeScrollSubPx[0] = 0f
                     return@withFrameNanos
                 }
 
@@ -868,24 +1037,43 @@ fun GoogleBrowserScreen(
                 val effectiveTopY = if (isFullscreen || customVideoView != null) 0f else webViewTopY
                 val upEdgeThreshold = effectiveTopY + 56f
                 val downEdgeThreshold = screenHeightPx - 80f
-                val canScrollUp = customVideoView == null && (webViewInstance?.canScrollVertically(-1) == true)
-                val canScrollDown = customVideoView == null && (webViewInstance?.canScrollVertically(1) == true)
 
                 cursorX = (cursorX + moveX).coerceIn(0f, maxW)
 
                 val proposedY = cursorY + moveY
-                if (isUpHeld && cursorY >= effectiveTopY && proposedY <= upEdgeThreshold && canScrollUp) {
-                    // Hold cursor inside the webpage & scroll UP instead of jumping onto top toolbar buttons!
+                val atUpEdge = isUpHeld && cursorY >= effectiveTopY && proposedY <= upEdgeThreshold
+                val atDownEdge = isDownHeld && cursorY >= effectiveTopY && proposedY >= downEdgeThreshold
+
+                if (atUpEdge && customVideoView == null && (webViewInstance?.canScrollVertically(-1) == true)) {
+                    // Hold cursor inside the webpage & glide-scroll UP with sub-pixel precision!
                     cursorY = upEdgeThreshold.coerceAtMost(maxH)
-                    hoveredTargetId = null
-                    scrollBrowserVertically((-(650f * cursorSpeedMultiplier * dt)).toInt().coerceAtMost(-4))
-                } else if (isDownHeld && cursorY >= effectiveTopY && proposedY >= downEdgeThreshold && canScrollDown) {
+                    if (hoveredTargetId != null) hoveredTargetId = null
+                    edgeScrollSpeed = (edgeScrollSpeed + 1400f * cursorSpeedMultiplier * dt).coerceAtMost(maxEdgeScrollSpeed)
+                    val total = -(edgeScrollSpeed * dt) + edgeScrollSubPx[0]
+                    val intStep = total.toInt()
+                    edgeScrollSubPx[0] = total - intStep
+                    if (intStep != 0) scrollBrowserVertically(intStep)
+                } else if (atDownEdge && customVideoView == null && (webViewInstance?.canScrollVertically(1) == true)) {
                     cursorY = downEdgeThreshold.coerceAtLeast(effectiveTopY)
-                    hoveredTargetId = null
-                    scrollBrowserVertically((650f * cursorSpeedMultiplier * dt).toInt().coerceAtLeast(4))
+                    if (hoveredTargetId != null) hoveredTargetId = null
+                    edgeScrollSpeed = (edgeScrollSpeed + 1400f * cursorSpeedMultiplier * dt).coerceAtMost(maxEdgeScrollSpeed)
+                    val total = (edgeScrollSpeed * dt) + edgeScrollSubPx[0]
+                    val intStep = total.toInt()
+                    edgeScrollSubPx[0] = total - intStep
+                    if (intStep != 0) scrollBrowserVertically(intStep)
                 } else {
+                    edgeScrollSpeed = 820f * cursorSpeedMultiplier
+                    edgeScrollSubPx[0] = 0f
                     cursorY = proposedY.coerceIn(0f, maxH)
-                    hoveredTargetId = resolveHoverTargetAt(cursorX, cursorY)
+                    val canPossiblyHover = if (isFullscreen) {
+                        isBottomBarHidden || cursorY >= screenHeightPx - 140f
+                    } else {
+                        cursorY < webViewTopY
+                    }
+                    val nextHover = if (canPossiblyHover) resolveHoverTargetAt(cursorX, cursorY) else null
+                    if (nextHover != hoveredTargetId) {
+                        hoveredTargetId = nextHover
+                    }
                 }
             }
         }
@@ -914,16 +1102,37 @@ fun GoogleBrowserScreen(
         }
 
         if (!isMousePointerMode) {
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                when (keyCode) {
-                    KeyEvent.KEYCODE_DPAD_UP -> { scrollBrowserVertically(-260); return true }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> { scrollBrowserVertically(260); return true }
-                    KeyEvent.KEYCODE_PAGE_UP -> { webViewInstance?.pageUp(false); return true }
-                    KeyEvent.KEYCODE_PAGE_DOWN -> { webViewInstance?.pageDown(false); return true }
-                    else -> return false
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        lastKeyDownUptime = SystemClock.uptimeMillis()
+                        isScrollUpHeld = true
+                        if (event.repeatCount == 0) enqueueSmoothScroll(-320f)
+                    } else if (event.action == KeyEvent.ACTION_UP) {
+                        isScrollUpHeld = false
+                    }
+                    return true
                 }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        lastKeyDownUptime = SystemClock.uptimeMillis()
+                        isScrollDownHeld = true
+                        if (event.repeatCount == 0) enqueueSmoothScroll(320f)
+                    } else if (event.action == KeyEvent.ACTION_UP) {
+                        isScrollDownHeld = false
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_PAGE_UP -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) enqueueSmoothScroll(-620f)
+                    return true
+                }
+                KeyEvent.KEYCODE_PAGE_DOWN -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) enqueueSmoothScroll(620f)
+                    return true
+                }
+                else -> return false
             }
-            return false
         }
 
         val effectiveTopY = if (isFullscreen || customVideoView != null) 0f else webViewTopY
@@ -940,7 +1149,7 @@ fun GoogleBrowserScreen(
                         if (cursorY >= effectiveTopY && (cursorY - 14f) <= upEdgeThreshold && canScrollUp) {
                             cursorY = upEdgeThreshold
                             hoveredTargetId = null
-                            scrollBrowserVertically(-180)
+                            enqueueSmoothScroll(-280f)
                         } else {
                             cursorY = (cursorY - 14f).coerceAtLeast(4f)
                             hoveredTargetId = resolveHoverTargetAt(cursorX, cursorY)
@@ -960,7 +1169,7 @@ fun GoogleBrowserScreen(
                         if (cursorY >= effectiveTopY && (cursorY + 14f) >= downEdgeThreshold && canScrollDown) {
                             cursorY = downEdgeThreshold
                             hoveredTargetId = null
-                            scrollBrowserVertically(180)
+                            enqueueSmoothScroll(280f)
                         } else {
                             cursorY = (cursorY + 14f).coerceAtMost((screenHeightPx - 10f).coerceAtLeast(10f))
                             hoveredTargetId = resolveHoverTargetAt(cursorX, cursorY)
@@ -1028,11 +1237,11 @@ fun GoogleBrowserScreen(
                 return true
             }
             KeyEvent.KEYCODE_PAGE_UP -> {
-                if (event.action == KeyEvent.ACTION_DOWN) scrollBrowserVertically(-500)
+                if (event.action == KeyEvent.ACTION_DOWN) enqueueSmoothScroll(-620f)
                 return true
             }
             KeyEvent.KEYCODE_PAGE_DOWN -> {
-                if (event.action == KeyEvent.ACTION_DOWN) scrollBrowserVertically(500)
+                if (event.action == KeyEvent.ACTION_DOWN) enqueueSmoothScroll(620f)
                 return true
             }
             else -> return false
@@ -1106,7 +1315,13 @@ fun GoogleBrowserScreen(
                             testTag = "browser_forward_btn"
                         )
 
-                        val onRefreshAction: () -> Unit = { webViewInstance?.reload() }
+                        val onRefreshAction: () -> Unit = {
+                            if (rendererCrashed || isWebViewDestroyed.get() || webViewInstance == null) {
+                                recoverFromRendererCrash()
+                            } else {
+                                try { webViewInstance?.reload() } catch (_: Throwable) { recoverFromRendererCrash() }
+                            }
+                        }
                         BrowserBarIconButton(
                             icon = Icons.Default.Refresh,
                             contentDescription = "Refresh",
@@ -1121,7 +1336,12 @@ fun GoogleBrowserScreen(
                         val onHomeAction: () -> Unit = {
                             currentUrlInput = "https://www.google.com"
                             viewModel.setBrowserUrl("https://www.google.com")
-                            webViewInstance?.loadUrl("https://www.google.com")
+                            capturedPageUrlRef.set("https://www.google.com")
+                            if (rendererCrashed || isWebViewDestroyed.get() || webViewInstance == null) {
+                                recoverFromRendererCrash("https://www.google.com")
+                            } else {
+                                try { webViewInstance?.loadUrl("https://www.google.com") } catch (_: Throwable) { recoverFromRendererCrash("https://www.google.com") }
+                            }
                         }
                         BrowserBarIconButton(
                             icon = Icons.Default.Home,
@@ -1395,7 +1615,7 @@ fun GoogleBrowserScreen(
 
                         if (isTv) {
                             item(key = "tool_scroll_up") {
-                                val onScrollUpAction: () -> Unit = { scrollBrowserVertically(-350) }
+                                val onScrollUpAction: () -> Unit = { enqueueSmoothScroll(-420f) }
                                 BrowserBarIconButton(
                                     icon = Icons.Default.KeyboardArrowUp,
                                     contentDescription = "Scroll Up",
@@ -1407,7 +1627,7 @@ fun GoogleBrowserScreen(
                                 )
                             }
                             item(key = "tool_scroll_down") {
-                                val onScrollDownAction: () -> Unit = { scrollBrowserVertically(350) }
+                                val onScrollDownAction: () -> Unit = { enqueueSmoothScroll(420f) }
                                 BrowserBarIconButton(
                                     icon = Icons.Default.KeyboardArrowDown,
                                     contentDescription = "Scroll Down",
@@ -1539,92 +1759,98 @@ fun GoogleBrowserScreen(
                         webViewInstance?.requestFocus()
                     }
             ) {
-                AndroidView(
-                    factory = { context ->
-                        TvPointerWebView(context).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
+                key(webViewCrashKey) {
+                    AndroidView(
+                        factory = { context ->
+                            TvPointerWebView(context).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
 
-                            isFocusable = true
-                            isFocusableInTouchMode = true
-                            isMouseMode = showPointerOverlay
-                            onDpadKey = { k, e -> handlePointerDpad(k, e) }
-                            setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                            requestFocus()
+                                isFocusable = true
+                                isFocusableInTouchMode = true
+                                isMouseMode = showPointerOverlay
+                                onDpadKey = { k, e -> handlePointerDpad(k, e) }
+                                requestFocus()
 
-                            // TV Bro-style JS bridge: catches site's own fullscreen button & <video> playback
-                            addJavascriptInterface(
-                                object {
-                                    @JavascriptInterface
-                                    fun hasCapturedStream(): Boolean {
-                                        return capturedStreamRef.get() != null
-                                    }
+                                // TV Bro-style JS bridge: catches site's own fullscreen button & <video> playback
+                                addJavascriptInterface(
+                                    object {
+                                        @JavascriptInterface
+                                        fun hasCapturedStream(): Boolean {
+                                            return capturedStreamRef.get() != null
+                                        }
 
-                                    @JavascriptInterface
-                                    fun openVideoIfPossible(rawUrl: String?, posMs: Long) {
-                                        post {
-                                            val candidate = when {
-                                                isDirectPlayableMediaUrl(rawUrl) -> BrowserVideoLaunchRequest(
-                                                    url = rawUrl!!.trim(),
-                                                    title = pageTitle,
-                                                    referer = url ?: currentUrlInput,
-                                                    origin = runCatching {
-                                                        val u = android.net.Uri.parse(url ?: currentUrlInput)
-                                                        "${u.scheme}://${u.host}"
-                                                    }.getOrDefault(""),
-                                                    userAgent = settings.userAgentString.orEmpty(),
-                                                    startPositionMs = posMs.coerceAtLeast(0L)
-                                                )
-                                                capturedStreamRef.get() != null -> capturedStreamRef.get()?.copy(
-                                                    startPositionMs = if (posMs > 1_000L) posMs else capturedStreamRef.get()!!.startPositionMs
-                                                )
-                                                else -> null
-                                            }
-                                            if (candidate != null) {
-                                                openNativeFullscreenPlayer(candidate)
-                                            } else {
-                                                toggleForceVideoFullscreen(true)
+                                        @JavascriptInterface
+                                        fun openVideoIfPossible(rawUrl: String?, posMs: Long) {
+                                            if (isWebViewDestroyed.get()) return
+                                            mainHandler.post {
+                                                if (isWebViewDestroyed.get()) return@post
+                                                val cleanRaw = rawUrl?.trim().orEmpty()
+                                                val capturedNow = capturedStreamRef.get()
+                                                val page = runCatching { url }.getOrNull() ?: currentUrlInput
+                                                val candidate = when {
+                                                    cleanRaw.isNotEmpty() && isDirectPlayableMediaUrl(cleanRaw) -> BrowserVideoLaunchRequest(
+                                                        url = cleanRaw,
+                                                        title = pageTitle,
+                                                        referer = page,
+                                                        origin = runCatching {
+                                                            val u = android.net.Uri.parse(page)
+                                                            "${u.scheme}://${u.host}"
+                                                        }.getOrDefault(""),
+                                                        userAgent = runCatching { settings.userAgentString.orEmpty() }.getOrDefault(""),
+                                                        startPositionMs = posMs.coerceAtLeast(0L)
+                                                    )
+                                                    capturedNow != null -> capturedNow.copy(
+                                                        startPositionMs = if (posMs > 1_000L) posMs else capturedNow.startPositionMs
+                                                    )
+                                                    else -> null
+                                                }
+                                                if (candidate != null) {
+                                                    openNativeFullscreenPlayer(candidate)
+                                                } else {
+                                                    toggleForceVideoFullscreen(true)
+                                                }
                                             }
                                         }
-                                    }
 
-                                    @JavascriptInterface
-                                    fun reportVideoUrl(rawUrl: String?) {
-                                        if (!isDirectPlayableMediaUrl(rawUrl)) return
-                                        val clean = rawUrl!!.trim()
-                                        val page = capturedPageUrlRef.get().orEmpty()
-                                        captureStreamIfBetter(
-                                            BrowserVideoLaunchRequest(
-                                                url = clean,
-                                                title = capturedPageTitleRef.get().orEmpty().ifBlank { "Video" },
-                                                referer = page,
-                                                origin = runCatching {
-                                                    val u = android.net.Uri.parse(page)
-                                                    "${u.scheme}://${u.host}"
-                                                }.getOrDefault(""),
-                                                userAgent = ""
-                                            ),
-                                            this@apply
-                                        )
-                                    }
+                                        @JavascriptInterface
+                                        fun reportVideoUrl(rawUrl: String?) {
+                                            if (isWebViewDestroyed.get()) return
+                                            val clean = rawUrl?.trim().orEmpty()
+                                            if (clean.isEmpty() || !isDirectPlayableMediaUrl(clean)) return
+                                            val page = capturedPageUrlRef.get().orEmpty()
+                                            captureStreamIfBetter(
+                                                BrowserVideoLaunchRequest(
+                                                    url = clean,
+                                                    title = capturedPageTitleRef.get().orEmpty().ifBlank { "Video" },
+                                                    referer = page,
+                                                    origin = runCatching {
+                                                        val u = android.net.Uri.parse(page)
+                                                        "${u.scheme}://${u.host}"
+                                                    }.getOrDefault(""),
+                                                    userAgent = ""
+                                                ),
+                                                this@apply
+                                            )
+                                        }
 
-                                    @JavascriptInterface
-                                    fun reportBlockedAd() {
-                                        if (!adBlockerEnabledRef.get()) return
-                                        val total = blockedAdsCounterRef.incrementAndGet()
-                                        post { blockedAdsCount = total }
-                                    }
+                                        @JavascriptInterface
+                                        fun reportBlockedAd() {
+                                            if (!adBlockerEnabledRef.get() || isWebViewDestroyed.get()) return
+                                            blockedAdsCounterRef.incrementAndGet()
+                                            scheduleBlockedAdsFlush()
+                                        }
 
-                                    @JavascriptInterface
-                                    fun reportBlockedPopup(label: String?) {
-                                        if (!adBlockerEnabledRef.get()) return
-                                        recordBlockedPopup(label.orEmpty(), this@apply)
-                                    }
-                                },
-                                "LocalCastVideoBridge"
-                            )
+                                        @JavascriptInterface
+                                        fun reportBlockedPopup(label: String?) {
+                                            if (!adBlockerEnabledRef.get() || isWebViewDestroyed.get()) return
+                                            recordBlockedPopup(label.orEmpty(), this@apply)
+                                        }
+                                    },
+                                    "LocalCastVideoBridge"
+                                )
 
                             settings.apply {
                                 javaScriptEnabled = true
@@ -1646,8 +1872,15 @@ fun GoogleBrowserScreen(
                                 setSupportMultipleWindows(true)
                                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                                 cacheMode = WebSettings.LOAD_DEFAULT
-                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                     safeBrowsingEnabled = false
+                                }
+                                val isLowRam = runCatching {
+                                    (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+                                }.getOrDefault(false)
+                                if (!isLowRam && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                    // Pre-rasterize upcoming scroll tiles offscreen so TV scrolling shows crisp frames with zero stutter!
+                                    offscreenPreRaster = true
                                 }
                                 // Strip "; wv" so streaming players allow fullscreen & serve responsive full-screen UI
                                 // instead of fixed 1280px+ desktop layouts that get cropped in half on TV!
@@ -1658,6 +1891,12 @@ fun GoogleBrowserScreen(
                                         ?.replace("; wv", "")
                                         ?.replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
                                         ?: "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                                }
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                runCatching {
+                                    // Keep the TV browser renderer at top CPU priority so scrolling stays silky smooth
+                                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
                                 }
                             }
                             setInitialScale(0)
@@ -1743,17 +1982,33 @@ fun GoogleBrowserScreen(
                                         }
                                         function fixIframes() {
                                             var ifs = document.querySelectorAll('iframe');
-                                            for (var i = 0; i < ifs.length; i++) {
+                                            var maxIf = Math.min(ifs.length, 40);
+                                            for (var i = 0; i < maxIf; i++) {
                                                 var f = ifs[i];
-                                                f.setAttribute('allowfullscreen', 'true');
-                                                f.setAttribute('webkitallowfullscreen', 'true');
-                                                f.setAttribute('mozallowfullscreen', 'true');
-                                                f.setAttribute('allow', 'fullscreen *; autoplay *; encrypted-media *; picture-in-picture *');
+                                                if (f.getAttribute('allowfullscreen') !== 'true') {
+                                                    f.setAttribute('allowfullscreen', 'true');
+                                                }
+                                                if (f.getAttribute('webkitallowfullscreen') !== 'true') {
+                                                    f.setAttribute('webkitallowfullscreen', 'true');
+                                                }
+                                                if (f.getAttribute('mozallowfullscreen') !== 'true') {
+                                                    f.setAttribute('mozallowfullscreen', 'true');
+                                                }
+                                                var allowVal = 'fullscreen *; autoplay *; encrypted-media *; picture-in-picture *';
+                                                if (f.getAttribute('allow') !== allowVal) {
+                                                    f.setAttribute('allow', allowVal);
+                                                }
                                             }
                                         }
                                         fixIframes();
                                         if (!window.__localcastIfObs && window.MutationObserver && document.documentElement) {
-                                            window.__localcastIfObs = new MutationObserver(function() { fixIframes(); });
+                                            window.__localcastIfObs = new MutationObserver(function() {
+                                                if (window.__localcastIfTimer) return;
+                                                window.__localcastIfTimer = setTimeout(function() {
+                                                    window.__localcastIfTimer = null;
+                                                    fixIframes();
+                                                }, 400);
+                                            });
                                             window.__localcastIfObs.observe(document.documentElement, { childList: true, subtree: true });
                                         }
                                         function applyResponsiveViewport() {
@@ -1780,6 +2035,7 @@ fun GoogleBrowserScreen(
                                             var st = document.createElement('style');
                                             st.id = 'localcast-tv-opt';
                                             st.innerHTML =
+                                                'html, body { overscroll-behavior: none !important; }' +
                                                 'video { width: 100% !important; height: auto !important; max-width: 100vw !important; max-height: 100vh !important; object-fit: contain !important; background: #000 !important; }' +
                                                 'iframe { max-width: 100vw !important; }' +
                                                 ':fullscreen, :-webkit-full-screen, video:fullscreen, video:-webkit-full-screen, iframe:fullscreen, iframe:-webkit-full-screen {' +
@@ -1798,64 +2054,86 @@ fun GoogleBrowserScreen(
                                     view: WebView?,
                                     request: WebResourceRequest?
                                 ): WebResourceResponse? {
-                                    val reqUrl = request?.url?.toString()
-                                    if (adBlockerEnabledRef.get() &&
-                                        BrowserAdBlocker.shouldBlockRequest(reqUrl, request?.isForMainFrame == true)
-                                    ) {
-                                        val total = blockedAdsCounterRef.incrementAndGet()
-                                        view?.post { blockedAdsCount = total }
-                                        return BrowserAdBlocker.buildBlockedResponse(reqUrl)
+                                    return try {
+                                        if (isWebViewDestroyed.get()) return null
+                                        val reqUrl = request?.url?.toString()
+                                        if (adBlockerEnabledRef.get() &&
+                                            BrowserAdBlocker.shouldBlockRequest(reqUrl, request?.isForMainFrame == true)
+                                        ) {
+                                            blockedAdsCounterRef.incrementAndGet()
+                                            scheduleBlockedAdsFlush()
+                                            return if (request?.isForMainFrame == true) {
+                                                recordBlockedPopup(
+                                                    runCatching { request.url?.host.orEmpty() }.getOrDefault("ad page"),
+                                                    view
+                                                )
+                                                BrowserAdBlocker.buildBlockedMainFrameResponse(reqUrl)
+                                            } else {
+                                                BrowserAdBlocker.buildBlockedResponse(reqUrl)
+                                            }
+                                        }
+                                        if (!reqUrl.isNullOrBlank() && isDirectPlayableMediaUrl(reqUrl)) {
+                                            val hdrs = request?.requestHeaders.orEmpty()
+                                            val ref = hdrs["Referer"] ?: hdrs["referer"] ?: capturedPageUrlRef.get().orEmpty()
+                                            val org = hdrs["Origin"] ?: hdrs["origin"] ?: runCatching {
+                                                val u = android.net.Uri.parse(ref)
+                                                "${u.scheme}://${u.host}"
+                                            }.getOrDefault("")
+                                            val ua = hdrs["User-Agent"] ?: hdrs["user-agent"] ?: ""
+                                            captureStreamIfBetter(
+                                                BrowserVideoLaunchRequest(
+                                                    url = reqUrl,
+                                                    title = capturedPageTitleRef.get().orEmpty().ifBlank { "Video" },
+                                                    referer = ref,
+                                                    origin = org,
+                                                    userAgent = ua
+                                                ),
+                                                view
+                                            )
+                                        }
+                                        super.shouldInterceptRequest(view, request)
+                                    } catch (_: Throwable) {
+                                        null
                                     }
-                                    if (isDirectPlayableMediaUrl(reqUrl)) {
-                                        val hdrs = request?.requestHeaders.orEmpty()
-                                        val ref = hdrs["Referer"] ?: hdrs["referer"] ?: capturedPageUrlRef.get().orEmpty()
-                                        val org = hdrs["Origin"] ?: hdrs["origin"] ?: runCatching {
-                                            val u = android.net.Uri.parse(ref)
-                                            "${u.scheme}://${u.host}"
-                                        }.getOrDefault("")
-                                        val ua = hdrs["User-Agent"] ?: hdrs["user-agent"] ?: ""
-                                        captureStreamIfBetter(
-                                            BrowserVideoLaunchRequest(
-                                                url = reqUrl!!,
-                                                title = capturedPageTitleRef.get().orEmpty().ifBlank { "Video" },
-                                                referer = ref,
-                                                origin = org,
-                                                userAgent = ua
-                                            ),
-                                            view
-                                        )
-                                    }
-                                    return super.shouldInterceptRequest(view, request)
                                 }
 
                                 override fun onLoadResource(view: WebView?, url: String?) {
-                                    super.onLoadResource(view, url)
-                                    if (isDirectPlayableMediaUrl(url)) {
-                                        val page = capturedPageUrlRef.get().orEmpty()
-                                        captureStreamIfBetter(
-                                            BrowserVideoLaunchRequest(
-                                                url = url!!,
-                                                title = capturedPageTitleRef.get().orEmpty().ifBlank { "Video" },
-                                                referer = page,
-                                                origin = runCatching {
-                                                    val u = android.net.Uri.parse(page)
-                                                    "${u.scheme}://${u.host}"
-                                                }.getOrDefault(""),
-                                                userAgent = view?.settings?.userAgentString.orEmpty()
-                                            ),
-                                            view
-                                        )
-                                    }
+                                    try {
+                                        super.onLoadResource(view, url)
+                                        if (!isWebViewDestroyed.get() && !url.isNullOrBlank() && isDirectPlayableMediaUrl(url)) {
+                                            val page = capturedPageUrlRef.get().orEmpty()
+                                            captureStreamIfBetter(
+                                                BrowserVideoLaunchRequest(
+                                                    url = url,
+                                                    title = capturedPageTitleRef.get().orEmpty().ifBlank { "Video" },
+                                                    referer = page,
+                                                    origin = runCatching {
+                                                        val u = android.net.Uri.parse(page)
+                                                        "${u.scheme}://${u.host}"
+                                                    }.getOrDefault(""),
+                                                    userAgent = runCatching { view?.settings?.userAgentString.orEmpty() }.getOrDefault("")
+                                                ),
+                                                view
+                                            )
+                                        }
+                                    } catch (_: Throwable) {}
                                 }
 
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     super.onPageStarted(view, url, favicon)
+                                    if (isWebViewDestroyed.get()) return
                                     isLoading = true
+                                    rendererCrashed = false
                                     isVideoExpanded = false
+                                    smoothScrollPendingPx[0] = 0f
+                                    smoothScrollSubPx[0] = 0f
+                                    pendingJsScrollDelta[0] = 0f
                                     capturedStreamRef.set(null)
                                     hasCapturedStream = false
                                     blockedAdsCounterRef.set(0)
                                     blockedAdsCount = 0
+                                    shieldStageThisLoad.set(0)
+                                    videoOptInjectedThisLoad.set(false)
                                     url?.let {
                                         currentUrlInput = it
                                         capturedPageUrlRef.set(it)
@@ -1865,57 +2143,69 @@ fun GoogleBrowserScreen(
                                         }
                                     }
                                     if (adBlockerEnabledRef.get()) {
-                                        view?.evaluateJavascript(BrowserAdBlocker.BRAVE_SHIELD_JS, null)
+                                        safeEvaluateJs(view, BrowserAdBlocker.BRAVE_SHIELD_JS)
                                     }
-                                    canGoBack = canGoBack()
-                                    canGoForward = canGoForward()
+                                    canGoBack = runCatching { canGoBack() }.getOrDefault(false)
+                                    canGoForward = runCatching { canGoForward() }.getOrDefault(false)
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
+                                    if (isWebViewDestroyed.get()) return
                                     isLoading = false
                                     url?.let {
                                         currentUrlInput = it
                                         capturedPageUrlRef.set(it)
                                     }
-                                    pageTitle = title ?: "Google Browser"
+                                    pageTitle = runCatching { title }.getOrNull() ?: "Google Browser"
                                     capturedPageTitleRef.set(pageTitle)
-                                    canGoBack = canGoBack()
-                                    canGoForward = canGoForward()
+                                    canGoBack = runCatching { canGoBack() }.getOrDefault(false)
+                                    canGoForward = runCatching { canGoForward() }.getOrDefault(false)
                                     view?.let { wv ->
                                         if (adBlockerEnabledRef.get()) {
-                                            wv.evaluateJavascript(BrowserAdBlocker.BRAVE_SHIELD_JS, null)
-                                            wv.postDelayed({
-                                                if (adBlockerEnabledRef.get()) {
-                                                    wv.evaluateJavascript(BrowserAdBlocker.BRAVE_SHIELD_JS, null)
+                                            blockedAdsCount = blockedAdsCounterRef.get()
+                                            safeEvaluateJs(wv, BrowserAdBlocker.BRAVE_SHIELD_JS)
+                                            mainHandler.postDelayed({
+                                                if (!isWebViewDestroyed.get() && adBlockerEnabledRef.get()) {
+                                                    safeEvaluateJs(wv, BrowserAdBlocker.BRAVE_SHIELD_JS)
+                                                    blockedAdsCount = blockedAdsCounterRef.get()
                                                 }
                                             }, 1000L)
                                         }
-                                        wv.evaluateJavascript(videoOptJs, null)
-                                        wv.postDelayed({ wv.evaluateJavascript(videoOptJs, null) }, 1200L)
-                                        wv.postDelayed({ wv.evaluateJavascript(videoOptJs, null) }, 3000L)
+                                        safeEvaluateJs(wv, videoOptJs)
+                                        mainHandler.postDelayed({
+                                            if (!isWebViewDestroyed.get()) safeEvaluateJs(wv, videoOptJs)
+                                        }, 1400L)
                                     }
                                 }
 
                                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                    val uri = request?.url ?: return false
-                                    val scheme = uri.scheme?.lowercase() ?: ""
-                                    if (scheme == "http" || scheme == "https") {
-                                        if (adBlockerEnabledRef.get()) {
-                                            val blockedHost = BrowserAdBlocker.shouldBlockNavigation(
-                                                targetUrl = uri.toString(),
-                                                currentPageUrl = capturedPageUrlRef.get(),
-                                                hasGesture = request.hasGesture(),
-                                                isRedirect = request.isRedirect
-                                            )
-                                            if (blockedHost != null) {
-                                                recordBlockedPopup(blockedHost, view)
-                                                return true
+                                    return try {
+                                        val uri = request?.url ?: return false
+                                        val scheme = uri.scheme?.lowercase() ?: ""
+                                        if (scheme == "http" || scheme == "https") {
+                                            if (adBlockerEnabledRef.get()) {
+                                                val blockedHost = BrowserAdBlocker.shouldBlockNavigation(
+                                                    targetUrl = uri.toString(),
+                                                    currentPageUrl = capturedPageUrlRef.get(),
+                                                    hasGesture = request.hasGesture(),
+                                                    isRedirect = request.isRedirect
+                                                )
+                                                if (blockedHost != null) {
+                                                    recordBlockedPopup(blockedHost, view)
+                                                    return true
+                                                }
                                             }
+                                            false
+                                        } else {
+                                            if (adBlockerEnabledRef.get() && scheme.isNotEmpty()) {
+                                                recordBlockedPopup("$scheme redirect", view)
+                                            }
+                                            true
                                         }
-                                        return false
+                                    } catch (_: Throwable) {
+                                        true
                                     }
-                                    return true
                                 }
 
                                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -1926,13 +2216,13 @@ fun GoogleBrowserScreen(
                                 }
 
                                 override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
-                                    try {
-                                        view?.let {
-                                            (it.parent as? ViewGroup)?.removeView(it)
-                                            it.destroy()
-                                        }
-                                    } catch (_: Throwable) {}
-                                    webViewInstance = null
+                                    isWebViewDestroyed.set(true)
+                                    destroyWebViewSafely(view)
+                                    mainHandler.post {
+                                        webViewInstance = null
+                                        isLoading = false
+                                        rendererCrashed = true
+                                    }
                                     return true
                                 }
                             }
@@ -1944,42 +2234,97 @@ fun GoogleBrowserScreen(
                                     isUserGesture: Boolean,
                                     resultMsg: android.os.Message?
                                 ): Boolean {
-                                    if (adBlockerEnabledRef.get()) {
-                                        recordBlockedPopup("popup", view)
-                                        return false
+                                    return try {
+                                        if (adBlockerEnabledRef.get()) {
+                                            recordBlockedPopup("popup", view)
+                                            return false
+                                        }
+                                        // NEVER assign transport.webView = view (the same WebView) — Chromium crashes natively!
+                                        // Use a lightweight throwaway WebView to catch the target URL and open it safely in the main tab.
+                                        val transport = resultMsg?.obj as? WebView.WebViewTransport
+                                        if (transport != null && view != null && !isWebViewDestroyed.get()) {
+                                            val tempWebView = WebView(view.context).apply {
+                                                settings.javaScriptEnabled = false
+                                                val cleaned = AtomicBoolean(false)
+                                                fun cleanupTemp() {
+                                                    if (cleaned.compareAndSet(false, true)) {
+                                                        try {
+                                                            stopLoading()
+                                                            destroy()
+                                                        } catch (_: Throwable) {}
+                                                    }
+                                                }
+                                                webViewClient = object : WebViewClient() {
+                                                    override fun shouldOverrideUrlLoading(
+                                                        tempView: WebView?,
+                                                        request: WebResourceRequest?
+                                                    ): Boolean {
+                                                        val target = request?.url?.toString()
+                                                        if (!target.isNullOrBlank() && !isWebViewDestroyed.get()) {
+                                                            val scheme = request.url?.scheme?.lowercase()
+                                                            if (scheme == "http" || scheme == "https") {
+                                                                mainHandler.post {
+                                                                    if (!isWebViewDestroyed.get()) {
+                                                                        try { view.loadUrl(target) } catch (_: Throwable) {}
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        mainHandler.post { cleanupTemp() }
+                                                        return true
+                                                    }
+                                                }
+                                                mainHandler.postDelayed({ cleanupTemp() }, 3000L)
+                                            }
+                                            transport.webView = tempWebView
+                                            resultMsg.sendToTarget()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    } catch (_: Throwable) {
+                                        false
                                     }
-                                    // When AdBlock is OFF, route requested popup/new-tab links cleanly in the current WebView
-                                    val transport = resultMsg?.obj as? WebView.WebViewTransport
-                                    if (transport != null && view != null) {
-                                        transport.webView = view
-                                        resultMsg.sendToTarget()
-                                        return true
-                                    }
-                                    return false
                                 }
 
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     super.onProgressChanged(view, newProgress)
+                                    if (isWebViewDestroyed.get()) return
                                     loadProgress = newProgress
-                                    if (newProgress >= 25 && adBlockerEnabledRef.get()) {
-                                        view?.evaluateJavascript(BrowserAdBlocker.BRAVE_SHIELD_JS, null)
+                                    if (adBlockerEnabledRef.get()) {
+                                        val nextStage = when {
+                                            newProgress >= 85 -> 4
+                                            newProgress >= 55 -> 3
+                                            newProgress >= 25 -> 2
+                                            newProgress >= 5 -> 1
+                                            else -> 0
+                                        }
+                                        val prevStage = shieldStageThisLoad.get()
+                                        if (nextStage > prevStage && shieldStageThisLoad.compareAndSet(prevStage, nextStage)) {
+                                            safeEvaluateJs(view, BrowserAdBlocker.BRAVE_SHIELD_JS)
+                                        }
                                     }
-                                    if (newProgress >= 75) {
-                                        view?.evaluateJavascript(videoOptJs, null)
+                                    if (newProgress >= 75 && videoOptInjectedThisLoad.compareAndSet(false, true)) {
+                                        safeEvaluateJs(view, videoOptJs)
                                     }
                                 }
 
                                 override fun onReceivedTitle(view: WebView?, title: String?) {
                                     super.onReceivedTitle(view, title)
+                                    if (isWebViewDestroyed.get()) return
                                     title?.let {
                                         pageTitle = it
                                         capturedPageTitleRef.set(it)
                                     }
                                 }
 
-                                override fun getDefaultVideoPoster(): Bitmap {
-                                    return Bitmap.createBitmap(1, 1, Bitmap.Config.RGB_565).apply {
-                                        eraseColor(android.graphics.Color.BLACK)
+                                override fun getDefaultVideoPoster(): Bitmap? {
+                                    return try {
+                                        Bitmap.createBitmap(1, 1, Bitmap.Config.RGB_565).apply {
+                                            eraseColor(android.graphics.Color.BLACK)
+                                        }
+                                    } catch (_: Throwable) {
+                                        null
                                     }
                                 }
 
@@ -2080,21 +2425,91 @@ fun GoogleBrowserScreen(
                                 false
                             }
 
-                            attachOrDetachDocumentStartShield(this, adBlockerEnabledRef.get())
-                            BrowserAdBlocker.allowUserTypedUrl(browserUrl)
-                            loadUrl(browserUrl)
-                            webViewInstance = this
-                        }
-                    },
-                    update = { view ->
+                        // Intercept Service Worker requests too (stops ads & video ads that bypass WebViewClient!)
+                        try {
+                            if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) &&
+                                WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)
+                            ) {
+                                ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(
+                                    object : ServiceWorkerClientCompat() {
+                                        override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+                                            return try {
+                                                val reqUrl = request.url?.toString()
+                                                if (adBlockerEnabledRef.get() &&
+                                                    BrowserAdBlocker.shouldBlockRequest(reqUrl, false)
+                                                ) {
+                                                    blockedAdsCounterRef.incrementAndGet()
+                                                    scheduleBlockedAdsFlush()
+                                                    BrowserAdBlocker.buildBlockedResponse(reqUrl)
+                                                } else {
+                                                    null
+                                                }
+                                            } catch (_: Throwable) {
+                                                null
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        } catch (_: Throwable) {}
+
+                        attachOrDetachDocumentStartShield(this, adBlockerEnabledRef.get())
+                        BrowserAdBlocker.allowUserTypedUrl(browserUrl)
+                        loadUrl(browserUrl)
+                        webViewInstance = this
+                    }
+                },
+                update = { view ->
+                    if (!isWebViewDestroyed.get()) {
                         webViewInstance = view
                         (view as? TvPointerWebView)?.apply {
                             isMouseMode = showPointerOverlay
                             onDpadKey = { k, e -> handlePointerDpad(k, e) }
                         }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+            }
+
+            if (rendererCrashed) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(DarkBackground),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(24.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = null,
+                            tint = CyanAccent,
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Text(
+                            text = "This page ran out of memory on TV",
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = "Tap Reload to restore the browser safely.",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Button(
+                            onClick = { recoverFromRendererCrash() },
+                            colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = Color.Black),
+                            modifier = Modifier.testTag("browser_crash_reload_btn")
+                        ) {
+                            Text("Reload page", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
 
                 // Bottom "Show Panel" Bar in Fullscreen mode:
                 // Click "Hide Bar" (left of "Show Panel") to shrink it into a dimmed top-left TV app icon so subtitles stay clear.
@@ -2118,8 +2533,8 @@ fun GoogleBrowserScreen(
                         isBottomBarHidden = true
                     }
                     val onShowPanelClick: () -> Unit = { openPanelForDpad() }
-                    val onFsScrollUp: () -> Unit = { scrollBrowserVertically(-380) }
-                    val onFsScrollDown: () -> Unit = { scrollBrowserVertically(380) }
+                    val onFsScrollUp: () -> Unit = { enqueueSmoothScroll(-460f) }
+                    val onFsScrollDown: () -> Unit = { enqueueSmoothScroll(460f) }
                     val onFsHome: () -> Unit = {
                         currentUrlInput = "https://www.google.com"
                         viewModel.setBrowserUrl("https://www.google.com")
@@ -2220,8 +2635,8 @@ fun GoogleBrowserScreen(
                                 cursorX = screenWidthPx / 2f
                                 cursorY = screenHeightPx / 2f
                             },
-                            onScrollUp = { scrollBrowserVertically(-380) },
-                            onScrollDown = { scrollBrowserVertically(380) }
+                            onScrollUp = { enqueueSmoothScroll(-460f) },
+                            onScrollDown = { enqueueSmoothScroll(460f) }
                         )
                     }
                 }
@@ -2229,8 +2644,9 @@ fun GoogleBrowserScreen(
         }
 
         // Fallback HTML5 Video Fullscreen Container (only used if decorView attachment was unavailable)
-        if (customVideoView != null && customVideoDecorContainer == null) {
-            val fsView = customVideoView!!
+        val fallbackFsView = customVideoView
+        if (fallbackFsView != null && customVideoDecorContainer == null) {
+            val fsView = fallbackFsView
             Box(
                 modifier = Modifier
                     .fillMaxSize()

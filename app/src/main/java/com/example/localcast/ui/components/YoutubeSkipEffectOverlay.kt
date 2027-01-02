@@ -13,8 +13,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +29,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,10 +55,15 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.BrandPrimary
 import com.example.ui.theme.CyanAccent
+import com.example.ui.theme.SurfaceOverlay
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
 import kotlin.math.max
 
@@ -85,6 +98,18 @@ fun YoutubeSkipEffectOverlay(
         if (cleanLabel.isNotBlank()) activeLabel = cleanLabel
         activeTargetTimeText = targetTimeText
         activeTapOffset = tapOffset
+    }
+
+    if (isTvLayout) {
+        SimpleTvSkipOverlay(
+            visible = visible,
+            isForward = activeIsForward,
+            label = activeLabel,
+            targetTimeText = activeTargetTimeText,
+            triggerSeq = triggerSeq,
+            modifier = modifier
+        )
+        return
     }
 
     val rippleProgress = remember { Animatable(0f) }
@@ -303,6 +328,137 @@ fun YoutubeSkipEffectOverlay(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Clean, minimal frosted-pill skip indicator designed for 10-foot Android TV playback.
+ * Leaves the center frame and bottom subtitles completely unobstructed and uses only
+ * GPU-accelerated alpha/scale/translation transforms (zero Canvas or infinite loops).
+ */
+@Composable
+private fun SimpleTvSkipOverlay(
+    visible: Boolean,
+    isForward: Boolean,
+    label: String,
+    targetTimeText: String?,
+    triggerSeq: Int,
+    modifier: Modifier = Modifier
+) {
+    val nudgePx = remember { Animatable(0f) }
+    val labelScale = remember { Animatable(1f) }
+    val nudgeDistancePx = with(LocalDensity.current) { 10.dp.toPx() }
+
+    LaunchedEffect(triggerSeq) {
+        if (visible && triggerSeq > 0) {
+            val dir = if (isForward) 1f else -1f
+            launch {
+                nudgePx.snapTo(dir * nudgeDistancePx)
+                nudgePx.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+            }
+            launch {
+                labelScale.snapTo(1.08f)
+                labelScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
+                )
+            }
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(animationSpec = tween(110)) + scaleIn(
+                initialScale = 0.92f,
+                animationSpec = tween(140, easing = FastOutSlowInEasing)
+            ),
+            exit = fadeOut(animationSpec = tween(180)) + scaleOut(
+                targetScale = 0.95f,
+                animationSpec = tween(180)
+            ),
+            modifier = Modifier
+                .align(if (isForward) Alignment.CenterEnd else Alignment.CenterStart)
+                .padding(horizontal = 64.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .graphicsLayer {
+                        translationX = nudgePx.value
+                    }
+                    .clip(RoundedCornerShape(50))
+                    .background(SurfaceOverlay.copy(alpha = 0.86f))
+                    .border(
+                        width = 1.dp,
+                        color = Color.White.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(50)
+                    )
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+            ) {
+                val iconBadge: @Composable () -> Unit = {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(BrandPrimary.copy(alpha = 0.14f))
+                    ) {
+                        Icon(
+                            imageVector = if (isForward) Icons.Default.FastForward else Icons.Default.FastRewind,
+                            contentDescription = null,
+                            tint = BrandPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                val textBlock: @Composable () -> Unit = {
+                    Column(
+                        horizontalAlignment = if (isForward) Alignment.End else Alignment.Start,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = TextPrimary,
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = labelScale.value
+                                scaleY = labelScale.value
+                            }
+                        )
+                        if (!targetTimeText.isNullOrBlank()) {
+                            Text(
+                                text = targetTimeText,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                }
+
+                if (isForward) {
+                    textBlock()
+                    iconBadge()
+                } else {
+                    iconBadge()
+                    textBlock()
                 }
             }
         }
